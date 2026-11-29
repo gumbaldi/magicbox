@@ -169,20 +169,6 @@ no such restriction, so each data file registers its payload on `window.CFQ_DATA
 side effect of merely being loaded, and the viewer reads it back off that global instead of issuing
 a request for it.
 
-## pfq: why the plan review gate exists
-
-A user saw only a truncated overview after `/pfq` had already released the batch, so they could
-not judge the plan and did not know the plan files were plain Markdown they could edit. The gate
-turns that around: `/pfq` prints a digest of the whole plan and holds the batch until the user
-answers. It sits after the files are written and linted, not before, so what is shown is
-byte-for-byte what `/ifq` will read and nothing is generated twice.
-
-The gate has no off switch and no display-only mode — decided in the interview; adding one later
-is a single schema entry. A `.review` marker has no staleness window, unlike `.planning`: a
-`.planning` marker guards a session that may have crashed mid-write, so it expires, while an
-unanswered review is a plan that is complete and waiting for a human, and expiring it would
-release a batch nobody approved.
-
 ## pfq: why `changes-steps` is a warning, not a finding
 
 `/ifq`'s Lint Gate ends the session on a finding, so making the numbered-steps rule a finding
@@ -416,14 +402,31 @@ changed, and it needs no new file, dependency or setting. A judgment call would 
 and a fix the reviewer calls small on one run and large on the next is not something a setting can
 promise.
 
-## pfq/ifq: why the preflight is not injected at load time
+## pfq, ifq: why the preflight is injected at load time in both commands
 
-Injecting the preflight with the `` !`<command>` `` syntax would save one model turn per session.
-It is not done: a load-time command that fails aborts the whole skill, and whether such commands run
-at all under Plan Mode could not be verified from a planning session. Both skills carry a Plan-Mode
-Gate that calls `ExitPlanMode` themselves, so a failure there would stop both from loading. The
-manual check is parked in the planning inbox as a `plan/` entry, and the decision stays open until
-it is done.
+Injecting the preflight with the `` !`<command>` `` syntax saves one model turn per planning session.
+The risk was that a load-time command which fails aborts the whole load, and that such commands might
+not run under Plan Mode. The user checked the mechanism under Plan Mode with `/cfq`, which already
+injects a command. That check covered a command file, not a skill file, so the injection sits in
+`commands/pfq.md` and not in the skill: the skill carries the Plan-Mode Gate and stays unchanged on
+load, and it runs its own preflight call whenever no injected object is present. A failure cannot
+abort the load, because `preflight-plan --injected` catches everything, prints `PREFLIGHT_ERROR` and
+always exits 0; there is no shell `||` fallback, because the `allowed-tools` pattern matches the cfq
+call only. The injected run is read-only: it defers `note import`, and the skill imports when
+`inbox.pendingImport` is above 0. The `preflightInjection` setting (default on) switches it off,
+and the `preflight` field on planning records (`injected` or `fallback`, `planning close
+--preflight`) is the comparison metric.
+
+`/ifq` injects an argument-free `preflight-impl --injected` the same way, and the one setting governs
+both commands. It does not inject when the user typed text after `/ifq`: the argument text
+(apostrophes, semicolons) would have to be parsed inside the shell line, so with arguments the skill
+runs the preflight itself and no argument text ever reaches a shell line in `commands/ifq.md`.
+Rejected: a `--raw-args` mode, because the text still has to reach the process, by environment or
+standard input, which is exactly the unclear path; and no injection for `/ifq`, which would leave the
+saved turn unused on the common start without text. The comparison metric is the optional `preflight`
+field (`injected` or `fallback`) on the phase object of the `report.json` ledger entry; orchestrator
+mode leaves it out, because the worker's phase does not run the preflight. The manual check, which an
+agent cannot run, is in [usage.md](usage.md).
 
 ## cfq: why skill texts keep the full dispatcher path
 
@@ -699,14 +702,38 @@ in the payload itself: the question text, the option descriptions and the previe
 alternative was to end the turn after a text block and ask in the next turn; it costs a round trip per
 question and breaks the flow of a phase loop. There is no switch; the rule is part of the skill text.
 
-## pfq: why the release question shows a compact review gate
+## pfq: why there is no release question
 
-The full plan digest printed before the release question flooded the terminal on large batches, and the
-question itself then scrolled out of view. The release question now carries the phase list plus one
-directory link inside its own text (`bin/cfq brief --review --gate [--changed]`); the full digest stays
-available as `bin/cfq brief --review`. Per-file links are left out because they do not open in the
-report HTML. The rejected alternative was a threshold, the full digest below N phases and a short one
-above it: two shapes of the same step are harder to follow than one, and the threshold is arbitrary.
+The user asked for the release question to go. The original reason for it was that a user could not
+judge the plan after `/pfq` had released the batch and did not know the plan files were plain Markdown
+they could edit. The portal link that ends the report and the "edit by hand" line cover that, and
+`/ifq`'s start gate (start or cancel, plus lint) stays the last check before any code is written.
+
+The concern recorded at planning time was that the gate was the only hold between parking and `/ifq`;
+the user overruled it. The rejected alternative was a setting `reviewGate` that keeps the old behaviour
+as a fallback: it keeps two paths in the skill, the scripts and the tests. Rollback is a git revert.
+Leftover `.review` files on disk are ignored by the scan and deleted by `batch ready`.
+
+## pfq: why planning protocol steps are bundled
+
+`planning open` (security, batch allocation, snapshot) and `planning close` (lint, ready, telemetry
+record, sync and show, portal link) replace about ten single turns of a `/pfq` session, measured on
+batch 063. The rejected alternative was a prose rule to issue independent calls in one turn: it cannot
+be checked, and a model skips it under load. The cost is two more commands; the single commands stay
+and keep their behaviour.
+
+The comparison metric is the planning turns per planned phase: `layers.main.turns` divided by
+`phase_count` of a `planning` record in `.claude/cfq/telemetry.jsonl`. The baseline comes from the
+planning records of batch 061 (67 turns, 9 phases, about 7.4) and batch 063 (77 turns, 12 phases, about
+6.4); 061 was planned on Sonnet, 063 on Opus. Review the figure after five planned batches.
+
+## pfq: why references are read in groups
+
+`SKILL.md` names its reference files in two groups, A and B, and the session reads each group in one
+turn. Phase files are written in one response, and the corrections of one check are made in one
+response. Every separate read or edit is a model turn, and the late turns of a planning session run at a
+large context, so turns are what the 5-hour limit counts. The rule is text only: the grouping states
+which reads are independent, and a script could not know when a session has read them.
 
 ## ifq: why the base branch recommendation follows the batch-branch chain tip
 
@@ -725,7 +752,8 @@ on to remember it. `phaseCommitCommand` runs one shell command in the repository
 `phase commit`, after the nothing-staged check. The command stages its own changes and cfq stages
 nothing for it, so the hook stays a plain command with no cfq-specific contract. A non-zero exit stops
 the commit, the phase stays open and `phase commit` reports `HOOK_FAILED` with the last 20 output
-lines; the phase turns red. `CFQ_FIRST_PHASE` lets a bump that belongs to the batch start tell the
+lines; the phase turns red. The command only runs once the user approved that exact text (see the
+next entry); an unapproved command stops the commit with `HOOK_UNTRUSTED` instead of running. `CFQ_FIRST_PHASE` lets a bump that belongs to the batch start tell the
 first phase from the others. The setting is repo scope only and has no environment override, because a
 command from a global file or an environment variable would run in every repository. Rejected: a
 separate batch-start hook, since `CFQ_FIRST_PHASE` covers it, and cfq staging the hook's changes, since
@@ -759,13 +787,13 @@ Windows users. The patterns now also accept `C:\dir` and `C:/dir`. UNC paths (`\
 rejected: they depend on network state and credentials at the time of the call, and no one has asked for
 them. The cost is that a UNC user mounts the share to a drive letter first.
 
-## cfq: why the review gate waits for the post-write audit
+## cfq: why `batch ready` waits for the post-write audit
 
 `/pfq` runs its audit of the written plan files in background subagents, so its turn used to end
-with the batch looking finished while the audit was still producing findings; the release question
-could then be answered, and `/ifq` could pick the batch up, before the findings landed. A `.audit`
-marker closes the gap: `batch audit start` writes it, `batch review` and `batch ready` refuse while
-it exists, scan and the preflights treat the batch like one held by `.review`, and the skill ends its
+with the batch looking finished while the audit was still producing findings; the batch could
+then be released, and `/ifq` could pick it up, before the findings landed. A `.audit`
+marker closes the gap: `batch audit start` writes it, `batch ready` refuses while
+it exists, scan and the preflights report the batch as planning, and the skill ends its
 turn with a `⏳ Phase Audit` line until `batch audit done` removes it. Because a held batch is a
 behaviour change that could misfire, the `auditBarrier` setting (default `true`) is the rollback:
 `false` writes no marker and ignores an existing one. The comparison metric is the `audit` list in
@@ -819,3 +847,50 @@ By affected-file count the output median is 7.2k for 0–2 files, 11.8k for 3–
 against 22.3k without. The rule therefore reads `S` up to 3 files, `M` for 4–8, `L` for 9 or more, and
 a step up when the phase adds a real-browser check. The portal's size calibration view on the Trends
 tab shows whether the anchors still hold.
+
+## ifq: why the commit hook needs a one-time approval stored in the user's home
+
+`phaseCommitCommand` is a shell command in `<repo>/.claude/cfq/settings.json`, so a cloned repository
+can carry it, and the agent that runs `phase commit` has Bash anyway. Running it unconditionally
+meant that opening a repository and working off one phase executed whatever the clone brought along.
+`bin/cfq settings trust-hook` stores the sha256 of the exact command string, keyed by the repository's
+realpath, in `~/.claude/cfq/trusted-hooks.json`, and `phase commit` runs the command only when the
+stored hash matches, that is, only when the state is exactly `trusted`. The gate checks for `trusted`
+instead of for `untrusted` so that a state the code does not know, or one added later, stops the
+commit instead of running the command. The store is in the user's home because every place the repository or the agent
+controls fails: the repository can ship an approval with the command, an environment variable can be
+set by the agent that runs the command, and the plugin directory is replaced by every update, which
+would reset the approval. The key is never the plugin version for the same reason; only a changed
+command asks again. Approving needs a terminal on stdin and stdout and has no bypass flag or
+variable, because an approval an agent can give is no approval; `--revoke` and `--status` only
+reduce or report trust and run anywhere. The prompt is the only barrier between a clone's command
+and the approval, and a command can rewrite what the terminal shows (an escape sequence, a carriage
+return, a hidden Unicode character), so the prompt refuses control characters and prints the command
+in `repr` form; a newline is refused too, because a second line would otherwise hide behind the
+first, and a multi-line hook calls a script instead. An unapproved command stops the commit with `HOOK_UNTRUSTED`
+and leaves the phase open, handled like `HOOK_FAILED`, and `/ifq` shows a non-blocking `Commit Hook`
+line at start so the user can approve before the first phase is done. An approved command keeps the
+full environment, as a Git hook does. Rejected: a minimal environment for approved hooks (build
+version bumps need the user's tools and paths), and moving the setting out of the versioned
+repository settings (the user chose the approval over moving it).
+
+## pfq: why covered inbox entries are closed when the plan is parked
+
+An inbox entry whose fix a new plan contains was offered again by the next `/pfq` session, because
+only the entry the user picked from the choice list went through `park --from-plan`. The planner now
+lists every entry the plan's phases fix or build in the closing question, the user can strike entries,
+and every remaining one goes into the same `park --from-plan` call; an entry the planner is unsure
+about is listed as "possibly covered" and is consumed only after confirmation, so nothing is closed
+silently. Rejected: a finish-time list of possibly fixed entries, and an age check of the entries
+against `git log`. Both guess at coverage after the fact, where the planner knows it while writing the
+plan.
+
+## cfq: why the one-time migrations were removed
+
+The detection of the legacy per-repo `env` block (label `env:repo-legacy`), `settings migrate`,
+`portal rebuild --migrate`, the cleanup of flat per-batch HTML files, `batch migrate-width`, the
+size argument of the context gate and `hook_trust.is_trusted` were deleted in batch 067: each was a
+finished one-time step or had no caller. Claude Code still exports the `env` block as process
+environment, so a `CFQ_*` variable set there keeps working and is reported as `env:process`.
+`migrate_width()` stays because `batch allocate` needs it; only the CLI verb is gone.
+`tools/once_migrate_status.py` stays until both machines are confirmed migrated.

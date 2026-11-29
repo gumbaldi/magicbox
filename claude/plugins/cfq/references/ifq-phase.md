@@ -100,7 +100,7 @@ one-phase-per-session on, the session ends after a phase either way, and the bud
 nothing. `onePhasePerSession` has no effect on the orchestrator loop, in either `stopUsed` state —
 see `<plugin-root>/references/orchestrator.md` step 1.
 
-Print the `Size Gate` status line as `USED=<contextGate.used|?> SIZE=<contextGate.size>
+Print the `Size Gate` status line as `USED=<contextGate.used|?>
 LIMIT=<contextGate.limit> <contextGate.verdict> <contextGate.reason> (<contextGate.note>)`, icon
 `✅` for `START`, `⚠️` for `WARN`, `❌` for `HANDOFF` — `contextGate.reason` names which threshold
 fired structurally, the report repeats that token rather than a paraphrase of the note.
@@ -151,6 +151,10 @@ deviation nor an error and needs no action — a flaky test, a plan assumption t
 without changing the work. Nothing stood out → leave the field out; never pad it. A finding to act
 on later, such as a pre-existing defect left untouched, is not an observation: it goes into
 `outOfScope` (`{"title", "body"}` entries) and `bin/cfq worker verdict` parks it as a plan entry.
+`preflight` (optional): `injected` when the session used the preflight object the command loaded,
+`fallback` when it made its own preflight call; the field is absent in orchestrator mode, where the
+worker composes the object and does not know the path. Any other value is refused by `phase record`
+and `phase commit` before anything changes.
 
 ## File-Scope Deviation
 
@@ -234,7 +238,10 @@ treat as a red phase, don't move on — a `RECORD_FAILED` result still carries t
 `bin/cfq batch verify` to reconcile later, since the commit itself succeeded and is never undone.
 `status: "HOOK_FAILED"` → treat as a red phase too: the repository's `phaseCommitCommand` exited
 non-zero before the commit, so no commit exists and the phase stays open; its `detail` (the last
-20 output lines) names the cause.
+20 output lines) names the cause. `status: "HOOK_UNTRUSTED"` → also a red phase: the person has not
+approved the current `phaseCommitCommand`, so it never ran, no commit exists and the phase stays
+open; the report names the approval command from `detail` (`settings trust-hook`, which needs a
+terminal). The session never approves the hook itself and looks for no workaround.
 
 ## Phase Commit Trailers
 

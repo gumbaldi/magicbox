@@ -198,16 +198,13 @@ def check_dashboard_todo_delegates(root):
 
 
 # 9. Added by Phase 04 (batch 035), extended by Phase 05: `implement-for-queue/SKILL.md` must keep
-#    its pointer to `ifq-batch-start.md`'s **Start Gate** section reachable, and
-#    `plan-for-queue/SKILL.md` must keep its pointer to the `--overview` call that precedes its
-#    `RESULT` header -- a later edit that drops either mention would silently remove it from the
-#    session's read path while the reference section itself stays in place, undetected by any
-#    other check. One shared assertion over both files, not two copies.
+#    its pointer to `ifq-batch-start.md`'s **Start Gate** section reachable -- a later edit that
+#    drops the mention would silently remove it from the session's read path while the reference
+#    section itself stays in place, undetected by any other check.
 def check_start_gate_and_overview_mentioned(root):
     fails = []
     checks = (
         (root / "skills" / "implement-for-queue" / "SKILL.md", "Start Gate"),
-        (root / "skills" / "plan-for-queue" / "SKILL.md", "--review"),
     )
     for f, needle in checks:
         if not f.is_file():
@@ -520,6 +517,86 @@ def check_audit_wait(root):
     return fails
 
 
+# 21. Added by batch 064 phase 07: the plan release gate is gone. No skill or reference names its
+#     reference file, its commands or its resume wording, and `plan-for-queue/SKILL.md` runs the
+#     two bundle commands. The ifq code review (`ifq-batch-review.md`, `batchReview`) is another
+#     feature and not in the list.
+REMOVED_GATE_VOCABULARY = (
+    "plan-review.md",
+    "bin/cfq batch review",
+    "--review --gate",
+    "awaitingReview",
+    "Resuming a Review",
+)
+PLANNING_BUNDLE_NEEDLES = ("planning open", "planning close")
+
+
+def check_no_plan_review_gate(root):
+    fails = []
+    for f in _md_files(root):
+        rel = f.relative_to(root).parts
+        if rel[0] not in ("skills", "references"):
+            continue
+        text = f.read_text()
+        for needle in REMOVED_GATE_VOCABULARY:
+            if needle in text:
+                fails.append(f"FAIL: {f} still names the removed plan review gate: {needle!r}")
+    skill = root / "skills" / "plan-for-queue" / "SKILL.md"
+    if skill.is_file():
+        text = skill.read_text()
+        for needle in PLANNING_BUNDLE_NEEDLES:
+            if needle not in text:
+                fails.append(f"FAIL: {skill} does not name `{needle}`")
+    return fails
+
+
+# 22. Added by batch 064 phase 08: `plan-for-queue/SKILL.md` reads the planning references in two
+#     parallel groups. The paragraph defining each bold group label names every file of the group,
+#     and the self-critique reference carries a read instruction at most twice: in Group B and in
+#     the interrupted-audit resume rule at Inbox.
+READING_GROUPS = (
+    ("Group A", ("interaction-policy.md", "explore-escalation.md", "grilling.md")),
+    (
+        "Group B",
+        (
+            "phase-quality.md",
+            "phase-template.md",
+            "plan-self-critique.md",
+            "plan-park.md",
+            "batch-context.md",
+            "queue-check.md",
+            "language.md",
+        ),
+    ),
+)
+SELF_CRITIQUE_READ = "references/plan-self-critique.md"
+
+
+def check_pfq_reading_groups(root):
+    fails = []
+    skill = root / "skills" / "plan-for-queue" / "SKILL.md"
+    if not skill.is_file():
+        return fails
+    text = skill.read_text()
+    paragraphs = text.split("\n\n")
+    for label, files in READING_GROUPS:
+        marker = f"**{label}**"
+        group = next((p for p in paragraphs if marker in p), None)
+        if group is None:
+            fails.append(f"FAIL: {skill} does not define {marker}")
+            continue
+        for name in files:
+            if name not in group:
+                fails.append(f"FAIL: {skill}: the {label} paragraph does not name {name}")
+    n = text.count(SELF_CRITIQUE_READ)
+    if n > 2:
+        fails.append(
+            f"FAIL: {skill} names {SELF_CRITIQUE_READ} {n} times; at most twice (Group B and the"
+            " interrupted-audit resume rule)"
+        )
+    return fails
+
+
 def run_all(root):
     fails = []
     fails += check_links_resolve(root)
@@ -543,6 +620,8 @@ def run_all(root):
     fails += check_no_step_letter_references(root)
     fails += check_pfq_single_first_step(root)
     fails += check_audit_wait(root)
+    fails += check_no_plan_review_gate(root)
+    fails += check_pfq_reading_groups(root)
     return fails
 
 
@@ -720,6 +799,54 @@ class ReferencePathsTest(CfqTestCase):
         )
         self.assertEqual([], check_audit_wait(tmp))
 
+    def test_no_plan_review_gate(self):
+        tmp = self._repos_dir / "no-review-gate"
+        (tmp / "skills" / "plan-for-queue").mkdir(parents=True)
+        (tmp / "references").mkdir(parents=True)
+        skill = tmp / "skills" / "plan-for-queue" / "SKILL.md"
+        skill.write_text("Run `bin/cfq planning open` and `bin/cfq planning close`.\n")
+        ref = tmp / "references" / "a.md"
+        ref.write_text("Read plan-review.md, then `--review --gate` and awaitingReview.\n")
+        out = check_no_plan_review_gate(tmp)
+        joined = "\n".join(out)
+        for needle in ("plan-review.md", "--review --gate", "awaitingReview"):
+            self.assertIn(needle, joined, msg=f"check 21 self-test did not catch {needle}")
+
+        ref.write_text("The ifq code review is `ifq-batch-review.md` and `batchReview`.\n")
+        self.assertEqual([], check_no_plan_review_gate(tmp))
+
+        skill.write_text("Run `bin/cfq planning open` only.\n")
+        out = check_no_plan_review_gate(tmp)
+        self.assertEqual(1, len(out), msg=f"a missing planning close should be the one failure: {out}")
+        self.assertIn("planning close", out[0])
+
+    def test_pfq_reading_groups(self):
+        tmp = self._repos_dir / "reading-groups"
+        (tmp / "skills" / "plan-for-queue").mkdir(parents=True)
+        skill = tmp / "skills" / "plan-for-queue" / "SKILL.md"
+        good = (
+            "Resume: read `${CLAUDE_PLUGIN_ROOT}/references/plan-self-critique.md` first.\n\n"
+            "Read **Group A**: interaction-policy.md, explore-escalation.md, grilling.md.\n\n"
+            "Read **Group B**: phase-quality.md, phase-template.md,\n"
+            "`${CLAUDE_PLUGIN_ROOT}/references/plan-self-critique.md`, plan-park.md,\n"
+            "batch-context.md, queue-check.md, language.md.\n"
+        )
+        skill.write_text(good)
+        self.assertEqual([], check_pfq_reading_groups(tmp))
+
+        skill.write_text(good.replace("grilling.md", "").replace("language.md", ""))
+        joined = "\n".join(check_pfq_reading_groups(tmp))
+        self.assertIn("Group A paragraph does not name grilling.md", joined)
+        self.assertIn("Group B paragraph does not name language.md", joined)
+
+        skill.write_text("Read the references.\n")
+        out = check_pfq_reading_groups(tmp)
+        self.assertEqual(2, len(out), msg=f"missing labels should fail both groups: {out}")
+
+        skill.write_text(good + "Read `${CLAUDE_PLUGIN_ROOT}/references/plan-self-critique.md` again.\n")
+        joined = "\n".join(check_pfq_reading_groups(tmp))
+        self.assertIn("at most twice", joined)
+
     def test_question_context_in_dialog(self):
         bad = self._repos_dir / "qctx"
         (bad / "references").mkdir(parents=True)
@@ -781,12 +908,8 @@ class ReferencePathsTest(CfqTestCase):
     def test_start_gate_and_overview_mentioned(self):
         tmp = self._repos_dir / "f9"
         (tmp / "skills" / "implement-for-queue").mkdir(parents=True)
-        (tmp / "skills" / "plan-for-queue").mkdir(parents=True)
         (tmp / "skills" / "implement-for-queue" / "SKILL.md").write_text(
             "no pointer to the gate here\n"
-        )
-        (tmp / "skills" / "plan-for-queue" / "SKILL.md").write_text(
-            "no pointer to the review call here\n"
         )
 
         out = check_start_gate_and_overview_mentioned(tmp)
@@ -796,26 +919,17 @@ class ReferencePathsTest(CfqTestCase):
             joined,
             msg="check 9 self-test did not catch a missing Start Gate mention",
         )
-        self.assertIn(
-            "plan-for-queue",
-            joined,
-            msg="check 9 self-test did not catch a missing --review mention",
-        )
 
         good = self._repos_dir / "f9-good"
         (good / "skills" / "implement-for-queue").mkdir(parents=True)
-        (good / "skills" / "plan-for-queue").mkdir(parents=True)
         (good / "skills" / "implement-for-queue" / "SKILL.md").write_text(
             "read ...ifq-batch-start.md's **Start Gate** section...\n"
-        )
-        (good / "skills" / "plan-for-queue" / "SKILL.md").write_text(
-            'print `bin/cfq brief "<batch-dir>" --review` as returned...\n'
         )
         out = check_start_gate_and_overview_mentioned(good)
         self.assertEqual(
             out,
             [],
-            msg=f"check 9 self-test false-flagged SKILL.md files that mention both: {out}",
+            msg=f"check 9 self-test false-flagged a SKILL.md that mentions the gate: {out}",
         )
 
     def test_references_linked_from_entrypoint(self):
@@ -832,10 +946,10 @@ class ReferencePathsTest(CfqTestCase):
 
         out = check_references_linked_from_entrypoint(tmp)
         joined = "\n".join(out)
-        self.assertIn("indirect.md", joined, msg="check 10 self-test did not catch a reference named only by another reference")
-        self.assertNotIn("direct.md is", joined.replace("indirect.md is", ""), msg="check 10 self-test false-flagged a directly linked reference")
-        self.assertNotIn("viaagent", joined, msg="check 10 self-test false-flagged a reference named by an agent")
-        self.assertEqual(1, len(out), msg=f"check 10 self-test should flag only the indirect file: {out}")
+        self.assertIn("indirect.md", joined, msg="check 21 self-test did not catch a reference named only by another reference")
+        self.assertNotIn("direct.md is", joined.replace("indirect.md is", ""), msg="check 21 self-test false-flagged a directly linked reference")
+        self.assertNotIn("viaagent", joined, msg="check 21 self-test false-flagged a reference named by an agent")
+        self.assertEqual(1, len(out), msg=f"check 21 self-test should flag only the indirect file: {out}")
 
     def test_long_references_have_contents(self):
         tmp = self._repos_dir / "f11"

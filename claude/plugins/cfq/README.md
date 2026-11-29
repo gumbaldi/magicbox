@@ -242,9 +242,9 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 
 | Noun | Purpose |
 |---|---|
-| `batch` | Numbered batch identity: `allocate`/`reconcile` the ledger, `verify`/`recover` a batch's completion state, `review` to hold a batch for plan review, `ready` to clear `.planning`/`.review`. |
+| `batch` | Numbered batch identity: `allocate`/`reconcile` the ledger, `verify`/`recover` a batch's completion state, `ready` to clear `.planning` (it refuses while `.audit` exists). |
 | `branch` | Resolves and creates the per-batch branch (`plan`), checks a candidate name (`check`). |
-| `brief` | Renders a batch or single-phase announcement from the phase files on disk; `--review` prints the plan digest, `--review --changed` only the phases edited since; `--review --gate [--changed]` the compact phase list the release question shows. |
+| `brief` | Renders a batch or single-phase announcement from the phase files on disk. |
 | `changelog` | Reads and writes the changelog (`changelogFile`, default `.claude/cfq/changelog.yml`) (`init`, `commit-message`, `commit`, `normalize`, status lookups). |
 | `ctx` | Post-phase context/rate-limit gate — `OK`/`WARN`/`STOP`. |
 | `dash` | Cross-repo dashboard: queues, phases, config. |
@@ -259,16 +259,17 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 | `overlap` | Cross-batch `## Affected Files` overlap, for `/pfq`'s queue check. |
 | `park` | Writes `.priority`/`.dependsOn`, the git-exclude entry; registers the repo; `--from-plan` (repeatable) consumes the chosen `plan/` inbox entry or entries. |
 | `phase` | Records, reopens, skips (`skip`) or unskips (`unskip`) a phase — ledger entry, `status.json` and the directory move as one transaction. |
-| `preflight-impl` | `/ifq`'s one aggregator call: policy, batch selection, size gate. |
-| `preflight-plan` | `/pfq`'s one aggregator call: policy, language, security capability, queue state. |
+| `preflight-impl` | `/ifq`'s one aggregator call: policy, batch selection, size gate. `--injected` is the read-only form `commands/ifq.md` runs when the command loads. |
+| `preflight-plan` | `/pfq`'s one aggregator call: policy, language, security capability, queue state; `--injected` is the read-only variant `/pfq` runs when the command loads (`preflightInjection`, default on), which never exits non-zero. |
 | `registry` | The cross-repo repo list in `~/.claude/cfq/repos.json`. |
-| `portal` | The report portal's data layer — `sync` writes the data files and the viewer shell, `rebuild [--migrate]` rewrites everything. |
+| `planning` | `/pfq`'s two bundled protocol steps: `open` (security snapshot, batch allocation, queue snapshot) and `close` (lint, `batch ready`, telemetry record/sync/show, portal link; `--preflight injected|fallback` records which preflight path the session used), each one JSON result. |
+| `portal` | The report portal's data layer — `sync` writes the data files and the viewer shell, `rebuild` rewrites everything. |
 | `report` | The batch ledger (`report.json`) — `set-commit`, `skills`, `summary`, `last-failure`, `security`. |
 | `resume` | Done/open phases, last commit, deviations, red-phase history for a batch. |
 | `runtime` | Session id, transcript path, model name, context usage — the one Claude-Code-specific adapter. |
 | `scan` | Every registered/discovered repo's queues, counted live from disk. |
 | `security` | Security snapshot — forge advisories (`gh`/`glab`/`tea`) plus `npm audit`. |
-| `settings` | The global/repo/env settings tiers. |
+| `settings` | The global/repo/env settings tiers; `trust-hook` approves (terminal only), withdraws (`--revoke`) or reports (`--status`) a repository's `phaseCommitCommand`; approving refuses a command with control characters or a newline. |
 | `telemetry` | Turns, wallclock and tokens per planning session and per implemented phase — `record`, `sync`, `show`, and `settle`, which recomputes provisional records once their session has ended. |
 | `trash` | The only sanctioned delete under `.claude/cfq/` — moves to `.trash/<timestamp>/`, never erases. |
 
@@ -286,8 +287,8 @@ half-written batch in the queue:
 
 - `<repo>/.claude/cfq/**` — the three queues, and the only path every `pfq` session writes.
   `bin/cfq layout` (implemented in `scripts/`) is the source of truth for this list; read it there
-  rather than copying the entries into the hook by hand. The batch markers `.planning`, `.review`
-  and `.audit` (held while the post-write audit runs) live inside this tree, so the same allowance
+  rather than copying the entries into the hook by hand. The batch markers `.planning` and
+  `.audit` (held while the post-write audit runs) live inside this tree, so the same allowance
   covers them.
 - `<repo>/CONTEXT.md` and `<repo>/docs/adr/**` — written only on the "Grilling with docs" interview
   path, and easy to miss because no other interview depth touches them.
@@ -410,7 +411,7 @@ locale.
 - **Overview** — what is running comes first: **Now** lists the running batches and the phase each
   is on, **Needs attention** lists the warnings of open batches and of the last ten finished ones
   (red phases, open questions, missing telemetry, undeclared files, language or security warnings)
-  plus batches waiting on a plan review, an unknown dependency or the running audit, and **Last 10
+  plus batches waiting on an unknown dependency or the running audit, and **Last 10
   batches** shows planning and implementation side by side. Below sit the tabs Batches (sortable
   table with status, progress, dates, cost, deviations and flags), Trends (cost per batch, grouped
   by planning and implementation or by model, and a size calibration of turns and output per phase
@@ -506,12 +507,7 @@ stays a warning line.
 
 Precedence: **env var > repo `.claude/cfq/settings.json` > global `settings.json` > default**.
 Change via `/cfq`, or `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings set [--repo <path>] <key>
-<value>`. The legacy per-repo mechanism — an `env` block in `<repo>/.claude/settings.json` — still
-works and still sits at the top tier:
-
-```json
-{ "env": { "CFQ_CODE_LANGUAGE": "en", "CFQ_DOC_LANGUAGES": "de", "CFQ_DOC_LEVEL": "standard" } }
-```
+<value>`.
 
 See [`docs/configuration.md`](docs/configuration.md) for the full settings reference, including
 the language and documentation-level settings.
@@ -519,6 +515,17 @@ the language and documentation-level settings.
 A repo can list the tools it needs in `requiredTools` (for example `py:pytest`): the preflight of
 `/ifq` stops when one is missing, the one of `/pfq` only warns. Entries are names that are looked
 up, never commands that are run.
+
+A repo's `phaseCommitCommand` (a shell command run before every phase commit) only runs after you
+approved that exact command in a terminal: `bin/cfq settings trust-hook`. The prompt refuses a command
+with control characters or a newline and shows it in `repr` form. Only a state of exactly `trusted`
+runs the command; until then `phase commit` stops with `HOOK_UNTRUSTED` and `/ifq` shows a
+`Commit Hook` line; the approval lives in `~/.claude/cfq/trusted-hooks.json`, a changed command asks
+again, a plugin update does not.
+`preflightInjection` (default on) lets `/pfq` and `/ifq` (started without text) fetch their preflight
+when the command loads;
+`bin/cfq settings set preflightInjection false` restores the skill's own preflight call. Inbox
+entries a plan covers are moved to `plan/done/` when the plan is parked.
 
 ### Settings
 

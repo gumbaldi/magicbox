@@ -44,10 +44,17 @@ Before **Batch Selection**: a "Plan mode is active" reminder is present in conte
 
 ## Step 3 — Preflight: Policy, Batch Selection
 
-Print the `PRECHECKS` header, then one call:
+Print the `PRECHECKS` header. No argument text was passed and the context carries a JSON object
+with `"injected": true` whose `status` is not `INJECTION_OFF`, `PREFLIGHT_ERROR` or `INVALID_ARGS`
+(the `/ifq` command ran the preflight while loading) → that object is the preflight result, never
+repeat the call, and remember the path as `injected`. Argument text was passed (an injected object
+is then ignored), `INJECTION_OFF`, `PREFLIGHT_ERROR`, `INVALID_ARGS` or no object → remember
+`fallback` and make one call, with the flags **Arguments** maps (`--intent`, `--select`):
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/cfq" preflight-impl "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 ```
+Classic mode writes the remembered path (`injected` or `fallback`) into every phase object of this
+session as `preflight`.
 `status: "NO_REPO"` → abort, report, end. Otherwise, print `inbox.overview` verbatim right here —
 always, before Model Gate, the start gate or any lock, read-only, no import, no question, even when
 no batch ends up selectable. This one call already resolved the model gate, plugin boundaries and
@@ -63,6 +70,8 @@ rest of the session, not even indirectly — per-phase skill recommendations on 
 ignored. Print `Plugin Boundaries` as returned (the preflight's own line).
 
 **Required Tools.** Print the `Required Tools` line as returned when present; `requiredTools.missing` non-empty → stop immediately, touching nothing.
+
+**Commit Hook.** Print the `Commit Hook` line as returned when present. It never blocks, and the session never approves the hook itself — approval happens only in the user's own terminal.
 
 **Batch Selection.** `status` already reflects the filtered outcome — `NO_BATCH` → report "No open plans for this repo in the queue.", end. `status` is `OK` → print `Batch`, the preflight's own `statusLines` entry exactly as returned. Any other `status` → read `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-start.md`'s **Batch Selection Rules**, which words every such outcome.
 

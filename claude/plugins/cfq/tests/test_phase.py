@@ -16,6 +16,7 @@ from unittest import mock
 from cfq_testlib import CfqTestCase, write_status
 
 import cfq_phase  # noqa: E402
+from cfq_lib import hook_trust  # noqa: E402
 
 
 class CommitStatusLineTest(unittest.TestCase):
@@ -590,6 +591,71 @@ class TestPhase(CfqTestCase):
         self.assertEqual(self._report_json(batch)["phases"], [], "no ledger entry should be written")
         self.assertEqual(self._head_sha(repo), before_sha, "no commit should have been made")
 
+    # ---- the optional `preflight` field of the phase object (injected | fallback) ----------
+
+    def _record_preflight(self, name, extra):
+        batch = self._batch(name)
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        obj = {"phase": "01-a", "status": "green", "deviations": [], "errors": []}
+        obj.update(extra)
+        pf = self._phase_file(batch, obj)
+        return batch, self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+
+    def test_record_stores_preflight_value(self):
+        for value in ("injected", "fallback"):
+            batch, proc = self._record_preflight(f"2026-04-01-pf-{value}", {"preflight": value})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(self._report_json(batch)["phases"][0]["preflight"], value)
+
+    def test_record_without_preflight_has_no_key(self):
+        batch, proc = self._record_preflight("2026-04-02-pf-absent", {})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("preflight", self._report_json(batch)["phases"][0])
+
+    def test_record_refuses_invalid_preflight_before_touching_anything(self):
+        for n, bad in enumerate(("maybe", True, 1)):
+            batch = self._batch(f"2026-04-03-pf-bad-{n}")
+            self._write_phase_md(batch, "01-a")
+            self._write_report(batch, [])
+            pf = self._phase_file(batch, {"phase": "01-a", "status": "green", "preflight": bad})
+            before = (batch / "report.json").read_text()
+            proc = self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("injected", proc.stderr)
+            self.assertIn("fallback", proc.stderr)
+            self.assertTrue((batch / "01-a.md").is_file(), "the phase file must not move")
+            self.assertEqual((batch / "report.json").read_text(), before)
+
+    def test_commit_stores_preflight_value(self):
+        repo, batch = self._git_batch("commit-pf", "2026-04-04-pftopic")
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        self._stage_change(repo)
+        pf = self._phase_file(batch, {
+            "phase": "01-a", "status": "green", "deviations": [], "errors": [], "preflight": "fallback",
+        })
+        proc = self.run_cfq("phase", "commit", str(batch), str(pf), str(self._message_file(batch)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = self.json_out(proc)
+        self.assertEqual(self._head_sha(repo), body["sha"])
+        self.assertEqual(self._report_json(batch)["phases"][0]["preflight"], "fallback")
+
+    def test_commit_refuses_invalid_preflight_before_the_git_commit(self):
+        for n, bad in enumerate(("maybe", True, 1)):
+            repo, batch = self._git_batch(f"commit-pf-bad-{n}", "2026-04-05-pfbad", with_remote=False)
+            self._write_phase_md(batch, "01-a")
+            self._write_report(batch, [])
+            self._stage_change(repo)
+            pf = self._phase_file(batch, {"phase": "01-a", "status": "green", "preflight": bad})
+            head = self._head_sha(repo)
+            proc = self.run_cfq("phase", "commit", str(batch), str(pf), str(self._message_file(batch)))
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("injected", proc.stderr)
+            self.assertIn("fallback", proc.stderr)
+            self.assertEqual(self._head_sha(repo), head, "no commit may be made")
+            self.assertTrue((batch / "01-a.md").is_file(), "the phase stays open")
+
     def test_commit_rejects_red_status(self):
         repo, batch = self._git_batch("commit-red", "2026-03-04-redtopic", with_remote=False)
         self._write_phase_md(batch, "01-a")
@@ -651,8 +717,15 @@ class TestPhase(CfqTestCase):
 
     HOOK_WRITE = "printf '%s %s %s' \"$CFQ_BATCH_NUMBER\" \"$CFQ_PHASE_NUMBER\" \"$CFQ_FIRST_PHASE\" > hook.out && git add hook.out"
 
-    def _set_hook(self, repo, command):
+    def _set_hook(self, repo, command, approve=True):
         self.run_cfq("settings", "set", "--repo", str(repo), "phaseCommitCommand", command, check=True)
+        if approve:
+            self._approve_hook(repo, command)
+
+    def _approve_hook(self, repo, command):
+        # the approval lives under the same home directory `run_cfq` hands the subprocess
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            hook_trust.trust(repo, command)
 
     def _commit_slug(self, repo, batch, slug):
         pf = self._phase_file(batch, {"phase": slug, "status": "green", "summary": "ok"})
@@ -730,6 +803,83 @@ class TestPhase(CfqTestCase):
         proc = self._commit_slug(repo, batch, "01-a")
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertEqual(self.json_out(proc)["status"], "OK")
+
+    def _assert_hook_untrusted(self, repo, batch, before_sha):
+        proc = self._commit_slug(repo, batch, "01-a")
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        body = self.json_out(proc)
+        self.assertEqual(body["status"], "HOOK_UNTRUSTED")
+        self.assertIn("settings trust-hook --repo", body["detail"])
+        self.assertIn(str(repo), body["detail"])
+        self.assert_status_lines_shape(body["statusLines"])
+        self.assertEqual(body["statusLines"][0]["icon"], "fail")
+        self.assertEqual(body["statusLines"][0]["detail"], body["detail"])
+        self.assertEqual(self._head_sha(repo), before_sha, "no commit should have been made")
+        self.assertEqual(self._phases_status(batch)["01-a"]["status"], "open")
+        self.assertTrue((batch / "01-a.md").is_file())
+        return body
+
+    def test_commit_hook_not_approved_is_refused_without_running(self):
+        repo, batch = self._git_batch("hook-untrusted", "061-2026-03-10-hooktopic", with_remote=False)
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        self._set_hook(repo, "touch marker.out", approve=False)
+        self._stage_change(repo)
+        before_sha = self._head_sha(repo)
+        body = self._assert_hook_untrusted(repo, batch, before_sha)
+        self.assertIn("sha256 " + hook_trust.command_hash("touch marker.out")[:12], body["detail"])
+        self.assertFalse((repo / "marker.out").exists(), "the hook must not run")
+
+    def test_commit_hook_gate_fails_closed_on_any_state_but_trusted(self):
+        repo = self.make_repo("gate")
+        batch = repo / "batch"
+        batch.mkdir()
+        for state in ("bogus", "", None, "TRUSTED", "unset"):
+            with self.subTest(state=state):
+                with mock.patch.object(cfq_phase, "settings_get", return_value="touch marker.out"), \
+                        mock.patch.object(hook_trust, "status", return_value=state):
+                    result = cfq_phase._run_commit_hook(repo, batch, "01-a")
+                self.assertEqual(result[0], "untrusted")
+                self.assertFalse((repo / "marker.out").exists(), "the hook must not run")
+
+    def test_commit_hook_gate_runs_a_trusted_command(self):
+        repo = self.make_repo("gate-ok")
+        batch = repo / "061-2026-03-10-gate"
+        batch.mkdir()
+        self._write_phase_md(batch, "01-a")
+        write_status(batch)
+        with mock.patch.object(cfq_phase, "settings_get", return_value="true"), \
+                mock.patch.object(hook_trust, "status", return_value="trusted"):
+            self.assertIsNone(cfq_phase._run_commit_hook(repo, batch, "01-a"))
+
+    def test_commit_hook_changed_after_approval_is_refused_again(self):
+        repo, batch = self._git_batch("hook-changed", "061-2026-03-10-hooktopic", with_remote=False)
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        self._set_hook(repo, "touch marker.out")
+        self._set_hook(repo, "touch other.out", approve=False)
+        self._stage_change(repo)
+        before_sha = self._head_sha(repo)
+        self._assert_hook_untrusted(repo, batch, before_sha)
+        self.assertFalse((repo / "marker.out").exists())
+        self.assertFalse((repo / "other.out").exists())
+
+    def test_commit_hook_approved_after_refusal_runs(self):
+        repo, batch = self._git_batch("hook-approved", "061-2026-03-10-hooktopic", with_remote=False)
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        self._set_hook(repo, self.HOOK_WRITE, approve=False)
+        self._stage_change(repo)
+        self._assert_hook_untrusted(repo, batch, self._head_sha(repo))
+        self._approve_hook(repo, self.HOOK_WRITE)
+        proc = self._commit_slug(repo, batch, "01-a")
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertEqual(self._committed_hook_out(repo), "61 01 1")
+
+    def test_commit_status_line_renders_hook_untrusted_as_a_failure(self):
+        line = cfq_phase.commit_status_line({"status": "HOOK_UNTRUSTED", "detail": "approve me"})
+        self.assertEqual(line["icon"], "fail")
+        self.assertEqual(line["detail"], "approve me")
 
     def test_commit_status_line_renders_hook_failed_as_a_failure(self):
         line = cfq_phase.commit_status_line({"status": "HOOK_FAILED", "detail": "boom"})

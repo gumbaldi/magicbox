@@ -6,7 +6,7 @@
 #        cfq_settings.py describe [<key>]
 #        cfq_settings.py unknown [--repo <path> | --global]
 #        cfq_settings.py menu [--repo <path>] [--group <id>] [--format text|json]
-#        cfq_settings.py migrate <repo-root>
+#        cfq_settings.py trust-hook [--repo <path>] [--revoke] [--status]
 #        cfq_settings.py state get <key> | state set <key> <value>
 """Manages cfq settings: $HOME/.claude/cfq/settings.json (global) and, per repo,
 <repo>/.claude/cfq/settings.json (repo-scoped overrides).
@@ -101,7 +101,8 @@ SCHEMA = {
     "implExploreModelComplex": {"type": "string", "default": "sonnet", "scope": ["global", "repo"], "env": "CFQ_IMPL_EXPLORE_MODEL_COMPLEX", "group": "models", "description": "Model for /ifq Explore agents whose task is to judge rather than to locate."},
     "planSessionEffort": {"type": "enum", "default": "high", "values": ["off", "low", "medium", "high", "xhigh", "max"], "scope": ["global", "repo"], "env": "CFQ_PLAN_SESSION_EFFORT", "group": "models", "description": "Minimum reasoning effort a /pfq session should run at; a lower level prints a warning and never blocks. off disables the check."},
     "implSessionEffort": {"type": "enum", "default": "high", "values": ["off", "low", "medium", "high", "xhigh", "max"], "scope": ["global", "repo"], "env": "CFQ_IMPL_SESSION_EFFORT", "group": "models", "description": "Minimum reasoning effort a /ifq session should run at; a lower level prints a warning and never blocks. off disables the check."},
-    "auditBarrier": {"type": "bool", "default": True, "scope": ["global", "repo"], "env": "CFQ_AUDIT_BARRIER", "group": "planning", "description": "While the post-write audit of a batch runs, `batch review` and `batch ready` refuse and /ifq never offers the batch; false restores the earlier behaviour (no marker, no refusal)."},
+    "auditBarrier": {"type": "bool", "default": True, "scope": ["global", "repo"], "env": "CFQ_AUDIT_BARRIER", "group": "planning", "description": "While the post-write audit of a batch runs, `batch ready` refuses and /ifq never offers the batch; false restores the earlier behaviour (no marker, no refusal)."},
+    "preflightInjection": {"type": "bool", "default": True, "scope": ["global", "repo"], "env": "CFQ_PREFLIGHT_INJECTION", "group": "planning", "description": "/pfq and /ifq fetch their read-only preflight when the command loads (/ifq only when no argument text is passed); false makes the skill run the preflight itself."},
 }
 
 # Only feeds the hint text of `unknown_keys()`: a key that was replaced by another one. A key
@@ -226,8 +227,8 @@ def with_overrides(data):
 
 
 def key_source(key, repo_path, base_json, final_json):
-    """Determines which tier actually supplied `key`'s final value: env:process /
-    env:repo-legacy / repo / global / default. "global"/"repo" mean the key is actually present
+    """Determines which tier actually supplied `key`'s final value: env:process / repo /
+    global / default. "global"/"repo" mean the key is actually present
     in that tier's file on disk — ensure() only ever materializes an empty {} for a fresh global
     file, so a key no one ever `set` stays "default" no matter how many other calls touched it."""
     entry = SCHEMA.get(key, {})
@@ -235,14 +236,6 @@ def key_source(key, repo_path, base_json, final_json):
     if env_name:
         same = base_json.get(key) == final_json.get(key)
         if not same:
-            if repo_path:
-                legacy_settings = os.path.join(repo_path, ".claude", "settings.json")
-                if os.path.isfile(legacy_settings):
-                    legacy = _read_json(legacy_settings, default={})
-                    legacy_env = legacy.get("env", {}) if isinstance(legacy, dict) else {}
-                    legacy_val = legacy_env.get(env_name, "") if isinstance(legacy_env, dict) else ""
-                    if legacy_val and legacy_val == os.environ.get(env_name, ""):
-                        return "env:repo-legacy"
             return "env:process"
     if repo_path:
         repo_file = paths.repo_settings_file(repo_path)
@@ -429,10 +422,8 @@ def cmd_describe(args):
 
 def _marker(source):
     """Maps a `key_source()` result onto the four-letter legend `settings menu` prints:
-    [D] default [G] global [R] repo [E] env — both env flavours (`env:process` and the legacy
-    `env:repo-legacy`) share the E marker, distinguished in text output by a trailing note
-    instead of a fifth letter."""
-    if source in ("env:process", "env:repo-legacy"):
+    [D] default [G] global [R] repo [E] env."""
+    if source == "env:process":
         return "E"
     if source == "repo":
         return "R"
@@ -566,8 +557,6 @@ def _render_menu_group(group_out, repo_path):
             notes.append("global only")
         if "global" not in entry["scope"]:
             notes.append("repo only")
-        if k["source"] == "env:repo-legacy":
-            notes.append("(legacy env)")
         rows.append([
             f"[{k['marker']}]",
             k["key"],
@@ -604,30 +593,6 @@ def cmd_unknown(args):
     print(render.dump_json(unknown_keys(repo_path)))
 
 
-def cmd_migrate(args):
-    repo_root = args.repo_root
-    legacy = os.path.join(repo_root, ".claude", "settings.json")
-    if not os.path.isfile(legacy):
-        print(f"{PROG}: no {legacy} found, nothing to migrate")
-        return
-    legacy_data = _read_json(legacy, default={})
-    env_block = legacy_data.get("env", {}) if isinstance(legacy_data, dict) else {}
-    if not isinstance(env_block, dict):
-        env_block = {}
-    migrated = 0
-    for key, entry in SCHEMA.items():
-        env_name = entry.get("env")
-        if not env_name:
-            continue
-        val = env_block.get(env_name)
-        if not val:
-            continue
-        _apply_set(key, str(val), repo_root)
-        print(f"migrated {key} = {val}")
-        migrated += 1
-    print(f"done — {migrated} key(s) migrated into {repo_root}/.claude/cfq/settings.json; original {legacy} left untouched")
-
-
 def cmd_state_get(args):
     ensure_state()
     data = _read_json(STATE_FILE, default={})
@@ -647,6 +612,66 @@ def cmd_state_set(args):
     data = _read_json(STATE_FILE, default={})
     data[args.key] = parsed
     render.write_json(STATE_FILE, data)
+
+
+def _trust_repo(args):
+    """The repository `trust-hook` acts on: `--repo`, else the git toplevel of the working
+    directory (independent of the CFQ_SETTINGS_AUTO_REPO test switch)."""
+    if args.repo:
+        return os.path.realpath(args.repo)
+    result = proc.git(os.getcwd(), "rev-parse", "--show-toplevel")
+    if result.returncode != 0 or not result.stdout.strip():
+        errors.die(f"{PROG}: trust-hook needs a repository: run it inside one or pass --repo <path>")
+    return os.path.realpath(result.stdout.strip())
+
+
+def cmd_trust_hook(args):
+    """Approves, withdraws or reports the trust of a repository's `phaseCommitCommand`. Only the
+    approval needs a terminal on stdin and stdout, and nothing bypasses that check: revoking and
+    reading only reduce or report trust."""
+    from cfq_lib import hook_trust
+
+    if args.revoke and args.status:
+        errors.die(f"{PROG}: --revoke and --status are mutually exclusive")
+    approving = not (args.revoke or args.status)
+    if approving and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        errors.fail(
+            "NOT_A_TERMINAL",
+            "approving a commit hook needs a terminal on stdin and stdout",
+            "run `bin/cfq settings trust-hook` yourself in a terminal",
+        )
+    repo = _trust_repo(args)
+    ensure()
+    command = with_overrides(merged_tiers(repo)).get("phaseCommitCommand") or ""
+    state = hook_trust.status(repo, command)
+    digest = hook_trust.command_hash(command)[:12] if command else ""
+    if args.status:
+        print(render.dump_json({"repo": repo, "status": state, "hash": digest}))
+        return
+    if args.revoke:
+        removed = hook_trust.revoke(repo)
+        print(f"trust withdrawn for {repo}" if removed else f"nothing was trusted for {repo}")
+        return
+    if not command:
+        errors.die(f"no phase commit hook is set for {repo}")
+    offending = hook_trust.control_characters(command)
+    if offending:
+        errors.die(
+            f"{PROG}: the phase commit hook contains control characters ({', '.join(offending)}) "
+            f"and was not approved; use a single-line command or call a script"
+        )
+    print(f"repo:    {repo}")
+    print(f"command: {command!r}")
+    print(f"hash:    {digest}")
+    try:
+        answer = input("Trust this command? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        print("not trusted")
+        return
+    hook_trust.trust(repo, command)
+    print(f"trusted {digest} for {repo}")
 
 
 def build_parser():
@@ -696,9 +721,11 @@ def build_parser():
     menu_p.add_argument("--format", choices=["text", "json"], default="text")
     menu_p.set_defaults(func=cmd_menu)
 
-    migrate_p = sub.add_parser("migrate")
-    migrate_p.add_argument("repo_root")
-    migrate_p.set_defaults(func=cmd_migrate)
+    trust_p = sub.add_parser("trust-hook")
+    trust_p.add_argument("--repo")
+    trust_p.add_argument("--revoke", action="store_true")
+    trust_p.add_argument("--status", action="store_true")
+    trust_p.set_defaults(func=cmd_trust_hook)
 
     state_p = sub.add_parser("state")
     state_sub = state_p.add_subparsers(dest="state_cmd")
@@ -727,7 +754,8 @@ def main(argv):
             f"set [--repo <path>] <key> <value> | unset [--repo <path>] <key> | describe [<key>] | "
             f"unknown [--repo <path> | --global] | "
             f"menu [--repo <path>] [--group <id>] [--format text|json] | "
-            f"migrate <repo-root> | state get <key> | state set <key> <value>"
+            f"trust-hook [--repo <path>] [--revoke] [--status] | "
+            f"state get <key> | state set <key> <value>"
         )
     func(args)
 

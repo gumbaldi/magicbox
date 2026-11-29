@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Usage: cfq_ifq_preflight.py <repo-root> [--select <batch>] [--intent {resume,start}]
+#        cfq_ifq_preflight.py <repo-root> --injected   (load-time variant of commands/ifq.md)
 """Single read-only preflight aggregator for implement-for-queue's Steps 1-2 (model/plugin policy),
 3a (batch selection), 3b's read-only half (resume and lint state) and 4a/4b (failed-attempt lookup, context
 gate) -- batches every cfq_settings.py/cfq_scan.py/cfq_resume.py/cfq_report.py
@@ -15,6 +16,8 @@ rename would be.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -24,15 +27,15 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from cfq_lib import effort, queue as cfq_queue, render, text, tools  # noqa: E402
-from cfq_lib.proc import cfq_run, git  # noqa: E402
+from cfq_lib import effort, hook_trust, queue as cfq_queue, render, text, tools  # noqa: E402
+from cfq_lib.proc import CFQ_BIN, cfq_run, git  # noqa: E402
 
 PROG = "cfq_ifq_preflight.py"
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 
 GATE_LINE_RE = re.compile(
-    r"^USED=(?P<used>[^ ]+) SIZE=(?P<size>[A-Z]) LIMIT=(?P<limit>-?[0-9]+) "
+    r"^USED=(?P<used>[^ ]+) LIMIT=(?P<limit>-?[0-9]+) "
     r"(?P<verdict>START|WARN|HANDOFF) REASON=(?P<reason>[a-zA-Z]+) \((?P<note>.*)\)$"
 )
 
@@ -48,18 +51,17 @@ def project(batch, keys):
     return {k: batch[k] for k in keys}
 
 
-def render_queue_text(selectable, blocked, planning, in_progress, chosen, review=()):
+def render_queue_text(selectable, blocked, planning, in_progress, chosen):
     """The `QUEUE · <n> open` block the ifq start gate (a later phase) prints: one row per open
     batch across `selectable` (already sorted flagged-first-then-name, per its own caller),
-    `blocked` and `planning`, the latter two appended after in name order. `review` is the subset
-    of `planning` held at the plan review gate. Status resolution is first-match-wins: in
-    progress, then awaiting review (a name in `review`), then planning, then blocked (with its wait list and any
-    unknown dependency folded into the same cell), then selected, then plain ready -- a `high`
+    `blocked` and `planning`, the latter two appended after in name order. `planning` covers both
+    the `.planning` marker and a batch held by `.audit`. Status resolution is first-match-wins: in
+    progress, then planning, then blocked (with its wait list and any unknown dependency folded
+    into the same cell), then selected, then plain ready -- a `high`
     priority entry gets that whole cell prefixed with `high · `. Empty input -> "" (never a bare
     header) -- see references/ifq-batch-start.md for the field this rides on."""
     blocked_by_name = {b["name"]: b for b in blocked}
     planning_set = set(planning)
-    review_set = set(review)
     combined = (
         list(selectable)
         + sorted(blocked, key=lambda b: b["name"])
@@ -73,8 +75,6 @@ def render_queue_text(selectable, blocked, planning, in_progress, chosen, review
         name = entry["name"]
         if name == in_progress:
             status = "in progress"
-        elif name in review_set:
-            status = "awaiting review"
         elif name in planning_set:
             status = "planning"
         elif name in blocked_by_name:
@@ -205,6 +205,20 @@ def batch_line(*, select_batch, inprogress_name, selectable, chosen, cand, resum
     return text.status_entry("Batch", "done", detail)
 
 
+def commit_hook_line(repo_root, command):
+    """The `Commit Hook` entry, or `None` when no `phaseCommitCommand` is set. Never blocks."""
+    state = hook_trust.status(repo_root, command)
+    if state == "unset":
+        return None
+    if state == "trusted":
+        return text.status_entry("Commit Hook", "done", "phaseCommitCommand approved")
+    return text.status_entry(
+        "Commit Hook", "warn",
+        f"phaseCommitCommand not approved · run in a terminal: "
+        f"{CFQ_BIN} settings trust-hook --repo {repo_root}",
+    )
+
+
 def cmd_preflight(args):
     repo = args.repo_root
     select_batch = args.select or ""
@@ -235,6 +249,7 @@ def cmd_preflight(args):
     reporting = project(settings, ["reportDir", "htmlReport"])
     required_tools = tools.check(settings["requiredTools"])
     tools_line = tools.status_entry(required_tools, blocking=True)
+    hook_line = commit_hook_line(repo, settings.get("phaseCommitCommand") or "")
     current_effort = os.environ.get("CLAUDE_EFFORT")
     required_effort = settings["implSessionEffort"]
     effort_warning = effort.check(current_effort, required_effort, "implSessionEffort")
@@ -254,14 +269,13 @@ def cmd_preflight(args):
             break
 
     next_scan = json.loads(cfq_run("scan", "--format=next").stdout)
-    next_entry = {"next": None, "reason": None, "blocked": [], "planning": [], "review": []}
+    next_entry = {"next": None, "reason": None, "blocked": [], "planning": []}
     for r in next_scan.get("repos", []):
         if r.get("path") == repo:
             next_entry = r
             break
 
     planning_names = next_entry["planning"]
-    review_names = next_entry.get("review", [])
     blocked_names = next_entry["blocked"]
     blocked_json = [
         project(b, ["name", "dependsOn", "unknownDeps"])
@@ -295,10 +309,9 @@ def cmd_preflight(args):
             "inbox": inbox, "effort": effort_json,
             "selection": {
                 "selectable": selectable, "blocked": blocked_json, "planning": planning_names,
-                "review": review_names,
                 "inProgress": inprog, "multipleInProgress": multi,
                 "queueText": render_queue_text(
-                    queue_rows, blocked_json, planning_names, inprog or "", "", review=review_names,
+                    queue_rows, blocked_json, planning_names, inprog or "", "",
                 ) or None,
             },
             "requiredTools": required_tools,
@@ -306,6 +319,7 @@ def cmd_preflight(args):
                 model_gate_line(policy, effort_warning),
                 text.plugin_boundaries_line(policy["implBlockedPlugins"]),
                 *([tools_line] if tools_line else []),
+                *([hook_line] if hook_line else []),
             ],
             **EMPTY_SELECTION_TEMPLATE,
         })
@@ -352,12 +366,11 @@ def cmd_preflight(args):
     next_phase = phases_open[0] if phases_open else None
     if next_phase is not None:
         next_slug = next_phase["slug"]
-        next_size = next_phase["size"]
         failed = json.loads(cfq_run("report", "last-failure", str(batch_dir), next_slug).stdout)
         next_phase_json = {**next_phase, "failedAttempt": failed}
 
         gate_proc = subprocess.run(
-            [sys.executable, str(SCRIPT_DIR / "ctx_usage.py"), "gate", next_size,
+            [sys.executable, str(SCRIPT_DIR / "ctx_usage.py"), "gate",
              "--repo", repo],
             capture_output=True, text=True,
         )
@@ -367,13 +380,13 @@ def cmd_preflight(args):
             print(render.dump_json({
                 "status": "GATE_PARSE_FAILED", "detail": gate_line,
                 "action": "ctx_usage.py emitted a gate line that does not match the expected "
-                          "USED/SIZE/LIMIT/verdict/REASON grammar; check ctx_usage.py and "
+                          "USED/LIMIT/verdict/REASON grammar; check ctx_usage.py and "
                           "cfq_ifq_preflight.py for drift",
             }))
             sys.exit(1)
         used = None if m.group("used") == "?" else int(m.group("used"))
         gate_json = {
-            "used": used, "size": m.group("size"), "limit": int(m.group("limit")),
+            "used": used, "limit": int(m.group("limit")),
             "verdict": m.group("verdict"), "reason": m.group("reason"), "note": m.group("note"),
         }
     else:
@@ -387,6 +400,7 @@ def cmd_preflight(args):
         model_gate_line(policy, effort_warning),
         text.plugin_boundaries_line(policy["implBlockedPlugins"]),
         *([tools_line] if tools_line else []),
+        *([hook_line] if hook_line else []),
         batch_line(
             select_batch=select_batch, inprogress_name=inprogress_name, selectable=selectable,
             chosen=chosen, cand=cand, resume_only=resume_only,
@@ -407,10 +421,9 @@ def cmd_preflight(args):
         "effort": effort_json,
         "selection": {
             "selectable": selectable, "blocked": blocked_json, "planning": planning_names,
-            "review": review_names,
             "inProgress": inprogress_name or None, "multipleInProgress": [],
             "queueText": render_queue_text(
-                queue_rows, blocked_json, planning_names, inprogress_name, chosen, review=review_names,
+                queue_rows, blocked_json, planning_names, inprogress_name, chosen,
             ) or None,
         },
         "batch": {
@@ -428,12 +441,60 @@ def cmd_preflight(args):
     }))
 
 
+def _last_line(text_):
+    lines = str(text_).strip().splitlines()
+    return lines[-1] if lines else ""
+
+
+def cmd_injected(args):
+    """The read-only load-time variant `commands/ifq.md` runs: the plain preflight with its
+    output captured and marked `injected: true`. Always exits 0 -- the command must finish
+    loading; any failure becomes `PREFLIGHT_ERROR`, a switched-off setting `INJECTION_OFF`."""
+    def emit(result):
+        result["injected"] = True
+        print(render.dump_json(result))
+
+    if args.select or args.intent:
+        emit({"status": "INVALID_ARGS",
+              "detail": "--injected cannot be combined with --select or --intent; argument "
+                        "text never reaches the load-time preflight"})
+        return
+    try:
+        resolved = git(args.repo_root, "rev-parse", "--show-toplevel")
+        if resolved.returncode != 0:
+            emit({"status": "NO_REPO", "repo": {"root": args.repo_root}})
+            return
+        settings = json.loads(cfq_run("settings", "list", "--repo", resolved.stdout.strip()).stdout)
+        if settings.get("preflightInjection") in (False, "false"):
+            emit({"status": "INJECTION_OFF"})
+            return
+        out, err = io.StringIO(), io.StringIO()
+        detail = ""
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                cmd_preflight(argparse.Namespace(repo_root=args.repo_root, select=None, intent=None))
+        except SystemExit as exc:
+            detail = _last_line(err.getvalue()) or _last_line(exc.code if isinstance(exc.code, str) else "")
+            raise RuntimeError(detail or "preflight exited early") from None
+        result = json.loads(out.getvalue())
+    except Exception as exc:  # the command must always finish loading
+        emit({"status": "PREFLIGHT_ERROR",
+              "detail": _last_line(exc) or type(exc).__name__})
+        return
+    emit(result)
+
+
+def run(args):
+    (cmd_injected if args.injected else cmd_preflight)(args)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog=PROG, add_help=True)
     parser.add_argument("repo_root")
     parser.add_argument("--select")
     parser.add_argument("--intent", choices=["resume", "start"])
-    parser.set_defaults(func=cmd_preflight)
+    parser.add_argument("--injected", action="store_true")
+    parser.set_defaults(func=run)
     return parser
 
 

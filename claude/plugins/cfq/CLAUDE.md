@@ -120,7 +120,10 @@ with the file's move into `done/` and the phase's own Git commit by the single t
 `cfq phase commit <batch-dir> <phase-json-file> <message-file>` for green phases — commits
 whatever is already staged (never runs `git add` itself), first runs the optional repo-only
 `phaseCommitCommand` hook after the nothing-staged check (a non-zero exit stops the commit with
-`HOOK_FAILED`), moves the `.md` file, appends the ledger
+`HOOK_FAILED`; the command runs only when its trust state is exactly `trusted`, so one the user has
+not approved in a terminal through `cfq settings trust-hook` is never run and stops it with
+`HOOK_UNTRUSTED` — the approval is a hash in
+`~/.claude/cfq/trusted-hooks.json`, `cfq_lib/hook_trust.py`), moves the `.md` file, appends the ledger
 entry, backfills the commit SHA and pushes (a push failure stays non-fatal; a failure to record
 after a successful commit is reported with the SHA instead, never reverting the commit); `cfq
 phase record <batch-dir> <phase-json-file>` is the red-phase path (append the ledger entry only,
@@ -145,19 +148,18 @@ re-park during the same `plan-for-queue` session but only while it still exists,
 re-creates it after `batch ready` has removed it — a re-park at that point warns on stderr instead;
 removed only once `plan-for-queue`'s lint step goes clean — a batch younger than 30 minutes with
 this marker still present is still being written and `implement-for-queue`
-never offers it, mirroring `.lock`'s staleness window). `.review` replaces `.planning` when
-`plan-for-queue` enters its review gate (`cfq batch review`), stores a per-file hash snapshot,
-has no staleness window, and is removed only by `cfq batch ready`; `implement-for-queue` never
-offers a batch that carries it. `.audit` (written by `cfq batch audit start` while `plan-for-queue`'s
-post-write audit runs in the background, removed by `cfq batch audit done`) is held like `.review`:
-scan and both preflights report the batch as planning, `batch review` and `batch ready` refuse while
-it exists, and `implement-for-queue` never offers it; the `auditBarrier` setting (default `true`)
+never offers it, mirroring `.lock`'s staleness window). `.audit` (written by `cfq batch audit start`
+while `plan-for-queue`'s post-write audit runs in the background, removed by `cfq batch audit
+done`) holds the batch: scan and both preflights report it as planning, `batch ready` refuses
+while it exists, and `implement-for-queue` never offers it; a leftover review marker file is ignored
+by the scan and deleted by `batch ready`; the `auditBarrier` setting (default `true`)
 switches the marker off, and the `audit` entries in `report.json` (duration, findings) are the
 comparison metric. A batch has a `done/` for finished phases
 and a sibling `impl/done/` for finished batches); `plan/` is the inbox of planning requests
 (`<YYYY-MM-DD>-<slug>.md`, format in `claude/plugins/cfq/references/queue-entries.md`) that `implement-for-queue` drops for
 follow-up work out of scope for the current phase, and `plan-for-queue` reads and parks into `done/`
-(an entry whose fix landed incidentally, rather than through `park --from-plan`, is closed instead
+(every entry the plan covers, not only the one the user chose, goes through `park --from-plan` at
+Park; an entry whose fix landed incidentally, outside any plan, is closed instead
 via `cfq note close`, which appends a `## Closed` section and moves it into `plan/done/`);
 `todo/` holds one-off follow-ups (`<YYYY-MM-DD>-<slug>.md`, optional `check: <shell-command>` line)
 that `implement-for-queue` writes, `code-for-queue` works off through `cfq note sweep` (**Management**,
@@ -166,7 +168,7 @@ current repo only). `implement-for-queue` reads `impl/`, writes `plan/` and `tod
 carries `baseCommit`, the commit a pre-existing failure is proven against)
 may sit in a batch directory next to `status.json`. `cfq worker verdict` parks the report's `outOfScope`
 findings as `plan/` entries and raises the `skippedCheck` trigger for a planned check the report lists
-as not run. `cfq brief --review --gate` prints the compact phase list the release question shows. `.lock`, `telemetry.jsonl` (one line per planning
+as not run. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
 session and per phase) and `.maintenance` (the maintenance-run marker) stay at the queue root, not
 inside any of the three subdirectories — `.lock` is held by the currently running
 `implement-for-queue` session, liveness derived from the holder's transcript mtime. Apart from phase
@@ -197,9 +199,7 @@ env vars on top on read only — a `set` on an env-overridden key writes the fil
 until the variable is gone. Adding a setting means adding **one schema entry** — type, default,
 scope (`global` and/or `repo`), optional `env` mapping, description — every subcommand
 (`list`/`get`/`set`/`unset`/`describe`) and every precedence tier reads that one entry generically,
-there is no second hand-written case arm or table to keep in sync. `migrate <repo-root>` copies
-whatever the legacy per-repo `env` block (`<repo>/.claude/settings.json`) currently overrides into
-the new repo-scoped file, so that mechanism doesn't have to live forever. `stopUsed`
+there is no second hand-written case arm or table to keep in sync. `stopUsed`
 is resolved by `ctx_usage.py` through `bin/cfq settings get stopUsed`, same precedence chain as
 any other setting — anyone reworking that script breaks the precedence chain at exactly that
 point. `preflight-impl` passes its repository with `--repo`; a bare `bin/cfq ctx` relies on the
@@ -354,7 +354,7 @@ first, not take this paragraph on faith.
 
 **`cfq_portal.py` is the data layer behind `<repo>/.claude/cfq/reports/index.html`**, and, since
 batch `040` phase 05, the *only* HTML `report` produces — a `portal sync <repo-root> [--batch
-<name>]...` / `portal rebuild <repo-root> [--migrate]` pair that writes into
+<name>]...` / `portal rebuild <repo-root>` pair that writes into
 `<repo>/.claude/cfq/reports/data/`: `site.js` (repo, commit URL, plugin version), `queue.js` (the
 repo overview — totals, per-size baselines, calibration points, one row per batch and per entry),
 `batch/<name>.js` (context, phases with their attempts, cost, notes, closing result, flags, and an
@@ -409,8 +409,7 @@ The viewer shell is every file in the plugin's `portal/` directory: `install_she
 directory (`shell_files()` — `index.html` goes to the root, everything else to `assets/`), so a new
 script needs no registration, and runs whenever `reports/.portal-version` differs from the running
 plugin's own version. The same version change deletes what the new version no longer ships — files in
-`assets/` that `portal/` lacks and the flat `<batch>.html` files the retired per-batch renderer left
-under `reports/` (`remove_legacy_html()`) — and reports both in `removed`; an unchanged version
+`assets/` that `portal/` lacks — and reports them in `removed`; an unchanged version
 copies and removes nothing. The viewer is several plain scripts on one shared `CFQ` namespace
 (`core.js` first, `app.js` last — router, route table and data-path rules; `overview.js` — the Now,
 Needs attention and Last 10 sections, the sortable batch table and the Trends tab; later views register through `CFQ.core.register(slot, item)` instead
@@ -443,11 +442,7 @@ acquire`, `finish`, `batch ready`, `trash put`/`restore`, `note`'s mutating verb
 fires `cfq_lib/portal_hook.py`'s `sync()` as a side effect after its own mutation succeeds — first
 `telemetry settle`, then the portal sync, the latter gated on `htmlReport` and neither touching
 the triggering verb's own exit code or stdout. The portal is the only HTML cfq produces; on demand,
-`bin/cfq portal sync <repo-root>` refreshes it. `portal rebuild <repo-root> --migrate` is the
-one-time cleanup for a repo that still carries the old per-batch HTML
-files — it deletes every stale `reports/*.html` (repo-local, and this repo's own mirror directory
-under `reportDir` when set) whose name matches a batch's own shape, never touching `assets/`,
-`data/`, or the portal's own `index.html`.
+`bin/cfq portal sync <repo-root>` refreshes it.
 
 ## Conventions
 
@@ -512,7 +507,8 @@ under `reportDir` when set) whose name matches a batch's own shape, never touchi
 
 Every read-only aggregator (`cfq_pfq_preflight.py`, `cfq_ifq_preflight.py`, `cfq_scan.py
 --format=`, `cfq_runtime.py plugins`, and any future one) reports a
-`status` field skills react to structurally, never by parsing prose. `status` is always exactly one
+`status` field skills react to structurally, never by parsing prose (`cfq_ifq_preflight.py` has the
+same read-only `--injected` mode as `cfq_pfq_preflight.py`). `status` is always exactly one
 of:
 
 - `OK` — normal result, no caller action needed beyond reading `data`.
@@ -521,8 +517,8 @@ of:
 - `MULTIPLE_IN_PROGRESS` — more than one batch has an active lock/in-progress marker (invariant
   violation, must be surfaced, never silently picked around).
 - `BLOCKED` — batch exists but `.dependsOn` is unsatisfied.
-- `PLANNING` — batch still has its `.planning` marker, or is held by `.review` or `.audit`; not
-  implementation-ready. The `review` field carries the distinction, no new status string.
+- `PLANNING` — batch still has its `.planning` marker, or is held by `.audit`; not
+  implementation-ready.
 - `LOCKED` — another session holds the repo lock.
 - `DIRTY` — repo has uncommitted changes where a clean tree was required.
 - `UNKNOWN_CONTEXT` — context usage could not be resolved (mirrors `ctx_usage.py`'s existing
