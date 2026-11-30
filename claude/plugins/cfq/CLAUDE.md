@@ -46,10 +46,9 @@ python3 -m unittest discover -s claude/plugins/cfq/tests -k settings   # one are
 The test suite sets `CFQ_SETTINGS_AUTO_REPO=0` through `cfq_testlib.py`, so a settings read never
 picks up this checkout's own settings file.
 
-The suite runs with `python3 -m pytest claude/plugins/cfq/tests`; this repository declares
-`py:pytest` in `requiredTools` (set by the last phase of batch 059), and a `py:` entry is checked
-with the session shell's `python3`, so `/ifq` stops here when that interpreter has no pytest.
-`python3 -m unittest discover -s claude/plugins/cfq/tests` runs the same files.
+The suite is stdlib `unittest` and runs with the session shell's `python3` through the commands
+above. CI (`.github/workflows/cfq.yml`) installs pytest and runs the same files with it; this
+repository declares no `requiredTools`.
 
 ```bash
 claude plugin eval claude/plugins/cfq --case <name> --runs 1 --ablation none --scaffold --trust-plugin --no-publish
