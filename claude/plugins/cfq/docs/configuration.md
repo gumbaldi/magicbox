@@ -133,6 +133,13 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | `implExploreModelComplex` | `CFQ_IMPL_EXPLORE_MODEL_COMPLEX` | `sonnet` | global, repo | model for ifq's Explore agents whose task is to judge rather than to locate |
 | `planSessionEffort` | `CFQ_PLAN_SESSION_EFFORT` | `high` | global, repo | minimum reasoning effort a `/pfq` session should run at (`off`, `low`, `medium`, `high`, `xhigh`, `max`); a lower level prints a warning under the model line and never blocks. `off` disables the check |
 | `implSessionEffort` | `CFQ_IMPL_SESSION_EFFORT` | `high` | global, repo | the same for `/ifq` |
+| `workerModels` | `CFQ_WORKER_MODELS` | `sonnet,haiku` | global, repo | models a phase worker may run on; the first entry is the default worker, a phase's `## Model` section may name any entry, an escalation goes to the next stronger entry; empty falls back to `orchestratorModels`, then `implModels` |
+| `workerEffort` | `CFQ_WORKER_EFFORT` | `high` | global, repo | effort a phase worker is spawned with (`low`, `medium`, `high`, `xhigh`, `max`) unless its `## Model` section names one |
+| `testerModel` | `CFQ_TESTER_MODEL` | `haiku` | global, repo | model of the tester agent that checks a worker's staged result before the orchestrator commits it; `off` lets the worker commit itself without a check |
+| `testerEffort` | `CFQ_TESTER_EFFORT` | `high` | global, repo | effort the tester agent is spawned with |
+| `exploreEffort` | `CFQ_EXPLORE_EFFORT` | `medium` | global, repo | effort of `/pfq` and `/ifq` Explore agents that locate |
+| `exploreEffortComplex` | `CFQ_EXPLORE_EFFORT_COMPLEX` | `high` | global, repo | effort of `/pfq` and `/ifq` Explore agents that judge |
+| `planProofRead` | `CFQ_PLAN_PROOF_READ` | `true` | global, repo | `/pfq`'s post-write audit also runs a proof-reading agent over every phase planned for a model below the default worker; `false` skips it |
 
 ### Planning
 
