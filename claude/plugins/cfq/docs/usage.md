@@ -133,7 +133,7 @@ mode, the default).
 ### Escalation and the batch review
 
 `⚠️ Escalation` appears when a worker judged its phase harder than planned and handed it to the
-next stronger model from `implModels`. That model continues on the working tree with a handover
+next stronger model from `workerModels`. That model continues on the working tree with a handover
 note; no question is asked. A phase is escalated once per session, and a worker that cannot
 escalate further asks you instead. A phase that failed on a smaller model than the default is
 retried on the default model on the next `/ifq` run.
