@@ -3,7 +3,21 @@
   branch: cfq/069-2026-11-30-inbox-claude-md-path-pytest-gate-and-skill-budget
   base: cfq/068-2026-11-30-session-tool-probe-and-file-based-worker-reports
   started: 2026-11-30
-  status: in-progress
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-drop-the-pytest-requirement"
+      status: "green"
+      summary: "Removed the requiredTools key (py:pytest) from the repository settings via cfq settings unset, and replaced the pytest paragraph in claude/plugins/cfq/CLAUDE.md with a note that the suite is stdlib unittest and CI installs pytest."
+    - phase: "02-document-the-left-out-claude-md-path"
+      status: "green"
+      summary: "documented the path for a left-out CLAUDE.md edit in the worker definition, the orchestrator reference, the README and the design notes"
+    - phase: "03-slim-the-planning-skill"
+      status: "green"
+      summary: "moved the rare-path instructions of the planning skill into reference files, bringing SKILL.md to 14393 characters as loaded"
+    - phase: "04-add-the-worker-row-and-release-0-50-0"
+      status: "green"
+      summary: "Added the `worker` row to the README command reference table after the `trash` row and bumped cfq's plugin version from 0.49.0 to 0.50.0."
 - batchNumber: 68
   batch: 068-2026-11-30-session-tool-probe-and-file-based-worker-reports
   branch: cfq/068-2026-11-30-session-tool-probe-and-file-based-worker-reports
