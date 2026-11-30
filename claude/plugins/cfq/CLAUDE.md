@@ -47,8 +47,9 @@ The test suite sets `CFQ_SETTINGS_AUTO_REPO=0` through `cfq_testlib.py`, so a se
 picks up this checkout's own settings file.
 
 The suite runs with `python3 -m pytest claude/plugins/cfq/tests`; this repository declares
-`py:pytest` in `requiredTools` (set by the last phase of batch 059), so `/ifq` stops here when
-pytest is missing. `python3 -m unittest discover -s claude/plugins/cfq/tests` runs the same files.
+`py:pytest` in `requiredTools` (set by the last phase of batch 059), and a `py:` entry is checked
+with the session shell's `python3`, so `/ifq` stops here when that interpreter has no pytest.
+`python3 -m unittest discover -s claude/plugins/cfq/tests` runs the same files.
 
 ```bash
 claude plugin eval claude/plugins/cfq --case <name> --runs 1 --ablation none --scaffold --trust-plugin --no-publish
@@ -166,7 +167,8 @@ that `implement-for-queue` writes, `code-for-queue` works off through `cfq note 
 current repo only). `implement-for-queue` reads `impl/`, writes `plan/` and `todo/`;
 `plan-for-queue` reads `plan/`, writes `impl/`. `.worker-brief.json` (written by `cfq worker brief`, read by the phase worker, replaced per phase;
 carries `baseCommit`, the commit a pre-existing failure is proven against)
-may sit in a batch directory next to `status.json`. `cfq worker verdict` parks the report's `outOfScope`
+and `.worker-report.json` (written by `cfq worker report` under `strictWorkerReport`, read and removed
+by `cfq worker verdict --from-file`) may sit in a batch directory next to `status.json`. `cfq worker verdict` parks the report's `outOfScope`
 findings as `plan/` entries and raises the `skippedCheck` trigger for a planned check the report lists
 as not run. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
 session and per phase) and `.maintenance` (the maintenance-run marker) stay at the queue root, not
