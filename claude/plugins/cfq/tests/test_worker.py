@@ -919,5 +919,204 @@ class WorkerReportFileTest(CfqTestCase):
         self.assertTrue(self.report_file.exists())
 
 
+class WorkerDeferredCommitTest(CfqTestCase):
+    """`worker brief --defer-commit`: the worker stops at "staged", `worker report --message-file`
+    stores the handover and `worker commit` commits exactly that staged state."""
+
+    MESSAGE = "Implement the phase\n\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\n"
+    HANDOVER_FILES = (".worker-report.json", ".worker-commit.json", ".tester-state.json")
+
+    def setUp(self):
+        super().setUp()
+        self.repo, self.batch_dir = self._git_batch("deferredrepo", "001-2026-01-01-x")
+        (self.batch_dir / "01-a.md").write_text(PHASE)
+        write_status(self.batch_dir)
+        self.report_file = self.batch_dir / ".worker-report.json"
+        self.commit_file = self.batch_dir / ".worker-commit.json"
+        self.message_file = self._repos_dir / "message.txt"
+        self.message_file.write_text(self.MESSAGE)
+
+    # ---- fixtures, as in test_phase.py: a real repo with a bare `origin` -------------------
+
+    def _init_repo(self, name):
+        repo = self._repos_dir / name
+        repo.mkdir(parents=True, exist_ok=True)
+        self.run_clean("git", "init", "-q", "-b", "main", cwd=repo)
+        self.run_clean("git", "config", "user.email", "a@b.c", cwd=repo)
+        self.run_clean("git", "config", "user.name", "a", cwd=repo)
+        self.run_clean("git", "commit", "--allow-empty", "-q", "-m", "init", cwd=repo)
+        return repo
+
+    def _git_batch(self, repo_name, batch_name):
+        repo = self._init_repo(repo_name)
+        remote = self._repos_dir / f"{repo.name}-remote.git"
+        self.run_clean("git", "init", "-q", "--bare", "-b", "main", str(remote))
+        self.run_clean("git", "remote", "add", "origin", str(remote), cwd=repo)
+        self.run_clean("git", "push", "-q", "origin", "main", cwd=repo)
+        batch = repo / ".claude" / "cfq" / "impl" / batch_name
+        batch.mkdir(parents=True)
+        return repo, batch
+
+    def _stage_change(self, filename="feature.txt", content="built\n"):
+        (self.repo / filename).write_text(content)
+        self.run_clean("git", "add", filename, cwd=self.repo)
+
+    def _head_sha(self):
+        return self.run_clean("git", "rev-parse", "HEAD", cwd=self.repo).stdout.strip()
+
+    # ---- calls -----------------------------------------------------------------------------
+
+    def _worker(self, *args):
+        return self.run_cfq("worker", *args, home=self.home)
+
+    def _brief(self, *flags):
+        proc = self._worker("brief", str(self.batch_dir), "--phase", "01", *flags)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads((self.batch_dir / ".worker-brief.json").read_text())
+
+    def _report(self, **fields):
+        report = {"phase": "01-a", "status": "green", **fields}
+        source = self._repos_dir / "report-in.json"
+        source.write_text(json.dumps(report))
+        return self._worker(
+            "report", str(self.batch_dir), str(source), "--message-file", str(self.message_file),
+        )
+
+    def _hand_over(self, **fields):
+        self._stage_change()
+        proc = self._report(**fields)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc
+
+    def _commit(self):
+        return self._worker("commit", str(self.batch_dir))
+
+    # ---- cases -----------------------------------------------------------------------------
+
+    def test_a_deferred_brief_offers_no_phase_commit(self):
+        brief = self._brief("--defer-commit")
+        self.assertEqual(brief["commitMode"], "deferred")
+        self.assertNotIn("phaseCommit", brief["commands"])
+        self.assertTrue(brief["commands"]["workerReport"].endswith("--message-file <message-file>"))
+
+    def test_a_deferred_brief_offers_the_report_call_without_strict_reports(self):
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "strictWorkerReport", "false", check=True)
+        brief = self._brief("--defer-commit")
+        self.assertTrue(brief["commands"]["workerReport"].endswith("--message-file <message-file>"))
+
+    def test_b_plain_brief_lets_the_worker_commit(self):
+        brief = self._brief()
+        self.assertEqual(brief["commitMode"], "worker")
+        self.assertIn("phaseCommit", brief["commands"])
+        self.assertNotIn("--message-file", brief["commands"]["workerReport"])
+
+    def test_brief_removes_an_earlier_handover(self):
+        self._hand_over()
+        self._brief("--defer-commit")
+        self.assertFalse(self.commit_file.exists())
+
+    def test_c_report_stores_the_handover(self):
+        proc = self._hand_over()
+        self.assertEqual(json.loads(proc.stdout)["commitFile"], str(self.commit_file.resolve()))
+        tree = self.run_clean("git", "write-tree", cwd=self.repo).stdout.strip()
+        self.assertEqual(
+            json.loads(self.commit_file.read_text()),
+            {"phase": "01-a", "message": self.MESSAGE, "tree": tree},
+        )
+
+    def test_d_message_file_with_a_red_report_is_malformed(self):
+        proc = self._report(status="red", errors=["boom"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+        self.assertFalse(self.report_file.exists())
+        self.assertFalse(self.commit_file.exists())
+
+    def test_unreadable_message_file_is_malformed(self):
+        self.message_file.unlink()
+        proc = self._report()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+        self.assertFalse(self.report_file.exists())
+        self.assertFalse(self.commit_file.exists())
+
+    def test_report_without_a_message_file_drops_the_handover(self):
+        self._hand_over()
+        source = self._repos_dir / "question.json"
+        source.write_text(json.dumps({"phase": "01-a", "status": "question", "question": "Which?"}))
+        proc = self._worker("report", str(self.batch_dir), str(source))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(self.commit_file.exists())
+        body = json.loads(self._worker("verdict", str(self.batch_dir), "--from-file").stdout)
+        self.assertEqual(body["verdict"], "ASK")
+
+    def test_e_verdict_is_test_while_the_handover_is_pending(self):
+        for triggers in ([], ["omitted"]):
+            self._stage_change(content=f"{triggers}\n")
+            self.assertEqual(self._report(triggers=triggers).returncode, 0)
+            proc = self._worker("verdict", str(self.batch_dir), "--from-file")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            body = json.loads(proc.stdout)
+            self.assertEqual(body["verdict"], "TEST")
+            self.assertEqual(body["statusLines"], [])
+            self.assertEqual(body["triggers"], triggers)
+            self.assertTrue(self.report_file.exists())
+            self.assertTrue(self.commit_file.exists())
+
+    def test_f_commit_closes_the_phase_and_removes_the_handover(self):
+        self._hand_over(commit=None)
+        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "haiku"}
+        (self.batch_dir / ".tester-state.json").write_text(json.dumps(tester))
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["status"], "OK")
+        self.assertEqual(body["sha"], self._head_sha()[:len(body["sha"])])
+        self.assertTrue(body["sha"])
+        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit", "Cost"])
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["triggers"], [])
+        self.assertEqual(body["report"]["phase"], "01-a")
+        status = json.loads((self.batch_dir / "status.json").read_text())
+        self.assertEqual(status["phases"]["01-a"]["status"], "done")
+        entry = json.loads((self.batch_dir / "report.json").read_text())["phases"][-1]
+        self.assertEqual(entry["tester"], tester)
+        for name in self.HANDOVER_FILES:
+            self.assertFalse((self.batch_dir / name).exists(), name)
+
+    def test_g_commit_refuses_a_changed_tree(self):
+        self._hand_over()
+        self._stage_change("late.txt", "staged afterwards\n")
+        before = self._head_sha()
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "TREE_CHANGED")
+        self.assertEqual(self._head_sha(), before)
+        self.assertTrue(self.report_file.exists())
+        self.assertTrue(self.commit_file.exists())
+
+    def test_h_commit_without_a_handover(self):
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "NO_HANDOVER")
+
+    def test_i_commit_asks_for_the_reports_triggers(self):
+        self._hand_over(triggers=["omitted"], checks=[dict(_SKIP, attempted="x", reason="y")])
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        self.assertEqual(body["triggers"], ["omitted", "skippedCheck"])
+
+    def test_failed_phase_commit_stops_and_keeps_the_handover(self):
+        self.assertEqual(self._report().returncode, 0)  # nothing staged
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["status"], "NOTHING_STAGED")
+        self.assertEqual(body["verdict"], "STOP")
+        self.assertTrue(self.report_file.exists())
+        self.assertTrue(self.commit_file.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # Usage: cfq_worker.py brief <batch-dir> --phase <NN> [--model-override <name>] [--handover-file <path>]
-#        cfq_worker.py report <batch-dir> <report-json-file|->
+#                            [--defer-commit]
+#        cfq_worker.py report <batch-dir> <report-json-file|-> [--message-file <path>]
 #        cfq_worker.py verdict <batch-dir> [--from-file]
+#        cfq_worker.py commit <batch-dir>
 """The deterministic spine of orchestrator mode: composing the briefing a phase worker is spawned
 with (`brief`), and deciding what the worker's returned report means for the stop rule
 (`verdict`). Both are functions of data already on disk plus, for `verdict`, the worker's own
@@ -14,16 +16,31 @@ replaced on every call) and prints a small object: `status`, `batch`, `batchDir`
 `model` and `escalation` the orchestrator reads itself, and `announcement`. A batch or phase that
 does not resolve prints `NO_BATCH` and writes no file; an unwritable file exits non-zero with one
 line on standard error and nothing on standard output. `brief` removes an earlier phase's
-`<batch-dir>/.worker-report.json`. Its `commands` always hold `phaseReopen` and, only while
-`strictWorkerReport` is on, `workerReport` (the call to `report`).
+`<batch-dir>/.worker-report.json` and `<batch-dir>/.worker-commit.json`. Its `commands` always hold
+`phaseReopen` and, only while `strictWorkerReport` is on, `workerReport` (the call to `report`).
+`commitMode` is `worker`, or `deferred` under `--defer-commit`: the worker then stops at "staged",
+`commands` holds no `phaseCommit` and always holds `workerReport`, ending in `--message-file`.
 
 `report` checks the JSON object in the named file (`-` is standard input) and stores it as
 `<batch-dir>/.worker-report.json`, replacing an earlier one, then prints `status` and `reportFile`.
 It refuses with `MALFORMED_REPORT`, writing nothing, every shape `verdict` refuses and a report
-without a non-empty `phase`; a missing batch directory fails `NO_BATCH`.
+without a non-empty `phase`; a missing batch directory fails `NO_BATCH`. `--message-file` (a green
+report only, else `MALFORMED_REPORT`, as for an unreadable file) also stores
+`<batch-dir>/.worker-commit.json` = `{"phase", "message", "tree"}`, `tree` being `git write-tree` of
+the index (`NO_TREE` when git cannot answer), and prints its path as `commitFile`. A report stored
+without the flag removes an earlier handover.
 
 `verdict --from-file` reads that stored report instead of stdin (`NO_REPORT` when there is none),
-adds it to the result as `report` and removes the file; a verdict that fails keeps the file.
+adds it to the result as `report` and removes the file; a verdict that fails keeps the file. While
+`.worker-commit.json` exists, a verdict that would be `CONTINUE` or `ASK` is `TEST` instead, with
+`statusLines: []` (no cost is recorded yet), and the stored report stays.
+
+`commit` commits the handed-over phase through `bin/cfq phase commit`. It fails `NO_HANDOVER`
+without a green report and its matching handover, and `TREE_CHANGED` when the index no longer
+equals the stored `tree`. The ledger entry is the report without `commit`, plus `tester`, the
+object in `<batch-dir>/.tester-state.json` when that file parses. It prints the `phase commit`
+result with `verdict`: on `OK` also `triggers` and `report`, as `CONTINUE`/`ASK`, and the three
+handover files are removed; otherwise `STOP`, exit 1, the files kept.
 
 `verdict`'s report contract: `{"status": "green"|"red"|"question", "triggers": [...], "question":
 "..."}`; `"escalate"` (with a `handover` object) is the fourth status and returns `ESCALATE`.
@@ -77,6 +94,8 @@ PROG = "cfq_worker.py"
 
 BRIEF_FILE = ".worker-brief.json"
 REPORT_FILE = ".worker-report.json"
+COMMIT_FILE = ".worker-commit.json"
+TESTER_STATE_FILE = ".tester-state.json"
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -145,6 +164,12 @@ def repo_root_of(batch_dir):
     return proc.stdout.strip() if proc.returncode == 0 else str(batch_dir.parents[3])
 
 
+def staged_tree(repo_root):
+    """`git write-tree` of the index, or None when git cannot answer."""
+    proc = proc_git(repo_root, "write-tree")
+    return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+
 def base_commit(repo_root, batch):
     """The commit `batch` started from: the parent of the oldest commit carrying the trailer
     `CFQ-Batch: <batch>`, or the current HEAD while no phase commit exists; `None` when the
@@ -208,6 +233,14 @@ def skipped_checks(value):
             for e in value if e["status"] == "skipped"]
 
 
+def green_triggers(report, skipped):
+    """The stop-rule triggers of a green report; `skipped` is its accepted skipped checks."""
+    triggers = [t for t in report.get("triggers") or [] if t in GREEN_TRIGGERS]
+    if skipped:
+        triggers.append(SKIPPED_CHECK_TRIGGER)
+    return triggers
+
+
 def finding_slug(title):
     ascii_title = title.encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "-", ascii_title).strip("-")[:60].strip("-") or "finding"
@@ -242,7 +275,7 @@ def park_out_of_scope(entries, batch_dir, phase):
     return paths
 
 
-def build_commands(plugin_root, repo_root, batch_dir, phase_slug):
+def build_commands(plugin_root, repo_root, batch_dir, phase_slug, deferred=False):
     commands = {
         "phaseCommit": (
             f"{plugin_root}/bin/cfq phase commit {batch_dir} <phase-json-file> <message-file>"
@@ -254,7 +287,13 @@ def build_commands(plugin_root, repo_root, batch_dir, phase_slug):
         ),
         "phaseReopen": f"{plugin_root}/bin/cfq phase reopen {batch_dir} {phase_slug}",
     }
-    if strict_worker_report(batch_dir):
+    if deferred:
+        del commands["phaseCommit"]
+        commands["workerReport"] = (
+            f"{plugin_root}/bin/cfq worker report {batch_dir} <report-json-file> "
+            "--message-file <message-file>"
+        )
+    elif strict_worker_report(batch_dir):
         commands["workerReport"] = (
             f"{plugin_root}/bin/cfq worker report {batch_dir} <report-json-file>"
         )
@@ -333,11 +372,14 @@ def cmd_brief(args):
             errors.fail("HANDOVER_UNREADABLE", detail=f"{args.handover_file}: {e}")
             return
 
-    commands = build_commands(str(PLUGIN_ROOT), repo_root, batch_dir, phase_slug)
+    commands = build_commands(
+        str(PLUGIN_ROOT), repo_root, batch_dir, phase_slug, deferred=args.defer_commit,
+    )
 
     brief_file = batch_dir / BRIEF_FILE
     try:
         (batch_dir / REPORT_FILE).unlink(missing_ok=True)
+        (batch_dir / COMMIT_FILE).unlink(missing_ok=True)
         render.write_json(brief_file, {
             "status": "OK",
             "batch": batch_dir.name,
@@ -358,6 +400,7 @@ def cmd_brief(args):
             "failedAttempt": failed_attempt,
             "model": model,
             "modelSource": model_source,
+            "commitMode": "deferred" if args.defer_commit else "worker",
             "effort": effort,
             "escalation": {"next": next_stronger(model, settings)},
             "handover": handover,
@@ -427,12 +470,31 @@ def cmd_report(args):
     phase = report.get("phase")
     if not isinstance(phase, str) or not phase.strip():
         errors.fail("MALFORMED_REPORT", detail="phase must be a non-empty string")
+    handover = None
+    if args.message_file:
+        if report["status"] != "green":
+            errors.fail("MALFORMED_REPORT", detail="--message-file is only for a green report")
+        try:
+            message = pathlib.Path(args.message_file).read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            errors.fail("MALFORMED_REPORT", detail=f"cannot read {args.message_file}: {e}")
+        tree = staged_tree(repo_root_of(batch_dir.resolve()))
+        if tree is None:
+            errors.fail("NO_TREE", detail="git write-tree failed")
+        handover = {"phase": phase, "message": message, "tree": tree}
     report_file = batch_dir.resolve() / REPORT_FILE
+    commit_file = batch_dir.resolve() / COMMIT_FILE
+    result = {"status": "OK", "reportFile": str(report_file)}
     try:
+        # An earlier handover never outlives the report it was stored with.
+        commit_file.unlink(missing_ok=True)
         render.write_json(report_file, report)
+        if handover:
+            render.write_json(commit_file, handover)
+            result["commitFile"] = str(commit_file)
     except OSError as e:
         errors.die(f"cannot write the worker report {report_file}: {e}")
-    print(render.dump_json({"status": "OK", "reportFile": str(report_file)}))
+    print(render.dump_json(result))
 
 
 def cmd_verdict(args):
@@ -446,10 +508,17 @@ def cmd_verdict(args):
         raw = sys.stdin.read()
     report = parse_report(raw, str(report_file) if args.from_file else "stdin")
     result = decide(report, args.batch_dir)
+    pending = (
+        args.from_file and result["verdict"] in ("CONTINUE", "ASK")
+        and (pathlib.Path(args.batch_dir) / COMMIT_FILE).exists()
+    )
+    if pending:
+        result["verdict"] = "TEST"
+        result["statusLines"] = []
     if args.from_file:
         result["report"] = report
     print(render.dump_json(result))
-    if args.from_file:
+    if args.from_file and not pending:
         report_file.unlink(missing_ok=True)
 
 
@@ -493,16 +562,67 @@ def decide(report, batch_dir):
         commit = commit.get("sha")
     commit = commit if isinstance(commit, str) and commit else None
 
-    raw_triggers = report.get("triggers") or []
-    triggers = [t for t in raw_triggers if t in GREEN_TRIGGERS]
-    if skipped:
-        triggers.append(SKIPPED_CHECK_TRIGGER)
+    triggers = green_triggers(report, skipped)
     verdict = "ASK" if triggers else "CONTINUE"
     return {
         "status": "OK", "verdict": verdict, "triggers": triggers, "question": None,
         "statusLines": status_lines, "parkedPlanEntries": parked, "commit": commit,
         "skippedChecks": skipped,
     }
+
+
+def read_handover(path):
+    """The JSON object in `path`; fails `NO_HANDOVER` when there is none."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        errors.fail("NO_HANDOVER", detail=f"cannot read {path}: {e}")
+    if not isinstance(data, dict):
+        errors.fail("NO_HANDOVER", detail=f"{path} does not hold a JSON object")
+    return data
+
+
+def cmd_commit(args):
+    batch_dir = pathlib.Path(args.batch_dir).resolve()
+    report = read_handover(batch_dir / REPORT_FILE)
+    handover = read_handover(batch_dir / COMMIT_FILE)
+    message, stored = handover.get("message"), handover.get("tree")
+    if not isinstance(message, str) or not isinstance(stored, str):
+        errors.fail("NO_HANDOVER", detail=f"{batch_dir / COMMIT_FILE} lacks message or tree")
+    if report.get("status") != "green" or report.get("phase") != handover.get("phase"):
+        errors.fail("NO_HANDOVER", detail="the stored report is not the handover's green report")
+    current = staged_tree(repo_root_of(batch_dir))
+    if current != stored:
+        errors.fail("TREE_CHANGED", detail=f"staged tree {current} differs from the worker's {stored}")
+
+    phase_json = {k: v for k, v in report.items() if k != "commit"}
+    try:
+        phase_json["tester"] = json.loads((batch_dir / TESTER_STATE_FILE).read_text())
+    except (OSError, ValueError):
+        pass
+    with tempfile.TemporaryDirectory() as tmp:
+        phase_path = pathlib.Path(tmp) / "phase.json"
+        message_path = pathlib.Path(tmp) / "message.txt"
+        render.write_json(phase_path, phase_json)
+        message_path.write_text(message)
+        proc = cfq_run("phase", "commit", str(batch_dir), str(phase_path), str(message_path))
+    try:
+        result = json.loads(proc.stdout)
+    except ValueError:
+        errors.fail("COMMIT_FAILED", detail=f"phase commit printed no result: {proc.stderr.strip()}")
+    if result.get("status") != "OK":
+        print(render.dump_json({**result, "verdict": "STOP"}))
+        sys.exit(1)
+
+    for name in (REPORT_FILE, COMMIT_FILE, TESTER_STATE_FILE):
+        (batch_dir / name).unlink(missing_ok=True)
+    # `verdict` already parked `outOfScope`; only the triggers are derived again.
+    skipped = strict_worker_report(batch_dir) and skipped_checks(report.get("checks") or [])
+    triggers = green_triggers(report, skipped)
+    print(render.dump_json({
+        **result, "verdict": "ASK" if triggers else "CONTINUE", "triggers": triggers,
+        "report": report,
+    }))
 
 
 def build_parser():
@@ -514,17 +634,23 @@ def build_parser():
     p.add_argument("--phase", required=True)
     p.add_argument("--model-override")
     p.add_argument("--handover-file")
+    p.add_argument("--defer-commit", action="store_true")
     p.set_defaults(func=cmd_brief)
 
     p = sub.add_parser("report")
     p.add_argument("batch_dir")
     p.add_argument("report_file")
+    p.add_argument("--message-file")
     p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("verdict")
     p.add_argument("batch_dir")
     p.add_argument("--from-file", action="store_true")
     p.set_defaults(func=cmd_verdict)
+
+    p = sub.add_parser("commit")
+    p.add_argument("batch_dir")
+    p.set_defaults(func=cmd_commit)
 
     return parser
 
@@ -535,8 +661,9 @@ def main(argv):
     func = getattr(args, "func", None)
     if func is None:
         errors.die(
-            f"usage: {PROG} brief <batch-dir> --phase <NN> | report <batch-dir> <file|-> "
-            "| verdict <batch-dir> [--from-file]"
+            f"usage: {PROG} brief <batch-dir> --phase <NN> [--defer-commit] "
+            "| report <batch-dir> <file|-> [--message-file <path>] "
+            "| verdict <batch-dir> [--from-file] | commit <batch-dir>"
         )
         return
     func(args)
