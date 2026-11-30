@@ -40,11 +40,14 @@ the phase met outside its scope, and `commit` as a sha string, `null` or an obje
 "pushed": ..., "branch": ...}`. With `strictWorkerReport` on (the default; read from the repository
 the batch directory belongs to) `verdict` parks every `outOfScope` entry itself through `bin/cfq
 note plan` and a malformed list fails `MALFORMED_REPORT`; with it off the list is ignored. A `green` report
-may also carry `checks`, a list of `{"check": ..., "status": "ran"|"skipped", "result": ...,
-"reason": ...}`, one entry per command or live check the phase's `## Verification` names. With
-`strictWorkerReport` on a malformed list fails `MALFORMED_REPORT` and any `skipped` entry adds the
-trigger `skippedCheck` (so the verdict is `ASK`); the result's `skippedChecks` lists `{check,
-reason}` for each. A report without `checks` is accepted. The
+may also carry `checks`, a list of `{"check": ..., "status": "ran"|"skipped", "result": ...}`,
+one entry per command or live check the phase's `## Verification` names. A `skipped` entry also
+needs the non-empty strings `attempted` (the command that was tried, or the one that showed the
+environment cannot run it) and `reason` (the error, or why it is impossible). With
+`strictWorkerReport` on a malformed list or a `skipped` entry without both fails
+`MALFORMED_REPORT`, naming the check, before anything is parked, and every accepted `skipped` entry
+adds the trigger `skippedCheck` (so the verdict is `ASK`); the result's `skippedChecks` lists
+`{check, attempted, reason}` for each. A report without `checks` is accepted. The
 `green` result carries `parkedPlanEntries` (the paths parked here, `[]` when none) and `commit`
 (the sha string or `null`).
 
@@ -182,8 +185,19 @@ def valid_checks(value):
     )
 
 
+def unproven_skip(checks):
+    """The name of the first `skipped` entry without a non-empty `attempted` and `reason` string,
+    `None` when every skip carries both."""
+    for e in checks:
+        if e["status"] == "skipped" and not all(
+            isinstance(e.get(k), str) and e[k].strip() for k in ("attempted", "reason")
+        ):
+            return e["check"]
+    return None
+
+
 def skipped_checks(value):
-    return [{"check": e["check"], "reason": e.get("reason") if isinstance(e.get("reason"), str) else ""}
+    return [{k: e[k] for k in ("check", "attempted", "reason")}
             for e in value if e["status"] == "skipped"]
 
 
@@ -372,6 +386,10 @@ def validate_report(report, batch_dir):
         return False
     if checks is not None and not valid_checks(checks):
         errors.fail("MALFORMED_REPORT", detail="checks must be a list of {check, status ran|skipped, ...} entries")
+    unproven = unproven_skip(checks or [])
+    if unproven is not None:
+        errors.fail("MALFORMED_REPORT",
+                    detail=f"skipped check {unproven!r} needs non-empty attempted and reason strings")
     if out_of_scope is not None and not valid_out_of_scope(out_of_scope):
         errors.fail("MALFORMED_REPORT", detail="outOfScope must be a list of {title, body} non-empty strings")
     return True

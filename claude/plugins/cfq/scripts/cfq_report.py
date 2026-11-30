@@ -363,8 +363,9 @@ def cmd_summary(args):
     """Print the batch summary as one JSON object (see `references/ifq-batch-end.md`): phase
     counts, whole-batch totals, the five disjoint cost layers (`planning`, `orchestrator`,
     `worker`, `explorer`, `worker_explorer` -- they add up to `totals`, nothing is subtracted),
-    the models and efforts used, and the deviations de-duplicated with a count. Exits 1 with no
-    output when the batch has no report.json."""
+    the models and efforts used, the deviations de-duplicated with a count, and `checks`
+    (`{total, skipped}`, the planned checks of all phase entries). Exits 1 with no output when the
+    batch has no report.json."""
     dir_ = args.dir
     f = os.path.join(dir_, "report.json")
     if not os.path.isfile(f):
@@ -383,6 +384,9 @@ def cmd_summary(args):
     for t in deviation_texts:
         counts[t] = counts.get(t, 0) + 1
     unique = [{"text": t, "count": n} for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+    checks = [c for p in phases if isinstance(p, dict) and isinstance(p.get("checks"), list)
+              for c in p["checks"] if isinstance(c, dict)]
 
     planning = data.get("planning") if isinstance(data.get("planning"), dict) else None
     layers = {name: dict.fromkeys(_SUMMARY_KEYS, 0) for name in
@@ -425,6 +429,7 @@ def cmd_summary(args):
         "models": sorted(set(model_keys)),
         "efforts": sorted(set(effort_keys)),
         "deviations": {"count": len(deviation_texts), "unique": unique},
+        "checks": {"total": len(checks), "skipped": sum(1 for c in checks if c.get("status") == "skipped")},
     }))
 
 

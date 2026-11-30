@@ -413,6 +413,17 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         self.assertEqual(json.loads(proc.stderr)["status"], "HANDOVER_UNREADABLE")
 
 
+# Skipped check entries that lack the attempted command or the reason, or carry a blank one.
+_SKIP = {"check": "browser check", "status": "skipped", "result": ""}
+UNPROVEN_SKIPS = (
+    dict(_SKIP, reason="no environment was started"),
+    dict(_SKIP, attempted="npx playwright test"),
+    dict(_SKIP, attempted="  ", reason="no environment was started"),
+    dict(_SKIP, attempted="npx playwright test", reason=""),
+    dict(_SKIP, attempted=["npx"], reason="no environment was started"),
+)
+
+
 class WorkerVerdictTest(CfqTestCase):
     def _verdict(self, report_obj, batch_dir="/tmp/does-not-need-to-exist"):
         run_env = self._base_env()
@@ -612,7 +623,8 @@ class WorkerVerdictTest(CfqTestCase):
     def _checks(self, *skipped):
         out = [{"check": "pytest tests", "status": "ran", "result": "12 passed"}]
         for name in skipped:
-            out.append({"check": name, "status": "skipped", "result": "", "reason": "Playwright not started"})
+            out.append({"check": name, "status": "skipped", "result": "",
+                        "attempted": "npx playwright test", "reason": "Playwright not started"})
         return out
 
     def test_checks_all_ran_continues(self):
@@ -629,7 +641,9 @@ class WorkerVerdictTest(CfqTestCase):
         body = json.loads(proc.stdout)
         self.assertEqual(body["verdict"], "ASK")
         self.assertIn("skippedCheck", body["triggers"])
-        self.assertEqual(body["skippedChecks"], [{"check": "browser check", "reason": "Playwright not started"}])
+        self.assertEqual(body["skippedChecks"], [{
+            "check": "browser check", "attempted": "npx playwright test", "reason": "Playwright not started",
+        }])
 
     def test_skipped_check_is_accepted_when_strict_is_off(self):
         repo, batch = self._repo_batch()
@@ -638,6 +652,33 @@ class WorkerVerdictTest(CfqTestCase):
                                         batch_dir=batch).stdout)
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertNotIn("skippedCheck", body["triggers"])
+
+    def test_skipped_check_without_evidence_is_rejected_and_parks_nothing(self):
+        repo, batch = self._repo_batch()
+        for entry in UNPROVEN_SKIPS:
+            proc = self._verdict({"phase": "02-x", "status": "green", "checks": [entry],
+                                  "outOfScope": self._oos("A finding")}, batch_dir=batch)
+            self.assertNotEqual(proc.returncode, 0, entry)
+            self.assertEqual(proc.stdout, "", entry)
+            err = json.loads(proc.stderr)
+            self.assertEqual(err["status"], "MALFORMED_REPORT", entry)
+            for word in ("browser check", "attempted", "reason"):
+                self.assertIn(word, err["detail"], entry)
+        self.assertEqual(self._plan_files(repo), [])
+
+    def test_unproven_skipped_check_is_accepted_when_strict_is_off(self):
+        repo, batch = self._repo_batch()
+        self.run_cfq("settings", "set", "--repo", str(repo), "strictWorkerReport", "false", check=True)
+        for entry in UNPROVEN_SKIPS:
+            proc = self._verdict({"phase": "02-x", "status": "green", "checks": [entry]}, batch_dir=batch)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["verdict"], "CONTINUE")
+
+    def test_unproven_skipped_check_is_accepted_in_a_red_report(self):
+        proc = self._verdict({"phase": "02-x", "status": "red", "errors": ["boom"],
+                              "checks": [UNPROVEN_SKIPS[0]]})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["verdict"], "STOP")
 
     def test_green_without_checks_continues(self):
         body = json.loads(self._verdict({"phase": "02-x", "status": "green"}).stdout)
@@ -749,6 +790,41 @@ class WorkerReportFileTest(CfqTestCase):
                     self.assertFalse(self.report_file.exists(), raw)
                 else:
                     self.assertEqual(self.report_file.read_text(), previous, raw)
+
+    def test_report_and_from_file_refuse_a_skipped_check_without_evidence(self):
+        for entry in UNPROVEN_SKIPS:
+            report = {"phase": "02-x", "status": "green", "checks": [entry]}
+            stored = self._store(report)
+            self.assertFalse(self.report_file.exists(), entry)
+            self.report_file.write_text(json.dumps(report))
+            consumed = self._from_file()
+            self.assertTrue(self.report_file.exists(), entry)
+            self.report_file.unlink()
+            for proc in (stored, consumed):
+                self.assertNotEqual(proc.returncode, 0, entry)
+                err = json.loads(proc.stderr)
+                self.assertEqual(err["status"], "MALFORMED_REPORT", entry)
+                for word in ("browser check", "attempted", "reason"):
+                    self.assertIn(word, err["detail"], entry)
+
+    def test_skipped_check_with_evidence_is_stored_and_asks(self):
+        check = dict(_SKIP, attempted="npx playwright test", reason="browser is not installed")
+        report = {"phase": "02-x", "status": "green", "checks": [check]}
+        self.assertEqual(self._store(report).returncode, 0)
+        self.assertEqual(json.loads(self.report_file.read_text()), report)
+        body = json.loads(self._from_file().stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        self.assertEqual(body["triggers"], ["skippedCheck"])
+        self.assertEqual(body["skippedChecks"], [{
+            "check": "browser check", "attempted": "npx playwright test", "reason": "browser is not installed",
+        }])
+
+    def test_report_stores_an_unproven_skip_when_strict_is_off_or_red(self):
+        red = {"phase": "02-x", "status": "red", "errors": ["boom"], "checks": [UNPROVEN_SKIPS[0]]}
+        self.assertEqual(self._store(red).returncode, 0)
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "strictWorkerReport", "false", check=True)
+        proc = self._store(dict(red, status="green"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_report_with_unreadable_source_is_malformed(self):
         proc = self._cfq("report", str(self.batch_dir), str(self._repos_dir / "nope.json"))
