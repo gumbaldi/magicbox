@@ -363,6 +363,10 @@ table.data.cost-table tr.empty-layer td{color:var(--fg-faint)}
 .out-seg.i4,.out-legend .swatch.i4{background:var(--impl);opacity:.6}
 .out-seg.i2,.out-legend .swatch.i2{background:var(--impl)}
 .out-seg.i3,.out-legend .swatch.i3{background:var(--impl);opacity:.7}
+.out-seg.p3,.out-legend .swatch.p3{background:var(--plan);opacity:.4}
+.out-seg.p4,.out-legend .swatch.p4{background:var(--plan);opacity:.25}
+.out-seg.i5,.out-legend .swatch.i5{background:var(--impl);opacity:.85}
+.out-seg.i6,.out-legend .swatch.i6{background:var(--impl);opacity:.25}
 .out-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.3rem 1rem;font-size:.82rem}
 .out-legend-item{display:flex;align-items:center;gap:.4rem}
 .out-legend .swatch{display:inline-block;width:.7rem;height:.7rem;border-radius:2px}

@@ -21,6 +21,8 @@
     ["main_explore", "Session explorers"],
     ["worker", "Workers"],
     ["worker_explore", "Worker explorers"],
+    ["tester", "Testers"],
+    ["proofread", "Proof-readers"],
   ];
   var LAYER_NAME = {};
   LAYERS.forEach(function (l) { LAYER_NAME[l[0]] = l[1]; });
@@ -105,7 +107,7 @@
 
   // Output of the batch by part, in display order: planning session, planning explorers, the
   // orchestrator (the session when every attempt ran classic), its explorers, phase workers, worker
-  // explorers. `kind` is "plan" or "impl", `tone` the tint (p1/p2 planning, i1..i3 implementation).
+  // explorers. `kind` is "plan" or "impl", `tone` the tint (p1..p4 planning, i1..i6 implementation).
   // Parts without output are left out.
   function outputParts(batch) {
     var planning = batch && batch.planning && batch.planning.cost;
@@ -118,6 +120,10 @@
       [impl, "main_explore", classic ? "Session explorers" : "Orchestrator explorers", "impl", "i4"],
       [impl, "worker", "Phase workers", "impl", "i2"],
       [impl, "worker_explore", "Worker explorers", "impl", "i3"],
+      [planning, "tester", "Planning testers", "plan", "p3"],
+      [planning, "proofread", "Proof-readers", "plan", "p4"],
+      [impl, "tester", "Testers", "impl", "i5"],
+      [impl, "proofread", "Proof-readers", "impl", "i6"],
     ];
     var parts = [];
     defs.forEach(function (d) {
@@ -679,6 +685,7 @@
   var PLAN_LABELS = {
     main: "Planning session", main_explore: "Planning explorers",
     worker: "Planning workers", worker_explore: "Planning worker explorers",
+    tester: "Planning testers", proofread: "Proof-readers",
   };
 
   function implLabels(batch) {
@@ -686,6 +693,7 @@
     return {
       main: classic ? "Session" : "Orchestrator", main_explore: classic ? "Session explorers" : "Orchestrator explorers",
       worker: "Phase workers", worker_explore: "Worker explorers",
+      tester: "Testers", proofread: "Proof-readers",
     };
   }
 

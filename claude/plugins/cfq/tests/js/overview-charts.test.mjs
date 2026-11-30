@@ -73,13 +73,13 @@ test("trendBars: limited to the latest 40", () => {
   assert.equal(bars[39].number, 145);
 });
 
-test("registration: exactly two overviewPanel items, cost 10 and calibration 20", () => {
+test("registration: exactly three overviewPanel items, cost 10, calibration 20 and models 30", () => {
   const items = CFQ.core.registered("overviewPanel");
-  assert.deepEqual(items.map((i) => [i.id, i.order]), [["cost", 10], ["calibration", 20]]);
+  assert.deepEqual(items.map((i) => [i.id, i.order]), [["cost", 10], ["calibration", 20], ["models", 30]]);
   items.forEach((i) => assert.equal(typeof i.render, "function"));
 });
 
-test("rendered in the overview: both panels on the Trends tab with heading, caption, legend and numbers", () => {
+test("rendered in the overview: all three panels on the Trends tab with heading, caption, legend and numbers", () => {
   const doc = fakeDoc();
   const root = fakeRoot(doc);
   CFQ.overview.render(doc, root, ctxFor(fixtureQueue()));
@@ -89,8 +89,8 @@ test("rendered in the overview: both panels on the Trends tab with heading, capt
   assert.ok(panelsAt !== -1 && tabsAt < panelsAt);
   assert.equal(kids.findIndex((c) => c.className === "toolbar"), -1, "no batch toolbar on Trends");
   const panels = byTag(kids[panelsAt], "section");
-  assert.equal(panels.length, 2);
-  assert.deepEqual(panels.map((p) => p.className), ["panel panel-cost", "panel panel-calibration"]);
+  assert.equal(panels.length, 3);
+  assert.deepEqual(panels.map((p) => p.className), ["panel panel-cost", "panel panel-calibration", "panel panel-models"]);
   for (const panel of panels) {
     assert.equal(byTag(panel, "h3").length, 1);
     assert.equal(byClass(panel, "caption").length, 1);
@@ -175,6 +175,29 @@ test("calibration panel: dots, median labels and the turns/out switch", () => {
   assert.equal(byTag(root, "svg").length, 1);
   const notes = findAll(root, (n) => n.tagName === "text" && svgClass(n).includes("note"));
   assert.equal(notes.length, 0, "both sizes have n >= 5");
+});
+
+test("models panel: one table row per worker model family, sorted, with the ratios as percentages", () => {
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  CFQ.core.registered("overviewPanel")[2].render(doc, root, ctxFor(fixtureQueue()));
+  fire(byClass(root, "disclosure-toggle")[0], "click");
+  const body = byClass(root, "disclosure-body")[0];
+  const rows = byTag(byTag(body, "table")[0], "tbody")[0];
+  const cells = byTag(rows, "tr").map((tr) => byTag(tr, "td").map((td) => td.textContent));
+  assert.deepEqual(cells.map((r) => r[0]), ["haiku", "sonnet"]);
+  assert.deepEqual(cells[1], ["sonnet", "2", "100 %", "0 %", "50 %", "20", "200", "5000"]);
+  assert.match(collectText(root), /Finished green phases grouped by the model/);
+});
+
+test("models panel: no worker model yet says so instead of an empty table", () => {
+  const q = fixtureQueue();
+  q.workerModels = {};
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  CFQ.core.registered("overviewPanel")[2].render(doc, root, ctxFor(q));
+  assert.match(collectText(root), /No finished phase ran on a worker yet\./);
+  assert.equal(byTag(root, "table").length, 0);
 });
 
 test("no cost anywhere: one line instead of two empty charts", () => {
