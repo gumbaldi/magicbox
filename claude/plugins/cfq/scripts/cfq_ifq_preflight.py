@@ -243,9 +243,12 @@ def cmd_preflight(args):
         "implModels", "allowAnyModel", "implBlockedPlugins", "onePhasePerSession",
         "implExploreModel", "implExploreModelComplex", "orchestratorMode", "orchestratorModels",
         "batchReview", "batchReviewFindings",
+        "workerModels", "workerEffort", "testerModel", "testerEffort", "exploreEffort", "exploreEffortComplex",
     ])
     if not policy["orchestratorModels"]:
         policy["orchestratorModels"] = policy["implModels"]
+    if not policy["workerModels"]:
+        policy["workerModels"] = policy["orchestratorModels"]
     reporting = project(settings, ["reportDir", "htmlReport"])
     required_tools, tools_line = tools.for_preflight(settings["requiredTools"], "ifq", repo)
     hook_line = commit_hook_line(repo, settings.get("phaseCommitCommand") or "")

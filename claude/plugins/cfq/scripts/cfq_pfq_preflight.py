@@ -122,13 +122,16 @@ def build_result(repo, injected=False):
         "planningPolicy": {
             "planModels": settings["planModels"],
             "implModels": settings["implModels"],
+            "workerModels": settings["workerModels"] or settings["orchestratorModels"] or settings["implModels"],
             "allowAnyModel": settings["allowAnyModel"],
             "planExploreModel": settings["planExploreModel"],
             "planExploreModelComplex": settings["planExploreModelComplex"],
+            "exploreEffort": settings["exploreEffort"], "exploreEffortComplex": settings["exploreEffortComplex"],
             "planBlockedPlugins": settings["planBlockedPlugins"],
             "grillMode": settings["grillMode"],
             "useMattpocockGrilling": settings["useMattpocockGrilling"],
             "usePonytailAudit": settings["usePonytailAudit"],
+            "planProofRead": settings["planProofRead"],
         },
         "language": {
             "codeLanguage": settings["codeLanguage"],

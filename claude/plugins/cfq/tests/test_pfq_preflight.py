@@ -191,6 +191,7 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
             "planModels", "allowAnyModel", "planExploreModel", "planExploreModelComplex",
             "planBlockedPlugins", "grillMode", "useMattpocockGrilling", "usePonytailAudit",
             "codeLanguage", "docLanguages", "docLevel",
+            "workerModels", "exploreEffort", "exploreEffortComplex", "planProofRead",
         ]:
             self.assertTrue(
                 k in out["planningPolicy"] or k in out["language"],
@@ -223,6 +224,25 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         )
         out = self.json_out(self._run_pf(str(reg)))
         self.assertEqual(out["planningPolicy"]["implModels"], ["sonnet", "haiku"], msg=f"{out}")
+
+    def test_planning_policy_carries_worker_and_effort_defaults(self):
+        reg = self._repos_dir / "workermodels-reg"
+        (reg / ".claude" / "cfq").mkdir(parents=True)
+        self.run_clean("git", "init", "-q", cwd=reg)
+        out = self.json_out(self._run_pf(str(reg)))
+        policy = out["planningPolicy"]
+        self.assertEqual(policy["implModels"], ["sonnet", "haiku"], msg=f"{out}")
+        self.assertEqual(policy["workerModels"], ["sonnet", "haiku"], msg=f"{out}")
+        self.assertEqual(policy["exploreEffort"], "medium", msg=f"{out}")
+        self.assertEqual(policy["exploreEffortComplex"], "high", msg=f"{out}")
+        self.assertIs(policy["planProofRead"], True, msg=f"{out}")
+
+        # an empty workerModels falls back to orchestratorModels (default ["sonnet"])
+        (reg / ".claude" / "cfq" / "settings.json").write_text(
+            json.dumps({"workerModels": []})
+        )
+        out = self.json_out(self._run_pf(str(reg)))
+        self.assertEqual(out["planningPolicy"]["workerModels"], ["sonnet"], msg=f"{out}")
 
     # ---- statusLines (batch 035 phase 08) -----------------------------------------------------
 

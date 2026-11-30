@@ -290,8 +290,9 @@ restate a field list inline — read the field here, then read it back from the 
 `status` values follow CLAUDE.md's Status Vocabulary.
 
 - **`bin/cfq preflight-plan <repo-root> [--injected]`** — `{status, repo: {root, known}, planningPolicy:
-  {planModels, allowAnyModel, planExploreModel, planExploreModelComplex, planBlockedPlugins,
-  grillMode, useMattpocockGrilling, usePonytailAudit}, language: {codeLanguage, docLanguages,
+  {planModels, workerModels, allowAnyModel, planExploreModel, planExploreModelComplex,
+  exploreEffort, exploreEffortComplex, planBlockedPlugins, grillMode, useMattpocockGrilling,
+  usePonytailAudit, planProofRead}, language: {codeLanguage, docLanguages,
   docLevel}, queue: {openBatches: [{name, priority, open, dependsOn}]}, maintenance: {status, n},
   security: {available}, reporting: {reportDir, htmlReport}}`. `status`: `OK` or `NO_REPO` (only
   `repo.root`/`.known` set then). With `--injected` (the call `commands/pfq.md` runs when the command
@@ -303,7 +304,8 @@ restate a field list inline — read the field here, then read it back from the 
   missing, `INJECTION_OFF` or `PREFLIGHT_ERROR`.
 - **`bin/cfq preflight-impl <repo-root> [--select <batch>] [--injected]`** — `{status, repo: {root}, policy:
   {implModels, allowAnyModel, implBlockedPlugins, onePhasePerSession, implExploreModel,
-  implExploreModelComplex, orchestratorMode, orchestratorModels, batchReview,
+  implExploreModelComplex, orchestratorMode, orchestratorModels, workerModels, workerEffort,
+  testerModel, testerEffort, exploreEffort, exploreEffortComplex, batchReview,
   batchReviewFindings}, reporting: {reportDir, htmlReport}, selection: {selectable: [{name,
   priority, open, done}], blocked: [{name, dependsOn, unknownDeps}], planning: [name, …],
   inProgress, multipleInProgress}, batch: {name, priority, phaseCount, dependsOn} |

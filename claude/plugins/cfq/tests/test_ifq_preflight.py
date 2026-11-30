@@ -223,6 +223,25 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
             msg=f"missing reporting object: {out}",
         )
 
+    def test_policy_carries_worker_tester_and_effort_keys(self):
+        repo = self._setup_repo("worker-policy")
+        batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
+        batch.mkdir(parents=True)
+        (batch / "01-a.md").write_text("# T\n\n## Size\n\nS\n")
+
+        out = self.json_out(self._run_pf(str(repo)))
+        policy = out["policy"]
+        self.assertEqual(policy["workerModels"], ["sonnet", "haiku"], msg=f"policy = {policy}")
+        self.assertEqual(policy["workerEffort"], "high", msg=f"policy = {policy}")
+        self.assertEqual(policy["testerModel"], "haiku", msg=f"policy = {policy}")
+        self.assertEqual(policy["testerEffort"], "high", msg=f"policy = {policy}")
+        self.assertEqual(policy["exploreEffort"], "medium", msg=f"policy = {policy}")
+        self.assertEqual(policy["exploreEffortComplex"], "high", msg=f"policy = {policy}")
+
+        self._cfq_set("--repo", str(repo), "testerModel", "off")
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["testerModel"], "off", msg=f"policy = {out['policy']}")
+
     def test_use_ponytail_audit_not_in_policy(self):
         repo = self._setup_repo("ponytail-policy")
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
