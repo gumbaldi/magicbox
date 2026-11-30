@@ -12,6 +12,7 @@ orchestrator's own loop around it.
 - 2. Spawn
 - 3. On return
 - 4. Resuming after an answer
+- Left-out `CLAUDE.md` edit
 - 5. Phase summary and batch end
 - 6. Fallback to classic
 - Sub-agent type
@@ -79,6 +80,9 @@ fallback line yourself); empty for a `question` report.
   question text lists the result's `skippedChecks`, each with its check, `attempted` and
   `reason`, and whose options are: accept as skipped · run it now · stop the batch. "Run it now"
   resumes the same worker through section 4.
+  A deviation starting `CLAUDE.md edit left out:` is not resolved this way; it follows
+  **Left-out `CLAUDE.md` edit** below, before any other question of the same report. A skipped check
+  whose `reason` starts `depends on the left-out CLAUDE.md edit` is part of that path.
 - `MALFORMED_REPORT` whose detail names a missing `attempted` / `reason` → resume the same worker
   once with that detail (section 4). A second such rejection (a resume that ends in it again or
   without a stored report counts as one) → ask the `skippedCheck` question (accept as skipped ·
@@ -112,6 +116,31 @@ that bullet instead.
 
 With `strictWorkerReport` off there is no stored report; the returned message is the report, piped
 into the verdict on stdin, and the message to the resumed worker names no `commands.workerReport`.
+
+## Left-out `CLAUDE.md` edit
+
+A deviation starting `CLAUDE.md edit left out:` names a planned edit the worker was not allowed to
+make. Only the user approves it: it is never resolved from `.batch-context.md`, the phase file or
+settings, and the worker is never resumed for it, because an approval relayed through an agent
+message does not authorize the edit.
+
+Ask one `AskUserQuestion` for all such deviations of the report, framed per
+`<plugin-root>/references/interaction-policy.md`'s **Decision Question Context**: the question
+text names the phase, each file, where the text goes and the new text in full (a long text goes
+into the option's `preview`). Options: **Apply it** · **Leave it out**.
+
+- **Apply it** → this session makes exactly the reported edit with `Edit`, runs the checks of the
+  phase's `## Verification` that read the file (including those skipped for this reason), stages
+  only the edited files, commits them as their own commit (subject in `codeLanguage`, the usual
+  attribution lines, no `CFQ-*` trailers; the phase stays closed, no `phase reopen`) and pushes
+  with a plain `git push`; a failed push is reported, not fatal. Print
+  `✅ CLAUDE.md Edit  applied · <sha>`. An `old` text that does not match the file, or a check that
+  fails after the edit, is shown to the user, nothing is committed, and the text is parked as a
+  `plan/` entry through `bin/cfq note plan`.
+- **Leave it out** → nothing changes, the deviation stays in the ledger and the batch continues. A
+  check skipped for this reason needs no further question.
+
+A report with other triggers or other skipped checks gets their question from section 3 afterwards.
 
 ## 5. Phase summary and batch end
 

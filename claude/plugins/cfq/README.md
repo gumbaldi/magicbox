@@ -123,6 +123,9 @@ a resumed worker's report arrives too. A planned check the report lists as skipp
 report counts the planned and the skipped checks. Setting `strictWorkerReport` (default on) to
 `false` turns off the evidence rule, that question and the stored report; the returned message is
 then the only report.
+When a worker is not allowed to make a planned `CLAUDE.md` edit, it reports the exact text and the
+orchestrator asks you; on **Apply it** the orchestrator makes the edit itself and commits it
+separately.
 In practice this means no `/clear`-and-`/model sonnet` cycle between phases: the
 same session keeps going, and each phase's worker runs visibly in the terminal. The session still
 hands off when a rate-limit window is crossed, same as before — the capacity-based context gate

@@ -914,3 +914,13 @@ directory (`worker report`) and the orchestrator reads it there (`worker verdict
 works for a resumed worker as for a fresh one. The returned message stays as the fallback, and
 `strictWorkerReport` off uses it alone. Rejected: spawning a fresh worker for every follow-up, which
 reads everything again.
+
+## ifq: why a left-out `CLAUDE.md` edit goes to the user
+
+A worker receives its task as an agent message, and its harness may refuse to treat that as
+permission to change a `CLAUDE.md`. Workers usually may, so the path only starts when one refuses:
+the worker reports the exact text, the user approves it in the orchestrator session, and that
+session applies it. Rejected: running every phase that touches `CLAUDE.md` in the orchestrator
+session, which costs its context on most documentation phases; a separate planner phase for such
+edits, which adds rules to the planner and the loop; and telling the worker that the released plan
+authorizes the edit, which argues around a harness rule.

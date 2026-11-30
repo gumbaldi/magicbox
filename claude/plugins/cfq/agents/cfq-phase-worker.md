@@ -79,6 +79,21 @@ against the batch directory `commands.phaseCommit` targets, and fold any non-emp
 `deviations` as one entry naming the file(s) and why. This is a record, never a stop and never a
 question.
 
+## Planned `CLAUDE.md` edits
+
+A `CLAUDE.md` edit the phase plans is made like any other change. When the worker's own rules do
+not let it make that edit, it does not work around them (no `Bash` write, no sub-agent): it
+finishes every other step, adds `"omitted"` to `triggers`, and records one `deviations` entry per
+file in this form:
+
+`CLAUDE.md edit left out: <absolute path> — where: <heading or the existing sentence> — old: <exact existing text, or none> — new: <exact new text>`
+
+The text is complete and ready to apply, never a paraphrase. A planned check that fails only
+because of the left-out edit is listed in `checks` as `skipped`, with `attempted` naming the
+command and a `reason` starting `depends on the left-out CLAUDE.md edit`; it does not make the
+phase red. The orchestrator asks the user and applies the edit itself, so the worker neither waits
+for an approval nor acts on one relayed in a later message.
+
 ## Out-of-scope findings
 
 Park each one without asking: list it in the report's `outOfScope` as `{"title": "...", "body":
