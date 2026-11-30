@@ -45,6 +45,7 @@ noun_script() {
     security) echo cfq_security.py ;;
     settings) echo cfq_settings.py ;;
     telemetry) echo cfq_telemetry.py ;;
+    tester) echo cfq_tester.py ;;
     trash) echo cfq_trash.py ;;
     worker) echo cfq_worker.py ;;
     ctx) echo ctx_usage.py ;;
@@ -52,7 +53,7 @@ noun_script() {
   esac
 }
 
-NOUNS="batch branch brief changelog dash doctor finish guard lang layout lint lock maintenance note overlap park phase planning portal preflight-plan preflight-impl registry report resume runtime scan security settings telemetry trash worker ctx"
+NOUNS="batch branch brief changelog dash doctor finish guard lang layout lint lock maintenance note overlap park phase planning portal preflight-plan preflight-impl registry report resume runtime scan security settings telemetry tester trash worker ctx"
 
 # Python interpreter discovery: first of python3, python, py (with -3) whose version is >= 3.8.
 # Sets PY_CMD (and PY_ARG, only non-empty for the `py -3` case) -- a string pair rather than an
