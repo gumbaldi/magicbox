@@ -9,6 +9,7 @@ with `python3`).
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import time
 import unittest
@@ -280,12 +281,13 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
     def test_required_tools_unset(self):
         reg = self._effort_repo("tools-unset")
         out = self.json_out(self._run_pf(str(reg)))
-        self.assertEqual(out["requiredTools"], {"entries": [], "missing": []})
+        self.assertEqual(out["requiredTools"], {"entries": [], "missing": [], "probe": None})
         self.assertNotIn("Required Tools", [e["label"] for e in out["statusLines"]])
 
     def test_required_tools_present(self):
         reg = self._effort_repo("tools-present")
-        out = self.json_out(self._run_pf(str(reg), env={"CFQ_REQUIRED_TOOLS": "py:json"}))
+        out = self.json_out(self._run_pf(str(reg), env={"CFQ_REQUIRED_TOOLS": "sh"}))
+        self.assertIsNone(out["requiredTools"]["probe"])
         labels = [e["label"] for e in out["statusLines"]]
         self.assertEqual(labels.index("Required Tools"), labels.index("Plugin Boundaries") + 1)
         entry = out["statusLines"][labels.index("Required Tools")]
@@ -294,17 +296,31 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
     def test_required_tools_missing_only_warns(self):
         reg = self._effort_repo("tools-missing")
         out = self.json_out(
-            self._run_pf(str(reg), env={"CFQ_REQUIRED_TOOLS": "py:cfq_no_such_module"})
+            self._run_pf(str(reg), env={"CFQ_REQUIRED_TOOLS": "cfq-no-such-tool"})
         )
         self.assertEqual(out["status"], "OK")
-        self.assertEqual(out["requiredTools"]["missing"], ["py:cfq_no_such_module"])
+        self.assertEqual(out["requiredTools"]["missing"], ["cfq-no-such-tool"])
+        self.assertIsNone(out["requiredTools"]["probe"])
         entry = next(e for e in out["statusLines"] if e["label"] == "Required Tools")
         self.assertEqual(entry["icon"], "warn")
         self.assertEqual(
             entry["detail"],
-            "missing: py:cfq_no_such_module · /ifq stops until they are installed",
+            "missing: cfq-no-such-tool · /ifq stops until they are installed",
         )
         self.assert_status_lines_shape(out["statusLines"])
+
+    def test_required_tools_with_python_entry_hands_over_a_probe(self):
+        reg = self._effort_repo("tools-probe")
+        env = {"CFQ_REQUIRED_TOOLS": "py:json,py:cfq_no_such_module"}
+        out = self.json_out(self._run_pf(str(reg), env=env))
+        required = out["requiredTools"]
+        self.assertEqual(required["entries"], ["py:json", "py:cfq_no_such_module"])
+        self.assertEqual(required["missing"], [])
+        argv = shlex.split(required["probe"])
+        self.assertEqual(argv[0], "python3")
+        self.assertTrue(argv[1].endswith("tools.py"), msg=argv)
+        self.assertEqual(argv[2:], ["pfq", str(reg.resolve())])
+        self.assertNotIn("Required Tools", [e["label"] for e in out["statusLines"]])
 
     def _gate(self, out):
         return next(e for e in out["statusLines"] if e["label"] == "Model Gate")

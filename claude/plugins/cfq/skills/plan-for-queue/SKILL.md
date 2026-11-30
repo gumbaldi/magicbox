@@ -68,14 +68,13 @@ its audit per **The Post-Write Audit** (start, agent, wait, done), then continue
 
 ## Step 3 — Start Block
 
-Print the `INTERVIEW` header on entering — the preflight already ran at **Preflight**, no new call.
+Print the `INTERVIEW` header on entering.
 `setup.globalDone` is `false` → read `${CLAUDE_PLUGIN_ROOT}/references/setup-wizard.md` and run its
 **Global Part** now, first in this step.
 
-**Model Gate**: print `Model Gate` as returned — the preflight's own `statusLines` entry already
-resolved whether `allowAnyModel` skips the check, or which list applies. The match itself still
-needs the running model's name (system prompt, not the preflight): substring it against
-`planModels`, like `ifq`'s gate. No match → add one more warning naming the model and the list, and
+**Model Gate**: print `Model Gate` as returned (`allowAnyModel` already applied). The match needs
+the running model's name (system prompt, not the preflight): substring it against `planModels`, like
+`ifq`'s gate. No match → add one more warning naming the model and the list, and
 continue regardless — this never blocks, unlike `ifq`.
 
 `repo.known` is `false` → read `${CLAUDE_PLUGIN_ROOT}/references/setup-wizard.md` and run its **Repo
@@ -84,7 +83,9 @@ is `true` → print `Config  ➖ known repo` instead, without reading that secti
 
 **Plugin Boundaries**: `planningPolicy.planBlockedPlugins` (no new call) — used neither directly
 nor indirectly, nor recommended in this session's phase files, from research onward. Print
-`Plugin Boundaries` as returned, then the `Required Tools` line as returned when the preflight carries one; it never blocks.
+`Plugin Boundaries` as returned. `Required Tools` never blocks: `requiredTools.probe` non-null →
+run it unchanged, as its own Bash call (not via `bin/cfq`), and print its `statusLines` entry
+(non-zero exit or unreadable output → check failed); else print the preflight's line, if any.
 
 Then ask everything that belongs before research starts in one `AskUserQuestion` call, every time —
 never skip, never infer. On an unknown repo the repo setup wizard's own area/value questions

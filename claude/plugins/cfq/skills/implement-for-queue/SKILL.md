@@ -69,7 +69,7 @@ match → stop immediately, touching nothing; a model-gate mismatch → read
 rest of the session, not even indirectly — per-phase skill recommendations on this list are
 ignored. Print `Plugin Boundaries` as returned (the preflight's own line).
 
-**Required Tools.** Print the `Required Tools` line as returned when present; `requiredTools.missing` non-empty → stop immediately, touching nothing.
+**Required Tools.** `requiredTools.probe` non-null → run that command exactly as returned, as its own Bash call in the session's shell, never through `bin/cfq` and never rewritten; print its `statusLines` entry; its `missing` non-empty, a non-zero exit or unreadable output → stop immediately, touching nothing. `probe` null → print the preflight's `Required Tools` line when present; `requiredTools.missing` non-empty → stop immediately, touching nothing.
 
 **Commit Hook.** Print the `Commit Hook` line as returned when present. It never blocks, and the session never approves the hook itself — approval happens only in the user's own terminal.
 

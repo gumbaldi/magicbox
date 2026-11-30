@@ -113,8 +113,7 @@ def build_result(repo, injected=False):
     current_effort = os.environ.get("CLAUDE_EFFORT")
     required_effort = settings["planSessionEffort"]
     effort_warning = effort.check(current_effort, required_effort, "planSessionEffort")
-    required_tools = tools.check(settings["requiredTools"])
-    tools_line = tools.status_entry(required_tools, blocking=False)
+    required_tools, tools_line = tools.for_preflight(settings["requiredTools"], "pfq", repo)
 
     result = {
         "status": "OK",
