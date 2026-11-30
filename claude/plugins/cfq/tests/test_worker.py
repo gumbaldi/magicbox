@@ -123,7 +123,7 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertTrue(out["announcement"].startswith("PHASE 02 · "), out)
         self.assertEqual(
             {"status", "batch", "batchDir", "phase", "briefFile", "prompt", "announcement",
-             "model", "escalation"},
+             "model", "effort", "escalation"},
             set(out),
         )
 
@@ -159,7 +159,7 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertNotIn("baseCommit", out)
         self.assertEqual(
             {"status", "batch", "batchDir", "phase", "briefFile", "prompt", "announcement",
-             "model", "escalation"},
+             "model", "effort", "escalation"},
             set(out),
         )
 
@@ -351,7 +351,7 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         ]
         for phase_model, settings, failed, model, source in rows:
             with self.subTest(phase_model=phase_model, settings=settings, failed=failed):
-                body = self._resolved(phase_model, settings, failed)
+                body = self._resolved(phase_model, dict(settings, workerModels=[]), failed)
                 self.assertEqual(body["status"], "OK", body)
                 self.assertEqual((body["model"], body["modelSource"]), (model, source), body)
                 self.assertIsNone(body["handover"])
@@ -369,15 +369,62 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         ]
         for phase_model, settings, expected in rows:
             with self.subTest(phase_model=phase_model, settings=settings):
-                body = self._resolved(phase_model, settings)
+                body = self._resolved(phase_model, dict(settings, workerModels=[]))
                 self.assertEqual(body["model"], phase_model, body)
                 self.assertEqual(body["escalation"], {"next": expected}, body)
 
     def test_default_model_counts_as_escalation_target(self):
-        body = self._resolved("haiku", {"implModels": ["haiku"], "orchestratorModels": ["sonnet"]})
+        body = self._resolved("haiku", {
+            "implModels": ["haiku"], "orchestratorModels": ["sonnet"], "workerModels": [],
+        })
         self.assertEqual((body["model"], body["escalation"]["next"]), ("haiku", "sonnet"), body)
-        body = self._resolved(None, {"implModels": ["sonnet", "haiku"], "orchestratorModels": ["opus"]})
+        body = self._resolved(None, {
+            "implModels": ["sonnet", "haiku"], "orchestratorModels": ["opus"], "workerModels": [],
+        })
         self.assertEqual((body["model"], body["escalation"]["next"]), ("opus", None), body)
+
+    def test_worker_models_drive_default_allowed_and_escalation(self):
+        both = ["sonnet", "haiku"]
+        rows = [
+            (both, None, "sonnet", "default", None),
+            (both, "haiku", "haiku", "phase", "sonnet"),
+            (both, "opus", "sonnet", "default-not-allowed", None),
+            (["haiku", "sonnet"], None, "haiku", "default", "sonnet"),
+            ([], None, "sonnet", "default", None),
+        ]
+        for workers, phase_model, model, source, escalate_to in rows:
+            with self.subTest(workers=workers, phase_model=phase_model):
+                body = self._resolved(
+                    phase_model, {"workerModels": workers, "orchestratorModels": ["sonnet"]},
+                )
+                self.assertEqual(
+                    (body["model"], body["modelSource"], body["escalation"]["next"]),
+                    (model, source, escalate_to), body,
+                )
+        self._phase("haiku")
+        self._settings(workerModels=both, implModels=["opus"])
+        proc = self._brief("--model-override", "opus")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MODEL_OVERRIDE_NOT_ALLOWED")
+        body = self._read(self._brief("--model-override", "sonnet"))
+        self.assertEqual((body["model"], body["modelSource"]), ("sonnet", "escalated"), body)
+
+    def test_effort_from_setting_or_phase(self):
+        rows = [
+            ("haiku", {}, (), "high"),
+            ("haiku\nEffort: medium", {}, (), "medium"),
+            ("haiku\nEffort: bogus", {}, (), "high"),
+            ("haiku", {"workerEffort": "xhigh"}, (), "xhigh"),
+            ("haiku\nEffort: medium", {}, ("--model-override", "sonnet"), "high"),
+        ]
+        for model_block, settings, extra, effort in rows:
+            with self.subTest(model_block=model_block, settings=settings, extra=extra):
+                self._phase(model_block)
+                self._settings(**settings)
+                out = self.json_out(self._brief(*extra))
+                body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+                self.assertEqual((body["effort"], out["effort"]), (effort, effort), body)
+                self.assertEqual(body["exploreEfforts"], {"locate": "medium", "judge": "high"})
 
     def test_override_with_handover(self):
         self._phase("haiku")

@@ -54,10 +54,15 @@ def parse_phase_body(text, fallback_title=None):
     fallback_title` instead of `title: None` -- callers pass the phase file's own stem (`NN-slug`)
     so a missing title degrades to something legible rather than crashing a downstream renderer.
     `title` stays `None` only when both the heading and `fallback_title` are missing, for the rare
-    caller that doesn't pass one."""
+    caller that doesn't pass one. `effort` (lower-cased, not validated) and `reason` are the text
+    of the `Effort:` and `Reason:` lines inside the `## Model` section, each `None` when absent or
+    empty."""
     title = None
     size = None
     model = None
+    effort = None
+    reason = None
+    in_model = False
     m = False
     g = False
     context_lines = []
@@ -78,9 +83,17 @@ def parse_phase_body(text, fallback_title=None):
             g = False
             k = False
             m = False
+            in_model = False
         if line.startswith("## Model"):
             m = True
+            in_model = True
             continue
+        if in_model:
+            stripped = line.strip()
+            if stripped.startswith("Effort:"):
+                effort = stripped[len("Effort:"):].strip().lower() or None
+            elif stripped.startswith("Reason:"):
+                reason = stripped[len("Reason:"):].strip() or None
         if m and non_empty:
             model = line.split()[0].lower()
             m = False
@@ -123,7 +136,8 @@ def parse_phase_body(text, fallback_title=None):
 
     context = "".join(f"{line} " for line in context_lines)
     return {
-        "title": title or fallback_title, "size": size, "model": model, "context": context, "files": files,
+        "title": title or fallback_title, "size": size, "model": model, "effort": effort,
+        "reason": reason, "context": context, "files": files,
         "check": check, "steps": changes_steps(text),
         "summary": " ".join(l.strip() for l in _section_lines(text, "Summary") if l.strip()),
     }

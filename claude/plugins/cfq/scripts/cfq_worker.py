@@ -86,39 +86,46 @@ SKIPPED_CHECK_TRIGGER = "skippedCheck"
 CHECK_STATUSES = ("ran", "skipped")
 VALID_STATUSES = ("green", "red", "question", "escalate")
 
-# Capability order, weakest first. Used only to find the next stronger entry inside implModels
-# when a worker escalates; a name missing here is never an escalation target.
+# Capability order, weakest first. Used only to find the next stronger entry among the allowed
+# worker models when a worker escalates; a name missing here is never an escalation target.
 MODEL_RANK = ("haiku", "sonnet", "opus", "fable")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def default_model(settings):
-    """The model a phase runs on when its heading names none: the first orchestrator model, else
-    the first implementation model."""
-    for key in ("orchestratorModels", "implModels"):
+    """The model a phase runs on when its heading names none: the first worker model, else the
+    first orchestrator model, else the first implementation model."""
+    for key in ("workerModels", "orchestratorModels", "implModels"):
         models = settings.get(key) or []
         if models:
             return models[0]
     return None
 
 
+def allowed_models(settings):
+    """The models a phase heading or an override may name: workerModels, else implModels."""
+    return list(settings.get("workerModels") or settings.get("implModels") or [])
+
+
 def resolve_model(phase_model, settings, failed_attempt_found):
-    """(model, source) the worker is spawned on. A phase heading wins only when that model is in
-    implModels and the phase has no recorded failed attempt."""
+    """(model, source) the worker is spawned on. A phase heading wins only when that model is an
+    allowed worker model and the phase has no recorded failed attempt."""
     default = default_model(settings)
     if not phase_model:
         return default, "default"
     if failed_attempt_found:
         return default, "default-after-failure"
-    if phase_model not in (settings.get("implModels") or []):
+    if phase_model not in allowed_models(settings):
         return default, "default-not-allowed"
     return phase_model, "phase"
 
 
 def next_stronger(model, settings):
-    """The lowest-ranked model above `model` among implModels plus the default, or None."""
+    """The lowest-ranked model above `model` among the allowed worker models plus the default, or
+    None."""
     if model not in MODEL_RANK:
         return None
-    pool = set(settings.get("implModels") or [])
+    pool = set(allowed_models(settings))
     default = default_model(settings)
     if default:
         pool.add(default)
@@ -305,14 +312,20 @@ def cmd_brief(args):
     model, model_source = resolve_model(fields.get("model"), settings, failed_attempt.get("found"))
     handover = None
     if args.model_override:
-        allowed = set(settings.get("implModels") or []) | {default_model(settings)}
+        allowed = set(allowed_models(settings)) | {default_model(settings)}
         if args.model_override not in allowed:
             errors.fail(
                 "MODEL_OVERRIDE_NOT_ALLOWED",
-                detail=f"{args.model_override!r} is neither in implModels nor the default model",
+                detail=f"{args.model_override!r} is neither in workerModels nor the default model",
             )
             return
         model, model_source = args.model_override, "escalated"
+    # An escalated worker gets the setting: the phase's effort was chosen for the planned model.
+    phase_effort = fields.get("effort")
+    if args.model_override or phase_effort not in EFFORTS:
+        effort = settings.get("workerEffort") or "high"
+    else:
+        effort = phase_effort
     if args.handover_file:
         try:
             handover = json.loads(pathlib.Path(args.handover_file).read_text())
@@ -338,9 +351,14 @@ def cmd_brief(args):
             "language": language,
             "blockedPlugins": blocked_plugins,
             "exploreModels": explore_models,
+            "exploreEfforts": {
+                "locate": settings.get("exploreEffort"),
+                "judge": settings.get("exploreEffortComplex"),
+            },
             "failedAttempt": failed_attempt,
             "model": model,
             "modelSource": model_source,
+            "effort": effort,
             "escalation": {"next": next_stronger(model, settings)},
             "handover": handover,
             "priorDeviations": prior_deviations,
@@ -358,6 +376,7 @@ def cmd_brief(args):
         "briefFile": str(brief_file),
         "prompt": f"Read your briefing at {brief_file} first, then implement that phase.",
         "model": model,
+        "effort": effort,
         "escalation": {"next": next_stronger(model, settings)},
         "announcement": render_phase(phase_num(phase_file), fields),
     }))
