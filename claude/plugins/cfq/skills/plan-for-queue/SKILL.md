@@ -155,7 +155,7 @@ list + S/M/L sizes); no dedicated confirmation question gates the write, that ga
 **Self-Critique of the Phase Cut**. Follow `phase-quality.md` (and `phase-template.md` as the
 phase-file skeleton), always, before writing any phase's Changes and Verification text. For each phase, estimate **Size** `S`/`M`/`L` and write the `## Size` heading
 per `phase-quality.md` rule 5. Per phase, decide the
-optional `## Model` heading per that file's rule 8, from `planningPolicy.implModels`. Print `Phases` once
+optional `## Model` heading per that file's rule 8, from `planningPolicy.workerModels`. Print `Phases` once
 written — no phase file is written to disk yet, that's **Park**, after **Self-Critique of the
 Phase Cut**.
 

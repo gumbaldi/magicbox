@@ -4,12 +4,13 @@ Read unconditionally in **Language and Cut Phases**, before any phase's Changes 
 text is written — not only for a phase that moves, extracts, or reuses existing logic verbatim, or
 introduces non-trivial logic of its own (a branch, a loop, a parser, a multi-step resolution chain,
 an adapter). Rules 1-4 name their own trigger condition inline, so a phase outside that condition
-simply has nothing to apply for that rule; rule 5 steers the phase's `Size` letter; rules 6, 7, 9 and 10 apply
-to every phase without exception; rule 8 is optional. This file governs what a phase's text must contain once it
-exists; `<plugin-root>/references/plan-self-critique.md`'s **Self-Critique of the Phase Cut**
-governs whether the phase should exist at all — keep the two separate.
+simply has nothing to apply for that rule; rule 5 steers the phase's `Size` letter; rules 6, 7, 9, 10
+and 12 apply to every phase without exception; rule 8 is optional; rule 11 applies to cheaper-worker
+phases. This file governs what a phase's text must contain once it exists;
+`<plugin-root>/references/plan-self-critique.md`'s **Self-Critique of the Phase Cut** governs
+whether the phase should exist at all — keep the two separate.
 
-The ten rules below are a standing checkpoint against runaway debugging tokens and untested
+The twelve rules below are a standing checkpoint against runaway debugging tokens and untested
 verbatim moves, not a one-time lesson repeated only in a post-mortem.
 
 ## Contents
@@ -21,9 +22,11 @@ verbatim moves, not a one-time lesson repeated only in a post-mortem.
 - 5. Size reflects verify-the-reuse work, not just new lines
 - 6. `## Affected Files` is the complete list
 - 7. `## Changes` is a numbered step list
-- 8. `## Model` names the smallest model that fits
+- 8. `## Model` puts a phase on a cheaper worker where it fits
 - 9. `## Summary` says it in plain words
 - 10. Facts about the current state are verified while planning
+- 11. A phase for a cheaper worker is decision-complete
+- 12. No placeholders, an explicit `## Out of Scope`
 - Phase File Structure
 
 ## 1. Test-first, not shell exploration
@@ -150,24 +153,40 @@ they are what the user reads.
 `bin/cfq lint` reports a missing numbered step as `warn: … changes-steps`, never as a finding, so an
 older batch still starts.
 
-## 8. `## Model` names the smallest model that fits
+## 8. `## Model` puts a phase on a cheaper worker where it fits
 
-Optional. Without the heading a phase runs on the default implementation model. Write the heading
-— `## Model`, then the model name alone on the next non-empty line, placed after `## Size` — only
-to move a phase off that default, and only with a name from `planningPolicy.implModels`
-(**Start Block**'s preflight result); `bin/cfq lint` rejects any other.
+**Default.** Without the section a phase runs on `planningPolicy.workerModels[0]` (**Start Block**'s
+preflight result). Model names come only from `planningPolicy.workerModels`; `bin/cfq lint` reports
+any other (`model`). When the list has one entry, never write the section.
 
-A smaller model than the default fits when all of these hold:
+**Format.** Place the section after `## Size`. The model name stands alone on the first non-empty
+line after the heading, then an optional `Effort: <low|medium|high|xhigh|max>` line (lint
+`model-effort`), then a mandatory `Reason: <one sentence>` line (lint `model-reason`):
 
-- Size is `S`.
-- `## Changes` spells out every edit; no step asks the implementer to decide, design or choose.
-- `## Verification` is one deterministic command with a stated expected result.
-- No `(verbatim)` block, and no rework of skill, reference or agent prose.
-- Apart from tests, the phase touches at most two files.
+```markdown
+## Model
 
-One condition failing means no heading. A larger model than the default is planned the same way,
-for a phase whose `## Changes` cannot avoid a design decision. The first entry of `implModels` is
-the default; when the list has one entry, never write the heading.
+haiku
+Effort: medium
+Reason: every edit is spelled out, in three files with one deterministic check.
+```
+
+**A phase goes to a model below the default** when all three of these hold:
+
+- It fits the guideline of about 8 numbered steps and 5 affected files. Lint `haiku-size` only
+  warns; the numbers are a guideline, not a limit.
+- It is written decision-complete per rule 11.
+- None of the reasons for a stronger model applies.
+
+**Reasons for a stronger model:**
+
+- (a) a design decision that cannot be spelled out in advance;
+- (b) a file state that queued batches still change;
+- (c) rework of skill, reference or agent prose where wording judgment matters;
+- (d) a `(verbatim)` move.
+
+When `workerModels[0]` is itself the cheap model, the same list justifies a section naming the
+stronger one. Either way the `Reason:` text is free, and the list is guidance, not an enum.
 
 ## 9. `## Summary` says it in plain words
 
@@ -188,17 +207,45 @@ could not be verified then is written as an assumption, and the worker checks it
 first edit. A wrong fact in a plan costs the worker a phase of guesswork, so a fact is either
 verified or marked as an assumption.
 
+## 11. A phase for a cheaper worker is decision-complete
+
+This rule applies to every phase whose effective model is below the default worker, and to every
+phase when the default worker is itself the cheap model.
+
+Each numbered step names:
+
+- the file;
+- the anchor (function, heading or line);
+- the change, written before → after, or the new signature;
+- the test expectation, with concrete values;
+- the check command, with its expected result.
+
+Code bodies appear only where the algorithm is not obvious. A plan longer than the code it describes
+has written the code, which costs the most expensive tokens for nothing. The target reader is a
+junior sysadmin who can follow the plan and edit by hand from it.
+
+## 12. No placeholders, an explicit `## Out of Scope`
+
+This rule applies to every phase, without exception.
+
+- No `TBD`, `TODO` or "handle edge cases" line outside a code block (lint `placeholder`).
+- Every phase has a `## Out of Scope` section after `## Changes`, with 1-3 bullets naming what the
+  phase deliberately leaves untouched, often what a named later phase does. Lint
+  `out-of-scope-missing` only warns, so an older batch still starts.
+
 ---
 
-None of this adds a new required heading. Rules 1-7 live inside a phase's existing `Changes`,
-`Affected Files`/`Reuse`, and `Verification` prose — `bin/cfq lint`'s heading checks are unaffected;
-rule 8's heading is optional; rule 9's heading is checked by a warn-only lint line.
+None of this adds a heading that `bin/cfq lint` requires. Rules 1-7 live inside a phase's existing
+`Changes`, `Affected Files`/`Reuse`, and `Verification` prose — `bin/cfq lint`'s heading checks are
+unaffected; rule 8's heading is optional; rule 9's `## Summary` and rule 12's `## Out of Scope` are
+each checked by a warn-only lint line.
 
 ## Phase File Structure
 
 Every phase file is a copy of `<plugin-root>/references/phase-template.md` with its placeholders
-replaced: Summary (own heading, first) · Size (`S`/`M`/`L`, own heading) · Model (optional, own heading, not in the template) ·
-Context · Affected Files (always absolute paths) · Changes (copy-ready) · Reuse · Dependencies ·
+replaced: Summary (own heading, first) · Size (`S`/`M`/`L`, own heading) · Model (optional, own
+heading, with `Effort:`/`Reason:` lines, not in the template) · Context · Affected Files (always
+absolute paths) · Changes (copy-ready) · Out of Scope · Reuse · Dependencies ·
 Verification (with output filtering). Conventions: absolute paths, no project-specific proper nouns in test data, token
 hygiene in verification, and verification must check the real path the user actually takes.
 `Reuse` entries that carry logic over verbatim, and `Verification`'s test-first/bundled-smoke/
