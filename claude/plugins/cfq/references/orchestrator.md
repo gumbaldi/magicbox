@@ -11,6 +11,7 @@ orchestrator's own loop around it.
 - 1. Per phase, before spawning
 - 2. Spawn
 - 3. On return
+- 3a. Tester
 - 4. Resuming after an answer
 - Left-out `CLAUDE.md` edit
 - 5. Phase summary and batch end
@@ -60,6 +61,10 @@ that call refuses while `orchestratorMode` is on. Then spawn one `cfq-phase-work
 `prompt` as its prompt, unchanged, `model` as its model and `effort` as its effort. The briefing
 file's content never goes into the prompt.
 
+When `policy.testerModel` is not `off`, every `worker brief` call of the phase — this one, an
+escalation's and a respawn's — carries `--defer-commit`: the worker stops at "staged", and this
+session commits after the tester (section 3a).
+
 ## 3. On return
 
 Run `bin/cfq worker verdict "<batch-dir>" --from-file`, which judges the report the worker stored —
@@ -69,8 +74,13 @@ result's `report` is the source for the phase summary. `NO_REPORT` → pipe the 
 (after a resume, section 4 applies instead). The result also carries `statusLines` — for `green`
 and `red` always the phase's `Cost` line, read from the ledger entry the worker's own closing call
 wrote: either the cost or `⚠️ Cost unavailable`, already composed by the script (never write a
-fallback line yourself); empty for a `question` report.
+fallback line yourself); empty for a `question` report. Under `--defer-commit` a `TEST` result
+carries none: the `Cost` line comes from `worker commit` (section 3a).
 
+- `TEST` → follow section **3a. Tester**. Under `--defer-commit`, while the phase is still open, a
+  `green` report reaches the verdict only this way: `NO_REPORT`, or `CONTINUE` / `ASK` on a `green`
+  report, means no handover is stored. Never pipe the report on stdin then; resume the worker
+  (section 4) to store it with `--message-file`.
 - `CONTINUE` → render the phase summary (step 5 below), then back to step 1 for the next phase.
 - `ASK` → resolve what can be resolved from `.batch-context.md`, the phase file and settings;
   relay only what genuinely can't be resolved as one `AskUserQuestion`. This covers both the
@@ -100,6 +110,31 @@ fallback line yourself); empty for a `question` report.
 - `STOP` → the batch ends. `errors` prints unmodified, exactly as `<plugin-root>/references/ifq-classic.md`'s **Implementation** red case does, and those `statusLines`
   are printed right after `errors`; run `POSTCHECKS`.
 
+## 3a. Tester
+
+Runs on a `TEST` verdict: the phase is staged and not committed. Keep that result's
+`parkedPlanEntries`; section 5 lists those of every `TEST` result of the phase.
+
+1. Run `bin/cfq tester brief "<batch-dir>"`. On `TESTER_OFF`, continue at step 4 directly.
+2. Spawn one `cfq:cfq-phase-tester` sub-agent with the call's `prompt` as its prompt, `model` as its
+   model and `effort` as its effort.
+3. When it returns, run `bin/cfq tester verdict "<batch-dir>"`, print its `statusLines` and follow
+   its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6), `RETRY` (7) or `ASK` (8).
+4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` (`Commit` and `Cost`) are
+   printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
+   `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
+   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`.
+5. `FIX` → send the `findings` to the same worker per section 4 (`SendMessage`, a follow-up that
+   stores the report again). After its completion, run section 3's `--from-file` verdict call again;
+   it returns `TEST` again.
+6. `ESCALATE` → like section 3's `ESCALATE`. The handover is `{"done": report.implemented,
+   "remaining": <findings joined>, "filesTouched": report.filesTouched}`, `report` being the last
+   `TEST` result's. With `escalation.next` `null`, this becomes an `ASK` with the findings as the
+   question.
+7. `RETRY` → from step 1 again.
+8. `ASK` → one `AskUserQuestion` with the returned `question` and two options: **Commit without a
+   check** (`worker commit`, as in step 4) · **Stop the batch** (`POSTCHECKS`).
+
 ## 4. Resuming after an answer
 
 Send the answer to the same worker with `SendMessage` so its context survives — it already holds
@@ -114,8 +149,9 @@ still open, spawn a fresh worker the same way; for a phase already in `done/`, a
 to accept it as it is or stop the batch. A resume for section 3's missing-evidence rejection follows
 that bullet instead.
 
-With `strictWorkerReport` off there is no stored report; the returned message is the report, piped
-into the verdict on stdin, and the message to the resumed worker names no `commands.workerReport`.
+With `strictWorkerReport` off and no `--defer-commit` there is no stored report; the returned
+message is the report, piped into the verdict on stdin, and the message to the resumed worker names
+no `commands.workerReport`.
 
 ## Left-out `CLAUDE.md` edit
 

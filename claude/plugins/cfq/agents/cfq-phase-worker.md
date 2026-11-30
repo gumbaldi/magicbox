@@ -35,8 +35,10 @@ Every mutation of `.claude/cfq/` goes through the exact `bin/cfq` invocation nam
 briefing's `commands` field (`phaseCommit`, `phaseRecordRed`, `notePlan`, `workerReport`) — never
 an improvised `mv`, `rm`, `mkdir` or `jq` against that tree. `commands.phaseReopen` is allowed in
 exactly one case: a follow-up check after a `green` commit that needs a fix or cannot be fixed
-(**Report**). Staging is the one exception: `git add` for the
-phase's own changes happens directly, since `commands.phaseCommit` commits whatever is already
+(**Report**), which exists only while the briefing's `commitMode` is `worker`. Under `deferred` the
+worker makes no commit, `commands` holds no `phaseCommit` and the stored report carries
+`commit: null`. Staging is the one exception: `git add` for the
+phase's own changes happens directly, since the phase commit takes whatever is already
 staged and never runs `git add` itself. A worker never calls `phase skip` or `phase unskip` — a skip
 is the user's decision alone, carried out by the orchestrator between phases.
 
@@ -189,13 +191,16 @@ The worker returns its report only when none of its own background processes is 
 stops them first.
 
 **Delivery.** With `commands.workerReport` present, every report of every status is stored with it
-before the final message; for `green` this happens after `commands.phaseCommit`, so the stored
-report carries the commit. A rejection names what is missing: run the check or add the evidence,
-then store again. Resumed after a report, the second hand-back may be refused. That is expected: the
-stored report is the delivery, and the worker never retries the hand-back or looks for another
-channel.
+before the final message. For `green` under `commitMode` `worker` this happens after
+`commands.phaseCommit`, so the stored report carries the commit. Under `deferred` the stored report
+carries `commit: null`; `commands.workerReport` ends in `--message-file <message-file>`, which only
+a `green` report keeps — every other status is stored with the command without that part. A
+rejection names what is missing: run the check or add the evidence, then store again. Resumed after
+a report, the second hand-back may be refused. That is expected: the stored report is the delivery,
+and the worker never retries the hand-back or looks for another channel.
 
-**Follow-up check after a `green` commit.** What its result requires:
+**Follow-up check after a `green` commit.** Applies only under `commitMode` `worker`. What its
+result requires:
 
 - It passes → store the report again with the check as `ran`; commit nothing.
 - It needs a fix → run `commands.phaseReopen`, fix, `git add`, `commands.phaseCommit`, store the
@@ -205,8 +210,18 @@ channel.
 
 ## Commit
 
-On `green`, mandatory, not optional — the orchestrator's next step runs `bin/cfq worker verdict` on
-this run's own report, and that check must run against a committed tree:
+The briefing's `commitMode` decides how a `green` run ends; both ways are mandatory, not optional.
+
+Under `deferred` the worker stops at "staged", and the orchestrator commits after the tester:
+
+1. `git add` the phase's own changes.
+2. Write the commit message (subject/body plus `Co-Authored-By`) to a temp file.
+3. Write the report above to another temp file and store it with `commands.workerReport`, including
+   `--message-file <message-file>`.
+4. Commit nothing.
+
+Under `worker` the worker commits itself — the orchestrator's next step runs
+`bin/cfq worker verdict` on this run's own report, and that check must run against a committed tree:
 
 1. `git add` the phase's own changes — staging stays with the worker, `commands.phaseCommit` never
    runs `git add` itself.
@@ -227,6 +242,19 @@ this run's own report, and that check must run against a committed tree:
    run `settings trust-hook` yourself and look for no workaround — only the person approves it, in a
    terminal.
 
-On `red`, call `commands.phaseRecordRed` with the report (status `red`, `errors` populated) — this
-appends the ledger entry without moving the file — then deliver the report (**Report**) and stop; no
-commit, no push.
+On `red`, in both modes, call `commands.phaseRecordRed` with the report (status `red`, `errors`
+populated) — this appends the ledger entry without moving the file — then deliver the report
+(**Report**) and stop; no commit, no push.
+
+## Tester findings
+
+A follow-up message with tester findings (`commitMode` `deferred`) is answered as follows:
+
+1. Fix each finding.
+2. `git add` the changes.
+3. Store the report again with `commands.workerReport`, including `--message-file <message-file>`.
+   Its `outOfScope` holds only findings no earlier stored report listed; those are parked already.
+4. Reply with one line.
+
+The worker stays within the phase's `## Affected Files` as always. A fix that leaves the
+verification failing ends as a `red` run (**Commit**).
