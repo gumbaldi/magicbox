@@ -305,6 +305,18 @@ class PortalTest(CfqTestCase):
             key, _payload = self._payload(f)
             self.assertEqual(key + ".js", str(f.relative_to(data)), f"{f} registers the wrong key")
 
+    def test_queue_carries_worker_models_by_family(self):
+        repo = self._world()
+        models = self._load(repo, "queue")["workerModels"]
+        self.assertEqual(list(models), ["sonnet"])
+        self.assertEqual(models["sonnet"]["phases"], 1)
+        self.assertEqual(models["sonnet"]["firstAttemptGreen"], 0.0)
+
+    def test_attempt_carries_the_ledger_tester_or_none(self):
+        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "sonnet"}
+        self.assertEqual(cfq_portal.attempt_payload(ledger_phase("01-a", "green", tester=tester))["tester"], tester)
+        self.assertIsNone(cfq_portal.attempt_payload(ledger_phase("01-a", "green"))["tester"])
+
     def test_file_set_and_second_sync_writes_nothing(self):
         repo = self.make_repo()
         self._build_world(repo)

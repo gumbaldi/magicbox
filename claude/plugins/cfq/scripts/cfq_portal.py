@@ -993,7 +993,8 @@ def now_items(rows, batch_payloads):
     return items
 
 
-def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloads=None, audits=None):
+def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloads=None, audits=None,
+                        worker_models=None):
     groups = {"inProgress": 0, "planned": 0, "done": 0}
     for r in rows:
         if r["status"] == "in_progress":
@@ -1031,6 +1032,7 @@ def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloa
         },
         "baselines": base or {},
         "sizes": points or [],
+        "workerModels": worker_models or {},
         "recent": recent,
         "attention": cfq_flags.attention_items(waiting, recent["batches"]),
         "attentionCounts": {
@@ -1080,6 +1082,7 @@ def attempt_payload(p):
         "cost": cost_of(tel),
         "tools": tools if isinstance(tools, dict) else {},
         "skills": {"used": sorted(k for k in by_skill if k != "-")},
+        "tester": p.get("tester") if isinstance(p.get("tester"), dict) else None,
     }
 
 
@@ -1268,6 +1271,7 @@ def sync(repo_root, batch_names=None):
     original = {name: copy.deepcopy(p) for name, p in payloads.items() if name not in fresh}
     points = cfq_flags.size_points(payloads.values())
     base = cfq_flags.baselines(points)
+    models = cfq_flags.worker_model_comparison(payloads.values())
     for name, payload in payloads.items():
         for ph in payload["phases"]:
             ph["baseline"] = phase_baseline(ph.get("size"), base)
@@ -1280,6 +1284,7 @@ def sync(repo_root, batch_names=None):
     audits = {b["name"]: bool(b.get("audit")) for b in scan["batches"]}
     queue_payload = build_queue_payload(
         repo_root, list(rows.values()), entries, base, points, payloads, audits,
+        worker_models=models,
     )
     write("queue", queue_payload)
 

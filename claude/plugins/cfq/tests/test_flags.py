@@ -338,5 +338,83 @@ class AttentionItemsTest(unittest.TestCase):
         self.assertEqual(len(F.attention_items(batches[:20], [])), 20)
 
 
+def worker(model, *, output=100, agent_type="cfq:cfq-phase-worker"):
+    return {"type": agent_type, "layer": "worker",
+            "byModel": {model: {"turns": 1, "input": 0, "output": output, "cache_read": 0, "cache_creation": 0}}}
+
+
+def run(agents, status="green", *, turns=10, output=100, input_tokens=0, cache_creation=0, **extra):
+    a = attempt(status, turns=turns, output=output, **extra)
+    a["cost"]["total"]["input"] = input_tokens
+    a["cost"]["total"]["cache_creation"] = cache_creation
+    a["cost"]["agents"] = list(agents)
+    return a
+
+
+class WorkerModelComparisonTest(unittest.TestCase):
+    def test_routine_groups_by_planned_family_with_medians(self):
+        phases = [
+            phase("01-a", attempts=[run([worker("claude-sonnet-5-5")], turns=10, output=100)]),
+            phase("02-b", attempts=[run([worker("claude-sonnet-5-5")], turns=30, output=300)]),
+            phase("03-c", attempts=[run([worker("claude-haiku-5")], turns=14, output=90)]),
+        ]
+        got = F.worker_model_comparison([batch(phases)])
+        self.assertEqual(got["sonnet"]["phases"], 2)
+        self.assertEqual(got["sonnet"]["outputMedian"], 200)
+        self.assertEqual(got["sonnet"]["turnsMedian"], 20)
+        self.assertEqual(got["sonnet"]["firstAttemptGreen"], 1.0)
+        self.assertEqual(got["haiku"]["phases"], 1)
+        self.assertEqual(list(got), ["haiku", "sonnet"])
+
+    def test_escalated_haiku_then_sonnet_counts_for_haiku(self):
+        p = phase("01-a", attempts=[
+            run([worker("claude-haiku-5")], status="red"),
+            run([worker("claude-sonnet-5-5")]),
+        ])
+        got = F.worker_model_comparison([batch([p])])
+        self.assertEqual(got["haiku"]["escalated"], 1.0)
+        self.assertEqual(got["haiku"]["firstAttemptGreen"], 0.0)
+        self.assertNotIn("sonnet", got)
+
+    def test_two_attempts_are_not_first_attempt_green(self):
+        p = phase("01-a", attempts=[
+            run([worker("claude-sonnet-5-5")], status="red"),
+            run([worker("claude-sonnet-5-5")]),
+        ])
+        got = F.worker_model_comparison([batch([p])])
+        self.assertEqual(got["sonnet"]["phases"], 1)
+        self.assertEqual(got["sonnet"]["firstAttemptGreen"], 0.0)
+        self.assertEqual(got["sonnet"]["escalated"], 0.0)
+
+    def test_tester_checked_and_found(self):
+        with_tester = phase("01-a", attempts=[run([worker("claude-sonnet-5-5")], tester={"rounds": 1})])
+        without = phase("02-b", attempts=[run([worker("claude-sonnet-5-5")])])
+        got = F.worker_model_comparison([batch([with_tester, without])])
+        self.assertEqual(got["sonnet"]["testerChecked"], 1)
+        self.assertEqual(got["sonnet"]["testerFound"], 1.0)
+
+    def test_tester_found_is_none_when_no_phase_has_one(self):
+        p = phase("01-a", attempts=[run([worker("claude-sonnet-5-5")])])
+        got = F.worker_model_comparison([batch([p])])
+        self.assertEqual(got["sonnet"]["testerChecked"], 0)
+        self.assertIsNone(got["sonnet"]["testerFound"])
+
+    def test_skipped_phases_are_not_counted(self):
+        explore_only = phase("01-a", attempts=[run([worker("claude-sonnet-5-5", agent_type="Explore")])])
+        red_last = phase("02-b", attempts=[run([worker("claude-sonnet-5-5")], status="red")])
+        self.assertEqual(F.worker_model_comparison([batch([explore_only, red_last])]), {})
+
+    def test_empty_input_gives_empty_dict(self):
+        self.assertEqual(F.worker_model_comparison([]), {})
+
+    def test_billable_sums_input_and_cache_creation_over_attempts(self):
+        p = phase("01-a", attempts=[
+            run([worker("claude-sonnet-5-5")], status="red", input_tokens=10, cache_creation=20),
+            run([worker("claude-sonnet-5-5")], input_tokens=5, cache_creation=5),
+        ])
+        got = F.worker_model_comparison([batch([p])])
+        self.assertEqual(got["sonnet"]["billableMedian"], 40)
+
+
 if __name__ == "__main__":
     unittest.main()

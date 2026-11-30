@@ -357,6 +357,10 @@ export function fixtureQueue() {
       { batch: "045-2026-09-20-alpha-done", phase: "01-first", size: "S", turns: 18, output: 8000, finished: "2026-09-21T10:00:00Z" },
       { batch: "045-2026-09-20-alpha-done", phase: "02-second", size: "M", turns: 44, output: 21000, finished: "2026-09-21T12:00:00Z" },
     ],
+    workerModels: {
+      sonnet: { phases: 2, firstAttemptGreen: 1, escalated: 0, testerChecked: 2, testerFound: 0.5, turnsMedian: 20, outputMedian: 200, billableMedian: 5000 },
+      haiku: { phases: 1, firstAttemptGreen: 1, escalated: 0, testerChecked: 1, testerFound: 0, turnsMedian: 14, outputMedian: 90, billableMedian: 3000 },
+    },
     attention: [
       { level: "warn", code: "red-attempt", batch: "047-2026-10-01-gamma-progress", phase: "01-a", text: "phase is red" },
       { level: "plan", code: "audit-running", batch: "049-2026-10-05-epsilon-planned", phase: null, text: "plan audit running" },
@@ -405,7 +409,7 @@ function attempt(over) {
     filesTouched: ["/home/code/git/demo/scripts/a.py"], parkedPlanEntries: [],
     time: { from: "2026-10-01T08:00:00Z", until: "2026-10-01T08:30:00Z", wallclock_s: 1800, active_s: 1500 },
     settled: true, mode: "orchestrator", cost: doneCost(), tools: { Bash: 12, Edit: 8 },
-    skills: { used: [] },
+    skills: { used: [] }, tester: null,
     ...over,
   };
 }
