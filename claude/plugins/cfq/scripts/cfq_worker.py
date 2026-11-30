@@ -1,20 +1,31 @@
 #!/usr/bin/env python3
 # Usage: cfq_worker.py brief <batch-dir> --phase <NN> [--model-override <name>] [--handover-file <path>]
-#        cfq_worker.py verdict <batch-dir>
+#        cfq_worker.py report <batch-dir> <report-json-file|->
+#        cfq_worker.py verdict <batch-dir> [--from-file]
 """The deterministic spine of orchestrator mode: composing the briefing a phase worker is spawned
 with (`brief`), and deciding what the worker's returned report means for the stop rule
-(`verdict`). Both are pure functions of data already on disk plus, for `verdict`, the worker's own
-JSON report on stdin -- see `.batch-context.md` and `references/ifq-phase.md`'s `## Stop Rule` for
-why this must be a script rather than skill prose.
+(`verdict`). Both are functions of data already on disk plus, for `verdict`, the worker's own
+JSON report, read from stdin or from the file `report` stored -- see `.batch-context.md` and
+`references/ifq-phase.md`'s `## Stop Rule` for why this must be a script rather than skill prose.
 
 `brief` writes the full briefing object to `<batch-dir>/.worker-brief.json` (one file per batch,
 replaced on every call) and prints a small object: `status`, `batch`, `batchDir`, `phase`,
 `briefFile`, `prompt` (the one line that names the file, passed to the worker unchanged), the
 `model` and `escalation` the orchestrator reads itself, and `announcement`. A batch or phase that
 does not resolve prints `NO_BATCH` and writes no file; an unwritable file exits non-zero with one
-line on standard error and nothing on standard output.
+line on standard error and nothing on standard output. `brief` removes an earlier phase's
+`<batch-dir>/.worker-report.json`. Its `commands` always hold `phaseReopen` and, only while
+`strictWorkerReport` is on, `workerReport` (the call to `report`).
 
-`verdict`'s stdin contract: `{"status": "green"|"red"|"question", "triggers": [...], "question":
+`report` checks the JSON object in the named file (`-` is standard input) and stores it as
+`<batch-dir>/.worker-report.json`, replacing an earlier one, then prints `status` and `reportFile`.
+It refuses with `MALFORMED_REPORT`, writing nothing, every shape `verdict` refuses and a report
+without a non-empty `phase`; a missing batch directory fails `NO_BATCH`.
+
+`verdict --from-file` reads that stored report instead of stdin (`NO_REPORT` when there is none),
+adds it to the result as `report` and removes the file; a verdict that fails keeps the file.
+
+`verdict`'s report contract: `{"status": "green"|"red"|"question", "triggers": [...], "question":
 "..."}`; `"escalate"` (with a `handover` object) is the fourth status and returns `ESCALATE`.
 `triggers` is the worker's own classification against the post-018 stop rule -- whether a
 green phase omitted a planned change or introduced an unnamed dependency is a judgment call the
@@ -62,6 +73,7 @@ from cfq_lib.proc import git as proc_git  # noqa: E402
 PROG = "cfq_worker.py"
 
 BRIEF_FILE = ".worker-brief.json"
+REPORT_FILE = ".worker-report.json"
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -209,8 +221,8 @@ def park_out_of_scope(entries, batch_dir, phase):
     return paths
 
 
-def build_commands(plugin_root, repo_root, batch_dir):
-    return {
+def build_commands(plugin_root, repo_root, batch_dir, phase_slug):
+    commands = {
         "phaseCommit": (
             f"{plugin_root}/bin/cfq phase commit {batch_dir} <phase-json-file> <message-file>"
         ),
@@ -219,7 +231,13 @@ def build_commands(plugin_root, repo_root, batch_dir):
         "notePlanFramework": (
             f"{plugin_root}/bin/cfq note plan --framework {repo_root} <slug> <body-file>"
         ),
+        "phaseReopen": f"{plugin_root}/bin/cfq phase reopen {batch_dir} {phase_slug}",
     }
+    if strict_worker_report(batch_dir):
+        commands["workerReport"] = (
+            f"{plugin_root}/bin/cfq worker report {batch_dir} <report-json-file>"
+        )
+    return commands
 
 
 def cmd_brief(args):
@@ -288,10 +306,11 @@ def cmd_brief(args):
             errors.fail("HANDOVER_UNREADABLE", detail=f"{args.handover_file}: {e}")
             return
 
-    commands = build_commands(str(PLUGIN_ROOT), repo_root, batch_dir)
+    commands = build_commands(str(PLUGIN_ROOT), repo_root, batch_dir, phase_slug)
 
     brief_file = batch_dir / BRIEF_FILE
     try:
+        (batch_dir / REPORT_FILE).unlink(missing_ok=True)
         render.write_json(brief_file, {
             "status": "OK",
             "batch": batch_dir.name,
@@ -330,63 +349,107 @@ def cmd_brief(args):
     }))
 
 
-def cmd_verdict(args):
-    raw = sys.stdin.read()
+def parse_report(raw, source):
     try:
-        report = json.loads(raw)
+        return json.loads(raw)
     except json.JSONDecodeError as e:
-        errors.fail("MALFORMED_REPORT", detail=f"invalid JSON on stdin: {e}")
-        return
+        errors.fail("MALFORMED_REPORT", detail=f"invalid JSON in {source}: {e}")
 
+
+def validate_report(report, batch_dir):
+    """Fails `MALFORMED_REPORT` on a shape that `report` and `verdict` both refuse. Returns whether
+    `strictWorkerReport` applies to a green report's `checks` / `outOfScope`."""
     status = report.get("status") if isinstance(report, dict) else None
     if status not in VALID_STATUSES:
         errors.fail("MALFORMED_REPORT", detail=f"status must be one of {VALID_STATUSES}, got {status!r}")
-        return
+    if status == "escalate" and not isinstance(report.get("handover"), dict):
+        errors.fail("MALFORMED_REPORT", detail="status escalate needs a handover object")
+    checks = report.get("checks")
+    out_of_scope = report.get("outOfScope")
+    if status != "green" or (checks is None and out_of_scope is None):
+        return False
+    if not strict_worker_report(batch_dir):
+        return False
+    if checks is not None and not valid_checks(checks):
+        errors.fail("MALFORMED_REPORT", detail="checks must be a list of {check, status ran|skipped, ...} entries")
+    if out_of_scope is not None and not valid_out_of_scope(out_of_scope):
+        errors.fail("MALFORMED_REPORT", detail="outOfScope must be a list of {title, body} non-empty strings")
+    return True
+
+
+def cmd_report(args):
+    batch_dir = pathlib.Path(args.batch_dir)
+    if not batch_dir.is_dir():
+        errors.fail("NO_BATCH", detail=f"not a batch directory: {batch_dir}")
+    try:
+        raw = sys.stdin.read() if args.report_file == "-" else pathlib.Path(args.report_file).read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        errors.fail("MALFORMED_REPORT", detail=f"cannot read {args.report_file}: {e}")
+    report = parse_report(raw, args.report_file)
+    validate_report(report, batch_dir)
+    phase = report.get("phase")
+    if not isinstance(phase, str) or not phase.strip():
+        errors.fail("MALFORMED_REPORT", detail="phase must be a non-empty string")
+    report_file = batch_dir.resolve() / REPORT_FILE
+    try:
+        render.write_json(report_file, report)
+    except OSError as e:
+        errors.die(f"cannot write the worker report {report_file}: {e}")
+    print(render.dump_json({"status": "OK", "reportFile": str(report_file)}))
+
+
+def cmd_verdict(args):
+    report_file = pathlib.Path(args.batch_dir) / REPORT_FILE
+    if args.from_file:
+        try:
+            raw = report_file.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            errors.fail("NO_REPORT", detail=f"cannot read the stored report {report_file}: {e}")
+    else:
+        raw = sys.stdin.read()
+    report = parse_report(raw, str(report_file) if args.from_file else "stdin")
+    result = decide(report, args.batch_dir)
+    if args.from_file:
+        result["report"] = report
+    print(render.dump_json(result))
+    if args.from_file:
+        report_file.unlink(missing_ok=True)
+
+
+def decide(report, batch_dir):
+    """The verdict object for `report`; parks a green report's `outOfScope` entries."""
+    strict = validate_report(report, batch_dir)
+    status = report["status"]
 
     status_lines = []
     if status in ("green", "red"):
-        status_lines = [cfq_report.phase_cost_line(args.batch_dir, report.get("phase"))]
+        status_lines = [cfq_report.phase_cost_line(batch_dir, report.get("phase"))]
 
     if status == "red":
-        print(render.dump_json({
+        return {
             "status": "OK", "verdict": "STOP", "triggers": ["red"], "question": None,
             "statusLines": status_lines,
-        }))
-        return
+        }
 
     if status == "escalate":
-        handover = report.get("handover")
-        if not isinstance(handover, dict):
-            errors.fail("MALFORMED_REPORT", detail="status escalate needs a handover object")
-            return
-        print(render.dump_json({
+        return {
             "status": "OK", "verdict": "ESCALATE", "triggers": [], "question": None,
-            "handover": handover,
-        }))
-        return
+            "handover": report["handover"],
+        }
 
     if status == "question":
-        print(render.dump_json({
+        return {
             "status": "OK", "verdict": "ASK", "triggers": [],
             "question": report.get("question", ""), "statusLines": [],
-        }))
-        return
+        }
 
     parked = []
     skipped = []
-    out_of_scope = report.get("outOfScope")
-    checks = report.get("checks")
-    strict = strict_worker_report(args.batch_dir) if (out_of_scope is not None or checks is not None) else False
-    if checks is not None and strict:
-        if not valid_checks(checks):
-            errors.fail("MALFORMED_REPORT", detail="checks must be a list of {check, status ran|skipped, ...} entries")
-            return
-        skipped = skipped_checks(checks)
-    if out_of_scope is not None and strict:
-        if not valid_out_of_scope(out_of_scope):
-            errors.fail("MALFORMED_REPORT", detail="outOfScope must be a list of {title, body} non-empty strings")
-            return
-        parked = park_out_of_scope(out_of_scope, args.batch_dir, report.get("phase"))
+    if strict:
+        if report.get("checks") is not None:
+            skipped = skipped_checks(report["checks"])
+        if report.get("outOfScope") is not None:
+            parked = park_out_of_scope(report["outOfScope"], batch_dir, report.get("phase"))
 
     commit = report.get("commit")
     if isinstance(commit, dict):
@@ -398,11 +461,11 @@ def cmd_verdict(args):
     if skipped:
         triggers.append(SKIPPED_CHECK_TRIGGER)
     verdict = "ASK" if triggers else "CONTINUE"
-    print(render.dump_json({
+    return {
         "status": "OK", "verdict": verdict, "triggers": triggers, "question": None,
         "statusLines": status_lines, "parkedPlanEntries": parked, "commit": commit,
         "skippedChecks": skipped,
-    }))
+    }
 
 
 def build_parser():
@@ -416,8 +479,14 @@ def build_parser():
     p.add_argument("--handover-file")
     p.set_defaults(func=cmd_brief)
 
+    p = sub.add_parser("report")
+    p.add_argument("batch_dir")
+    p.add_argument("report_file")
+    p.set_defaults(func=cmd_report)
+
     p = sub.add_parser("verdict")
     p.add_argument("batch_dir")
+    p.add_argument("--from-file", action="store_true")
     p.set_defaults(func=cmd_verdict)
 
     return parser
@@ -428,7 +497,10 @@ def main(argv):
     args = parser.parse_args(argv)
     func = getattr(args, "func", None)
     if func is None:
-        errors.die(f"usage: {PROG} brief <batch-dir> --phase <NN> | verdict <batch-dir>")
+        errors.die(
+            f"usage: {PROG} brief <batch-dir> --phase <NN> | report <batch-dir> <file|-> "
+            "| verdict <batch-dir> [--from-file]"
+        )
         return
     func(args)
 

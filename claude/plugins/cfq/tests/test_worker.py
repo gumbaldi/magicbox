@@ -237,6 +237,28 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
             "--framework", note_plan, msg="notePlan itself must stay unchanged"
         )
 
+    def test_brief_removes_a_stale_worker_report(self):
+        stale = self.batch_dir / ".worker-report.json"
+        stale.write_text('{"phase": "01-x", "status": "green"}')
+        self._brief_file()
+        self.assertFalse(stale.exists())
+
+    def test_commands_offer_phase_reopen_and_the_report_store(self):
+        commands = self._brief_file()["commands"]
+        batch = self.batch_dir.resolve()
+        self.assertTrue(
+            commands["phaseReopen"].endswith(f"/bin/cfq phase reopen {batch} 02-something"), commands
+        )
+        self.assertTrue(
+            commands["workerReport"].endswith(f"/bin/cfq worker report {batch} <report-json-file>"), commands
+        )
+
+    def test_strict_off_offers_no_report_store(self):
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "strictWorkerReport", "false", check=True)
+        commands = self._brief_file()["commands"]
+        self.assertNotIn("workerReport", commands)
+        self.assertIn("phaseReopen", commands)
+
     def test_no_batch_context_is_null_not_an_error(self):
         (self.batch_dir / ".batch-context.md").unlink()
         body = self._brief_file()
@@ -653,6 +675,125 @@ class WorkerVerdictTest(CfqTestCase):
         err = json.loads(proc.stderr)
         self.assertIn("status", err)
         self.assertNotEqual(err["status"], "OK")
+
+
+class WorkerReportFileTest(CfqTestCase):
+    """`worker report` stores a report in the batch directory; `worker verdict --from-file` reads
+    and consumes it."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo("reportrepo")
+        self.batch_dir = self.repo / ".claude/cfq/impl/001-2026-01-01-x"
+        self.batch_dir.mkdir(parents=True)
+        self.report_file = self.batch_dir / ".worker-report.json"
+        self.source = self._repos_dir / "report-in.json"
+
+    def _cfq(self, *args, stdin=""):
+        run_env = self._base_env()
+        run_env["HOME"] = str(self.home)
+        return subprocess.run(
+            [str(CFQ_BIN), "worker", *args], input=stdin, capture_output=True, text=True, env=run_env,
+        )
+
+    def _store(self, report_obj):
+        self.source.write_text(json.dumps(report_obj))
+        return self._cfq("report", str(self.batch_dir), str(self.source))
+
+    def _from_file(self):
+        return self._cfq("verdict", str(self.batch_dir), "--from-file")
+
+    REPORTS = (
+        {"phase": "02-x", "status": "green", "triggers": ["omitted"],
+         "checks": [{"check": "unit tests", "status": "ran", "result": "3 passed"}]},
+        {"phase": "02-x", "status": "red", "errors": ["boom"]},
+        {"phase": "02-x", "status": "question", "question": "Which one?"},
+        {"phase": "02-x", "status": "escalate", "handover": {"done": "nothing"}},
+    )
+
+    def test_report_stores_the_object(self):
+        report = self.REPORTS[0]
+        proc = self._store(report)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["status"], "OK")
+        self.assertEqual(body["reportFile"], str(self.report_file.resolve()))
+        self.assertEqual(json.loads(self.report_file.read_text()), report)
+
+    def test_report_reads_standard_input_for_a_dash(self):
+        report = self.REPORTS[1]
+        proc = self._cfq("report", str(self.batch_dir), "-", stdin=json.dumps(report))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(self.report_file.read_text()), report)
+
+    def test_report_refuses_malformed_input_and_writes_nothing(self):
+        bad = (
+            "{not json",
+            '["green"]',
+            json.dumps({"phase": "02-x", "status": "yellow"}),
+            json.dumps({"status": "green"}),
+            json.dumps({"phase": "  ", "status": "green"}),
+            json.dumps({"phase": 2, "status": "red"}),
+            json.dumps({"phase": "02-x", "status": "escalate"}),
+            json.dumps({"phase": "02-x", "status": "green", "checks": [{"check": "x"}]}),
+            json.dumps({"phase": "02-x", "status": "green", "outOfScope": "text"}),
+        )
+        for previous in (None, '{"kept": true}\n'):
+            if previous is not None:
+                self.report_file.write_text(previous)
+            for raw in bad:
+                proc = self._cfq("report", str(self.batch_dir), "-", stdin=raw)
+                self.assertNotEqual(proc.returncode, 0, raw)
+                self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT", raw)
+                if previous is None:
+                    self.assertFalse(self.report_file.exists(), raw)
+                else:
+                    self.assertEqual(self.report_file.read_text(), previous, raw)
+
+    def test_report_with_unreadable_source_is_malformed(self):
+        proc = self._cfq("report", str(self.batch_dir), str(self._repos_dir / "nope.json"))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+
+    def test_report_for_a_missing_batch_directory_is_no_batch(self):
+        proc = self._cfq("report", str(self.batch_dir) + "-missing", "-", stdin=json.dumps(self.REPORTS[1]))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "NO_BATCH")
+
+    def test_from_file_matches_the_stdin_verdict_and_consumes_the_file(self):
+        for report, verdict in zip(self.REPORTS, ("ASK", "STOP", "ASK", "ESCALATE")):
+            piped = self._cfq("verdict", str(self.batch_dir), stdin=json.dumps(report))
+            self.assertEqual(piped.returncode, 0, piped.stderr)
+            expected = json.loads(piped.stdout)
+            self.assertEqual(expected["verdict"], verdict)
+            self.assertNotIn("report", expected)
+            self.assertEqual(self._store(report).returncode, 0)
+            proc = self._from_file()
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), dict(expected, report=report))
+            self.assertFalse(self.report_file.exists(), report["status"])
+
+    def test_stdin_verdict_leaves_a_stored_report_alone(self):
+        self._store(self.REPORTS[0])
+        self._cfq("verdict", str(self.batch_dir), stdin=json.dumps(self.REPORTS[1]))
+        self.assertTrue(self.report_file.exists())
+
+    def test_second_from_file_call_is_no_report(self):
+        self._store(self.REPORTS[1])
+        self.assertEqual(self._from_file().returncode, 0)
+        proc = self._from_file()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(json.loads(proc.stderr)["status"], "NO_REPORT")
+
+    def test_failing_verdict_keeps_the_file(self):
+        self.report_file.write_text(json.dumps(
+            {"phase": "02-x", "status": "green", "outOfScope": [{"title": "t"}]}
+        ))
+        proc = self._from_file()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+        self.assertTrue(self.report_file.exists())
 
 
 if __name__ == "__main__":
