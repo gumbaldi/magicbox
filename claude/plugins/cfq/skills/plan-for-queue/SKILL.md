@@ -191,7 +191,7 @@ follow `batch-context.md` (read in Group B). Then `"${CLAUDE_PLUGIN_ROOT}/bin/cf
 
 ## Step 11 — Post-Write Audit
 
-Follow **The Post-Write Audit** of the self-critique reference. Print `Phase Audit`: `✅` with the count and `no findings`, or `⚠️` per correction as a `   └ ` sub-line.
+Follow **The Post-Write Audit** of the self-critique reference. Print `Phase Audit`: `✅` with the count and `no findings`, or `⚠️` per correction as a `   └ ` sub-line, then `Proof-Read` the same way (`➖` when it did not run).
 
 ## Step 12 — Maintenance
 
