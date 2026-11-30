@@ -64,3 +64,6 @@ research to an Explore agent doesn't have that share stay invisible. Interview d
 part of this line that stays prose, not a script field — it is a fact about this session, not
 something the script can see. If `cost` is null or unusable, the whole line
 reads `⚠️ unavailable` — never a guessed number in its place.
+
+A correction asked for after the report is made in the plan files, then `bin/cfq park` if a phase
+file was added, renamed or removed, then `bin/cfq planning close` again (idempotent).

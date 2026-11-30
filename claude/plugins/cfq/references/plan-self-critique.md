@@ -23,6 +23,7 @@ This file governs whether a phase should **exist**. `phase-quality.md` governs w
 - Recording
 - Rendered Example
 - The Post-Write Audit
+- Resuming an Interrupted Audit
 
 ## Scope
 
@@ -154,3 +155,9 @@ never sees: a phase whose `Verification` depends on a file only a later phase cr
 - **Renumbering after a correction.** A correction that reorders phases renames the files so the
   numbering stays gapless and ascending, and updates every `## Dependencies` reference to a renamed
   phase. This happens before `bin/cfq planning close`.
+
+## Resuming an Interrupted Audit
+
+`queue.awaitingAudit` is non-empty and `/pfq` got no arguments: print one line naming the batch,
+resume its audit per **The Post-Write Audit** (start, agent, wait, done), then continue at
+**Maintenance**. No question.

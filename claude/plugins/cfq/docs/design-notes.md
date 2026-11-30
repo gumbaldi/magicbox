@@ -924,3 +924,9 @@ session applies it. Rejected: running every phase that touches `CLAUDE.md` in th
 session, which costs its context on most documentation phases; a separate planner phase for such
 edits, which adds rules to the planner and the loop; and telling the worker that the released plan
 authorizes the edit, which argues around a harness rule.
+
+## pfq: why the security check runs without a forge binary
+
+`security.available` only says whether `gh` or `tea` is on `PATH`. Without one the forge side of
+the check comes back empty, while a `package.json` repository still gets a local `npm audit`, so
+the check runs either way.

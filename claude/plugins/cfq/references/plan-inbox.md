@@ -5,6 +5,7 @@ at least one entry in `<repo-root>/.claude/cfq/plan/`; **Entries Covered by the 
 every session with at least one entry. The compact list itself was already printed verbatim by **Inbox**
 (`inbox.overview`) — before the choice question below, print `inbox.detail` verbatim too, so the
 user sees what each entry is actually about, not just its title.
+**Pending Import** applies whenever `inbox.pendingImport` is above `0`.
 
 Ask one `AskUserQuestion`, "There are N planning requests waiting in the queue. How do you want to
 proceed?" (N = `inbox.count`):
@@ -32,3 +33,9 @@ separately as "possibly covered" and is consumed only when the user confirms it.
 or adds entries in the free-text answer. At **Park**, every covered, non-struck entry is passed as
 one `--from-plan <path>` argument (paths from `bin/cfq note list "<repo-root>"` JSON or the entry
 paths in `inbox.detail`). An entry is never closed silently.
+
+## Pending Import
+
+Run `"<plugin-root>/bin/cfq" note import "<repo-root>"`, then `note list "<repo-root>" --overview`
+and `--detail` again, and print those instead of the injected `inbox.overview`/`inbox.detail`: an
+entry has to live in `plan/` before it can be chosen for `--from-plan`.
