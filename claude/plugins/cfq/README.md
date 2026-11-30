@@ -113,9 +113,16 @@ sequenceDiagram
 On by default (`orchestratorMode`). Instead of implementing every phase in the session itself,
 `/ifq` spawns one worker sub-agent per phase — each with a fresh context window and a
 deterministic briefing — and decides between phases whether the next one starts. The worker
-implements, verifies and commits its own phase; the orchestrator only reads its returned report,
+implements, verifies and commits its own phase; the orchestrator only reads its report,
 never its code. The worker reads its briefing from a file in the batch directory
 (`.worker-brief.json`, written by `bin/cfq worker brief`); the orchestrator passes only the path.
+The report comes back the same way: the worker stores it as `.worker-report.json` with
+`bin/cfq worker report`, and the orchestrator reads it with `bin/cfq worker verdict --from-file`, so
+a resumed worker's report arrives too. A planned check the report lists as skipped needs
+`attempted` (what was tried) and `reason`, and the orchestrator asks you before it goes on; the batch
+report counts the planned and the skipped checks. Setting `strictWorkerReport` (default on) to
+`false` turns off the evidence rule, that question and the stored report; the returned message is
+then the only report.
 In practice this means no `/clear`-and-`/model sonnet` cycle between phases: the
 same session keeps going, and each phase's worker runs visibly in the terminal. The session still
 hands off when a rate-limit window is crossed, same as before — the capacity-based context gate
@@ -512,9 +519,10 @@ Change via `/cfq`, or `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings set [--repo <pat
 See [`docs/configuration.md`](docs/configuration.md) for the full settings reference, including
 the language and documentation-level settings.
 
-A repo can list the tools it needs in `requiredTools` (for example `py:pytest`): the preflight of
-`/ifq` stops when one is missing, the one of `/pfq` only warns. Entries are names that are looked
-up, never commands that are run.
+A repo can list the tools it needs in `requiredTools` (for example `py:pytest`): `/ifq` stops when
+one is missing, `/pfq` only warns. Entries are names that are looked up, never commands that are run.
+With a `py:` entry the session runs the check in its own shell, so the `python3` your commands use
+there checks the whole list, and the `Required Tools` status line names that interpreter.
 
 A repo's `phaseCommitCommand` (a shell command run before every phase commit) only runs after you
 approved that exact command in a terminal: `bin/cfq settings trust-hook`. The prompt refuses a command

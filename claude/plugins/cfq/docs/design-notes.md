@@ -894,3 +894,23 @@ finished one-time step or had no caller. Claude Code still exports the `env` blo
 environment, so a `CFQ_*` variable set there keeps working and is reported as `env:process`.
 `migrate_width()` stays because `batch allocate` needs it; only the CLI verb is gone.
 `tools/once_migrate_status.py` stays until both machines are confirmed migrated.
+
+## cfq: why Python modules are probed in the session shell
+
+`bin/cfq` runs its own interpreter, while the workers call `python3` in the session's shell, where an
+alias or a virtualenv can point somewhere else. A `py:` entry checked inside cfq could report a module
+as present that the workers cannot import, or the reverse. With a `py:` entry the preflight therefore
+returns a command, the session runs it in its own shell, and the status line names the interpreter
+that answered. The command carries no string from the settings and imports no listed module. Rejected:
+only naming the interpreter in the status line, which leaves the check wrong, and passing an
+interpreter path into the preflight, because the preflight injected when a command loads cannot be
+relied on to resolve `python3` like the session shell.
+
+## cfq: why the worker report goes through a file
+
+A resumed sub-agent cannot hand back a report a second time, so the orchestrator never received the
+result of a follow-up. The worker now stores the report as `.worker-report.json` in the batch
+directory (`worker report`) and the orchestrator reads it there (`worker verdict --from-file`), which
+works for a resumed worker as for a fresh one. The returned message stays as the fallback, and
+`strictWorkerReport` off uses it alone. Rejected: spawning a fresh worker for every follow-up, which
+reads everything again.
