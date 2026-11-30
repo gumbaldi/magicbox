@@ -335,13 +335,13 @@ x
 
     # ---- ## Model heading (batch 053 phase 09) ---------------------------------------------------
 
-    def _model_batch(self, repo, model_block, impl_models=("sonnet", "haiku")):
+    def _model_batch(self, repo, model_block, impl_models=("sonnet", "haiku"), phase_edit=None):
         """A parked batch whose single phase carries `model_block` after `## Size`, in a repo whose
-        settings.json sets implModels."""
+        settings.json sets workerModels."""
         root = self.make_repo(repo)
         (root / ".claude" / "cfq").mkdir(parents=True, exist_ok=True)
         (root / ".claude" / "cfq" / "settings.json").write_text(
-            json.dumps({"implModels": list(impl_models)})
+            json.dumps({"workerModels": list(impl_models)})
         )
         target = self._repos_dir / f"{repo}-target"
         target.touch()
@@ -349,13 +349,15 @@ x
         batch.mkdir(parents=True)
         (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
         phase = self._valid_phase(target).replace("## Size\nM\n", f"## Size\nM\n{model_block}")
+        if phase_edit is not None:
+            phase = phase_edit(phase)
         self._write(batch / "01-a.md", phase)
         self.run_cfq("park", str(root), batch.name, "normal", check=True)
         self.auto_status = False
         return batch
 
-    def test_model_from_implmodels_is_clean(self):
-        batch = self._model_batch("modelrepo1", "## Model\nHaiku\n")
+    def test_model_from_worker_models_is_clean(self):
+        batch = self._model_batch("modelrepo1", "## Model\nHaiku\nReason: every edit is spelled out\n")
         code, out = self._lint_out(batch)
         self.assertEqual(code, 0, out)
         self.assertNotIn("model", out)
@@ -364,7 +366,7 @@ x
         batch = self._model_batch("modelrepo2", "## Model\nopus\n")
         code, out = self._lint_out(batch)
         self.assertEqual(code, 1, out)
-        self.assertIn("01-a.md: model: 'opus' is not in implModels (sonnet, haiku)", out)
+        self.assertIn("01-a.md: model: 'opus' is not in workerModels (sonnet, haiku)", out)
 
     def test_empty_model_heading_is_reported(self):
         batch = self._model_batch("modelrepo3", "## Model\n")
@@ -378,6 +380,80 @@ x
         self.assertEqual(code, 0, out)
         self.assertNotIn("model", out)
 
+    def test_model_without_reason_is_reported(self):
+        batch = self._model_batch("modelrepo5", "## Model\nhaiku\n")
+        (batch / ".planning").touch()
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 1, out)
+        self.assertIn("01-a.md: model-reason: ## Model names haiku without a Reason: line", out)
+
+    def test_model_without_reason_warns_in_relaxed_batch(self):
+        batch = self._model_batch("modelrepo6", "## Model\nhaiku\n")
+        (batch / ".planning").unlink(missing_ok=True)
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn: 01-a.md: model-reason: ## Model names haiku without a Reason: line", out)
+
+    def test_invalid_effort_is_reported(self):
+        batch = self._model_batch("modelrepo7", "## Model\nhaiku\nEffort: ultra\nReason: r\n")
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 1, out)
+        self.assertIn("01-a.md: model-effort: 'ultra' is not one of low, medium, high, xhigh, max", out)
+
+    def test_haiku_phase_with_nine_steps_warns_on_size(self):
+        def nine_steps(phase):
+            return phase.replace("## Changes\n1. x\n",
+                                 "## Changes\n" + "".join(f"{i}. x\n" for i in range(1, 10)))
+        batch = self._model_batch("modelrepo8", "## Model\nhaiku\nReason: r\n", phase_edit=nine_steps)
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn: 01-a.md: haiku-size: 9 steps, 1 files (guideline 8 steps, 5 files)", out)
+
+    def test_haiku_phase_with_six_files_warns_on_size(self):
+        def six_files(phase):
+            extra = "".join(f"- `{self._repos_dir}/six-{i}.txt` (new)\n" for i in range(5))
+            return phase.replace("## Affected Files\n", "## Affected Files\n" + extra)
+        batch = self._model_batch("modelrepo9", "## Model\nhaiku\nReason: r\n", phase_edit=six_files)
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn: 01-a.md: haiku-size: 1 steps, 6 files (guideline 8 steps, 5 files)", out)
+
+    def test_sonnet_phase_with_nine_steps_is_not_size_checked(self):
+        def nine_steps(phase):
+            return phase.replace("## Changes\n1. x\n",
+                                 "## Changes\n" + "".join(f"{i}. x\n" for i in range(1, 10)))
+        batch = self._model_batch("modelrepo10", "## Model\nsonnet\nReason: r\n", phase_edit=nine_steps)
+        _, out = self._lint_out(batch)
+        self.assertNotIn("haiku-size", out)
+
+    def test_placeholder_outside_fence_is_warned(self):
+        batch = self._model_batch(
+            "modelrepo11", "",
+            phase_edit=lambda p: p.replace("## Context\nx\n", "## Context\nx\nHandle edge cases later.\n"))
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn: 01-a.md: placeholder: line 6: Handle edge cases later.", out)
+
+    def test_placeholder_inside_fence_is_not_warned(self):
+        batch = self._model_batch(
+            "modelrepo12", "",
+            phase_edit=lambda p: p.replace("## Context\nx\n", "## Context\nx\n```\nTBD\n```\n"))
+        _, out = self._lint_out(batch)
+        self.assertNotIn("placeholder", out)
+
+    def test_missing_out_of_scope_is_warned(self):
+        batch = self._model_batch("modelrepo13", "")
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn: 01-a.md: out-of-scope-missing: no ## Out of Scope section", out)
+
+    def test_present_out_of_scope_is_not_warned(self):
+        batch = self._model_batch(
+            "modelrepo14", "",
+            phase_edit=lambda p: p + "\n## Out of Scope\n\n- Nothing else.\n")
+        _, out = self._lint_out(batch)
+        self.assertNotIn("out-of-scope-missing", out)
+
     def test_unavailable_settings_warn_without_blocking(self):
         """A batch outside any queue layout has no repo to read implModels from."""
         batch = self._repos_dir / "loose" / "2026-01-05-loose"
@@ -387,7 +463,7 @@ x
         phase = self._valid_phase(target).replace("## Size\nM\n", "## Size\nM\n## Model\nopus\n")
         self._write(batch / "01-a.md", phase)
         _, out = self._lint_out(batch)
-        self.assertEqual(out.count("warn: model: implModels unavailable, ## Model not checked"), 1, out)
+        self.assertEqual(out.count("warn: model: workerModels unavailable, ## Model not checked"), 1, out)
         self.assertNotIn("01-a.md: model:", out)
 
     # ---- verification filter (batch 058 phase 03) ------------------------------------------------

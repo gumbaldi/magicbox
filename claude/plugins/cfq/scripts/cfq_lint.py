@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # Usage: cfq_lint.py <batch-dir>
 """Lints a parked batch of phase plans before pfq hands it off. Reports, never repairs, never
-aborts on soft findings (`depends`, `changes-steps` and `summary-missing` are warn-only and never
-affect the exit code).
+aborts on soft findings (`depends`, `changes-steps`, `summary-missing`, `haiku-size`, `placeholder`
+and `out-of-scope-missing` are warn-only, and `model-reason` is warn-only in a relaxed batch; none of
+them affects the exit code).
 
 Three rules resolve a file that no phase has created yet, against the plan itself: a bare absolute
 path that is not on disk is accepted while a pending phase creates it (an earlier phase of the same
@@ -34,6 +35,9 @@ PROG = "cfq_lint.py"
 BULLET_RE = re.compile(r"^- `([^`]*)`")
 UNITTEST_K_RE = re.compile(r"\bunittest\b.*?\s-k\s+([\"'])(.*?)\1")
 K_EXPR_RE = re.compile(r"(^|\s)(or|and|not)(\s|$)")
+PLACEHOLDER_RE = re.compile(r"\b(TBD|TODO)\b|handle edge cases", re.IGNORECASE)
+HAIKU_MAX_STEPS = 8
+HAIKU_MAX_FILES = 5
 
 
 def has_heading(text, heading):
@@ -129,13 +133,15 @@ def _qualifies(creator, prefix):
 
 def lint_open_file(f, findings, warn_findings, impl_models=None, creators=None,
                    relaxed=False, next_pending=None):
-    """`impl_models` is the repo's `implModels` list, or None when it could not be read (the
+    """`impl_models` is the repo's `workerModels` list, or None when it could not be read (the
     caller has warned once already, so `## Model` goes unchecked). `creators` is
     collect_creators()'s map; `relaxed` is true for a batch without `.planning` and
     `next_pending` the slug of its next pending phase (stale-new is warn-only for that one)."""
     creators = creators or {}
     name = f.name
     text = f.read_text()
+    body = parse_phase_body(text)
+    model = body["model"]
 
     if not any(line.startswith("# ") for line in text.split("\n")):
         findings.append(f"{name}: title: missing # heading")
@@ -162,13 +168,25 @@ def lint_open_file(f, findings, warn_findings, impl_models=None, creators=None,
                     )
 
     if has_heading(text, "Model") and impl_models is not None:
-        model = parse_phase_body(text)["model"]
         if model is None:
             findings.append(f"{name}: model: ## Model heading has no value")
         elif model not in [m.lower() for m in impl_models]:
             findings.append(
-                f"{name}: model: '{model}' is not in implModels ({', '.join(impl_models)})"
+                f"{name}: model: '{model}' is not in workerModels ({', '.join(impl_models)})"
             )
+        if model is not None:
+            if body["reason"] is None:
+                reason_msg = f"{name}: model-reason: ## Model names {model} without a Reason: line"
+                if relaxed:
+                    warn_findings.append(f"warn: {reason_msg}")
+                else:
+                    findings.append(reason_msg)
+            if body["effort"] is not None and body["effort"] not in (
+                    "low", "medium", "high", "xhigh", "max"):
+                findings.append(
+                    f"{name}: model-effort: '{body['effort']}' is not one of low, medium, high, "
+                    "xhigh, max"
+                )
 
     if has_heading(text, "Changes"):
         if not re.search(r"\S", extract_section(text, "Changes")):
@@ -209,6 +227,27 @@ def lint_open_file(f, findings, warn_findings, impl_models=None, creators=None,
                     reason = "runs later" if later else f"is {first['status']}"
                     msg += f" (created by {first['label']}, which {reason})"
                 findings.append(msg)
+
+    effective = model or (impl_models[0].lower() if impl_models else None)
+    if effective == "haiku":
+        steps = len(body["steps"])
+        files = len(body["files"])
+        if steps > HAIKU_MAX_STEPS or files > HAIKU_MAX_FILES:
+            warn_findings.append(
+                f"warn: {name}: haiku-size: {steps} steps, {files} files "
+                f"(guideline {HAIKU_MAX_STEPS} steps, {HAIKU_MAX_FILES} files)"
+            )
+
+    in_fence = False
+    for i, line in enumerate(text.split("\n"), 1):
+        if line.startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and PLACEHOLDER_RE.search(line):
+            warn_findings.append(f"warn: {name}: placeholder: line {i}: {line.strip()[:60]}")
+            break
+
+    if not has_heading(text, "Out of Scope"):
+        warn_findings.append(f"warn: {name}: out-of-scope-missing: no ## Out of Scope section")
 
 
 def check_numbering(all_files, batch_name, findings):
@@ -298,8 +337,9 @@ def check_depends(d, batch_name, warn_findings):
             warn_findings.append(f"warn: {batch_name}: depends: {dep} does not exist")
 
 
-def read_impl_models(d):
-    """The repo's `implModels` list for the batch at `d`, or None when it cannot be read."""
+def read_worker_models(d):
+    """The repo's `workerModels` list for the batch at `d`. A missing or empty `workerModels`
+    falls back to `implModels`; None when neither can be read."""
     repo = _repo_root_from_batch_dir(d)
     if repo is None:
         return None
@@ -307,10 +347,16 @@ def read_impl_models(d):
     if proc.returncode != 0:
         return None
     try:
-        models = json.loads(proc.stdout)["implModels"]
-    except (ValueError, KeyError, TypeError):
+        settings = json.loads(proc.stdout)
+    except (ValueError, TypeError):
         return None
-    return models if isinstance(models, list) else None
+    if not isinstance(settings, dict):
+        return None
+    worker = settings.get("workerModels")
+    if isinstance(worker, list) and worker:
+        return worker
+    impl = settings.get("implModels")
+    return impl if isinstance(impl, list) else None
 
 
 def cmd_lint(args):
@@ -328,11 +374,9 @@ def cmd_lint(args):
 
     entries = check_status(d, batch_name, findings)
     files = pending_files(d, entries)
-    impl_models = None
-    if any(has_heading(f.read_text(), "Model") for f in files):
-        impl_models = read_impl_models(d)
-        if impl_models is None:
-            warn_findings.append("warn: model: implModels unavailable, ## Model not checked")
+    impl_models = read_worker_models(d)
+    if impl_models is None and any(has_heading(f.read_text(), "Model") for f in files):
+        warn_findings.append("warn: model: workerModels unavailable, ## Model not checked")
     creators = collect_creators(d)
     relaxed = not (d / ".planning").exists()
     try:

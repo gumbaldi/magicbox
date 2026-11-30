@@ -1410,7 +1410,7 @@ x
 1. x
 ## Verification
 `bash tests/foo.sh` must exit 0
-"""
+""" + "\n## Out of Scope\n\n- Nothing else.\n"
 
     def test_lint_clean_batch_routine(self):
         repo = self._setup_repo("lint-clean")
@@ -1525,6 +1525,9 @@ x
 - `{target}` (ändern)
 ## Changes
 1. x
+## Out of Scope
+
+- Nothing else.
 """)
         (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
         (batch / ".dependsOn").write_text("does-not-exist\n")
