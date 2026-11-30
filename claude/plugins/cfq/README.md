@@ -282,6 +282,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 | `settings` | The global/repo/env settings tiers; `trust-hook` approves (terminal only), withdraws (`--revoke`) or reports (`--status`) a repository's `phaseCommitCommand`; approving refuses a command with control characters or a newline. |
 | `telemetry` | Turns, wallclock and tokens per planning session and per implemented phase — `record`, `sync`, `show`, and `settle`, which recomputes provisional records once their session has ended. |
 | `trash` | The only sanctioned delete under `.claude/cfq/` — moves to `.trash/<timestamp>/`, never erases. |
+| `worker` | The orchestrator's phase worker: `brief` writes its briefing, `report` stores its report, `verdict` judges that report. |
 
 ## Hook contract
 
