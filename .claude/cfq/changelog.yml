@@ -3,7 +3,24 @@
   branch: cfq/068-2026-11-30-session-tool-probe-and-file-based-worker-reports
   base: cfq/067-2026-11-24-remove-dead-code-and-one-time-migrations
   started: 2026-11-30
-  status: in-progress
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-probe-required-python-modules-in-the-session-shell"
+      status: "green"
+      summary: "a probe command, returned by both preflights for lists with a py: entry, that checks requiredTools with the session shell's python3 and names the interpreter"
+    - phase: "02-deliver-the-worker-report-through-a-file"
+      status: "green"
+      summary: "added `worker report`, `worker verdict --from-file`, the commands `workerReport` and `phaseReopen`, and removal of a stale stored report by `worker brief`"
+    - phase: "03-require-evidence-for-skipped-checks"
+      status: "green"
+      summary: "strict green reports are refused when a skipped check lacks attempted or reason, skippedChecks lists check, attempted and reason, and report summary counts planned and skipped checks"
+    - phase: "04-teach-worker-and-orchestrator-the-new-report-rules"
+      status: "green"
+      summary: "worker, orchestrator, planner and batch-end texts describe the run-first check rule, skip evidence, the stored report, follow-up reopening and the Checks closing field"
+    - phase: "05-document-the-changes-and-release-0-49-0"
+      status: "green"
+      summary: "documented the session-shell tool check and the file-based worker report in README, configuration, design notes and setting descriptions, and set version 0.49.0 (the plugin CLAUDE.md edit is left out)"
 - batchNumber: 67
   batch: 067-2026-11-24-remove-dead-code-and-one-time-migrations
   branch: cfq/067-2026-11-24-remove-dead-code-and-one-time-migrations
