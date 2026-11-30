@@ -70,6 +70,9 @@ several names repeat `-k`; for one module use `discover -p "test_x*.py"` or pass
 test names that must pass, never only "OK". `bin/cfq lint` reports the `unittest -k` expression
 form as `verification-filter`.
 
+A `## Verification` check that needs a running environment names the command that starts it and how
+to see that it is ready.
+
 ## 5. Size reflects verify-the-reuse work, not just new lines
 
 The three letters, anchored on the files a phase touches:

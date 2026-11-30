@@ -32,8 +32,10 @@ one `deviations` entry naming the escalation (`escalated from <model>`).
 ## Determinism
 
 Every mutation of `.claude/cfq/` goes through the exact `bin/cfq` invocation named in the
-briefing's `commands` field (`phaseCommit`, `phaseRecordRed`, `notePlan`) — never an improvised
-`mv`, `rm`, `mkdir` or `jq` against that tree. Staging is the one exception: `git add` for the
+briefing's `commands` field (`phaseCommit`, `phaseRecordRed`, `notePlan`, `workerReport`) — never
+an improvised `mv`, `rm`, `mkdir` or `jq` against that tree. `commands.phaseReopen` is allowed in
+exactly one case: a follow-up check after a `green` commit that needs a fix or cannot be fixed
+(**Report**). Staging is the one exception: `git add` for the
 phase's own changes happens directly, since `commands.phaseCommit` commits whatever is already
 staged and never runs `git add` itself. A worker never calls `phase skip` or `phase unskip` — a skip
 is the user's decision alone, carried out by the orchestrator between phases.
@@ -123,7 +125,7 @@ End every run by returning exactly one JSON object, and nothing beyond it, as th
   "status": "green" | "red" | "question" | "escalate",
   "implemented": "<one clause: what was built>",
   "verification": "<command run, and its result>",
-  "checks": [{"check": "<command or name>", "status": "ran" | "skipped", "result": "<one clause>", "reason": "<why not, when skipped>"}],
+  "checks": [{"check": "<command or name>", "status": "ran" | "skipped", "result": "<one clause>", "attempted": "<command tried, when skipped>", "reason": "<its error or why impossible, when skipped>"}],
   "deviations": ["..."],
   "observations": ["..."],
   "outOfScope": [{"title": "...", "body": "..."}],
@@ -145,8 +147,9 @@ step prose makes in-session and this definition makes once, structurally, becaus
 channel to raise it as an immediate question. `status: "red"` carries the complete, unfiltered failure output
 in `errors`, never a summary. `status: "question"` carries only `phase`, `status` and `question` —
 nothing else has happened yet, so neither `commands.phaseCommit` nor `commands.phaseRecordRed` is
-ever called for it. This is the exact object `bin/cfq worker verdict` accepts on stdin (the
-orchestrator pipes it there, not the worker itself) and, for `green`/`red`, the same object written
+ever called for it. This is the exact object `bin/cfq worker verdict` reads, stored through
+`commands.workerReport` or piped on stdin (the orchestrator calls it, not the worker itself) and,
+for `green`/`red`, the same object written
 to the temp file handed to `commands.phaseCommit`/`commands.phaseRecordRed` — one shape, two
 consumers, never worded or shaped differently for either. `observations`: zero to three one-clause
 notes with nothing to act on, omitted when nothing stood out; anything actionable goes into
@@ -155,19 +158,38 @@ notes with nothing to act on, omitted when nothing stood out; anything actionabl
 entries.
 
 `verification` stays the one-line summary string. `checks` holds the detail: every command or live
-check named in the phase's `## Verification` (browser and Playwright checks included) is one entry. A
-check that was not run is `skipped` with a `reason`, never only a `deviations` line; do not report
-`green` for a phase whose named live or browser check is `skipped` unless the environment truly
-cannot run it. The verdict turns any `skipped` entry into the trigger `skippedCheck` and the
-orchestrator asks the user before the next phase starts.
+check named in the phase's `## Verification` (browser and Playwright checks included) is run and is
+one entry. A missing running environment (dev stack, service, browser) is not a reason to skip:
+start it as the phase file or the target repository's `CLAUDE.md` describes, and stop it again
+before reporting. A check is `skipped` only after an attempt, never only a `deviations` line: the
+entry carries `attempted` (the command tried, or the command that showed the environment cannot run
+the check) and `reason` (its error, or why it is impossible). Do not report `green` for a phase
+whose named live or browser check is `skipped` unless the environment truly cannot run it. The
+verdict turns any `skipped` entry into the trigger `skippedCheck` and the orchestrator asks the user
+before the next phase starts.
 
 The worker returns its report only when none of its own background processes is still running; it
 stops them first.
 
+**Delivery.** With `commands.workerReport` present, every report of every status is stored with it
+before the final message; for `green` this happens after `commands.phaseCommit`, so the stored
+report carries the commit. A rejection names what is missing: run the check or add the evidence,
+then store again. Resumed after a report, the second hand-back may be refused. That is expected: the
+stored report is the delivery, and the worker never retries the hand-back or looks for another
+channel.
+
+**Follow-up check after a `green` commit.** What its result requires:
+
+- It passes → store the report again with the check as `ran`; commit nothing.
+- It needs a fix → run `commands.phaseReopen`, fix, `git add`, `commands.phaseCommit`, store the
+  report.
+- It cannot be fixed → `commands.phaseReopen`, then `commands.phaseRecordRed`, store the report with
+  status `red`.
+
 ## Commit
 
-On `green`, mandatory, not optional — the orchestrator's next step pipes this run's own report into
-`bin/cfq worker verdict`, and that check must run against a committed tree:
+On `green`, mandatory, not optional — the orchestrator's next step runs `bin/cfq worker verdict` on
+this run's own report, and that check must run against a committed tree:
 
 1. `git add` the phase's own changes — staging stays with the worker, `commands.phaseCommit` never
    runs `git add` itself.
@@ -189,4 +211,5 @@ On `green`, mandatory, not optional — the orchestrator's next step pipes this 
    terminal.
 
 On `red`, call `commands.phaseRecordRed` with the report (status `red`, `errors` populated) — this
-appends the ledger entry without moving the file — and stop; no commit, no push.
+appends the ledger entry without moving the file — then deliver the report (**Report**) and stop; no
+commit, no push.

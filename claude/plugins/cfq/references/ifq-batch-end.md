@@ -49,6 +49,8 @@ of the session, never the end.
 - `Deviations` — from `deviations`: `<unique count> distinct · <count> total`, then one line per
   entry of `unique` as `×<count> <text>` (omit `×1`), at most 8 lines and `(+<k> more)` for the
   rest. Omitted when `deviations.count` is 0.
+- `Checks` — from `report summary`'s `checks`: `<total> planned · <skipped> skipped`. Omitted when
+  `total` is 0.
 - `Security` — the difference only, one line.
 - `Review` — the `Review` status line's detail, and the parked entry's path when there is one;
   omitted when `batchReview` is `off`.
