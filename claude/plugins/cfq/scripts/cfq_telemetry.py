@@ -61,6 +61,8 @@ ACTIVE_GAP_S = 300
 # in-session implementation, and a record labelled from the setting would call that phase
 # "orchestrator" and poison the comparison mode exists for.
 WORKER_AGENT = "cfq:cfq-phase-worker"
+TESTER_AGENT = "cfq:cfq-phase-tester"
+PROOFREAD_AGENT = "cfq:cfq-plan-proofreader"
 
 TS_TRAILING_MS_RE = re.compile(r"\.\d+Z$")
 
@@ -247,9 +249,14 @@ def _parent_chain(parent, meta_by_id):
 
 
 def _resolve_layer(agent_type, depth, parent, meta_by_id):
-    """worker = type WORKER_AGENT. worker_explore = any agent whose parent chain reaches a
-    worker. Everything else -- a depth-1 non-worker, or a chain that runs out (missing/malformed
-    meta) before reaching a worker -- is main_explore."""
+    """tester / proofread = type TESTER_AGENT / PROOFREAD_AGENT, each its own layer. worker =
+    type WORKER_AGENT. worker_explore = any agent whose parent chain reaches a worker. Everything
+    else -- a depth-1 non-worker, or a chain that runs out (missing/malformed meta) before
+    reaching a worker -- is main_explore."""
+    if agent_type == TESTER_AGENT:
+        return "tester"
+    if agent_type == PROOFREAD_AGENT:
+        return "proofread"
     if agent_type == WORKER_AGENT:
         return "worker"
     for _, pmeta in _parent_chain(parent, meta_by_id):
@@ -360,8 +367,8 @@ def _layer_summary(turns, agents):
 
 def build_layers(t, nodes, turns_by_id):
     """The four cost layers the report tree groups by: main is the session's own transcript (`t`,
-    same list `totals` sums -- count is always 1); main_explore/worker/worker_explore partition
-    `nodes` by their resolved `layer`. Invariant (asserted in tests, not just here): main +
+    same list `totals` sums -- count is always 1); main_explore/worker/worker_explore/tester/
+    proofread partition `nodes` by their resolved `layer`. Invariant (asserted in tests, not just here): main +
     main_explore + worker + worker_explore == totals + subagent, field by field -- main equals
     totals by construction, and every node's turns land in exactly one of the other three layers,
     so their union reproduces `sub` (the attributed agents' own responses) exactly."""
@@ -371,7 +378,7 @@ def build_layers(t, nodes, turns_by_id):
         **sums(t), "models": main_models, "efforts": main_efforts, "count": 1,
         "by_model": bucket(t, model_key),
     }}
-    for layer_name in ("main_explore", "worker", "worker_explore"):
+    for layer_name in ("main_explore", "worker", "worker_explore", "tester", "proofread"):
         agents = [n for n in nodes if n["layer"] == layer_name]
         turns = [it for n in agents for it in turns_by_id[n["id"]]]
         layers[layer_name] = _layer_summary(turns, agents)
@@ -778,7 +785,7 @@ def cmd_sync(rest):
         print(f"telemetry sync: +{added} written to {target_file}, git step failed (non-fatal)", file=sys.stderr)
 
 
-LAYER_NAMES = ("main", "main_explore", "worker", "worker_explore")
+LAYER_NAMES = ("main", "main_explore", "worker", "worker_explore", "tester", "proofread")
 
 
 def _record_layers(r):
@@ -788,7 +795,7 @@ def _record_layers(r):
     Reads `layers` when present (schema 2). An older schema-1 record derives them: `main` =
     `totals`, `worker` = `subagent_worker` (falling back to the legacy collapsed `subagent` only
     when `subagent_worker` is entirely absent), `main_explore` = `subagent_explore`,
-    `worker_explore` = empty (no such split existed before schema 2)."""
+    `worker_explore`, `tester` and `proofread` = empty (no such split existed before schema 2)."""
     r = r if isinstance(r, dict) else {}
     layers = r.get("layers")
     if isinstance(layers, dict):
@@ -801,6 +808,8 @@ def _record_layers(r):
         "main_explore": r.get("subagent_explore") if isinstance(r.get("subagent_explore"), dict) else {},
         "worker": worker if isinstance(worker, dict) else {},
         "worker_explore": {},
+        "tester": {},
+        "proofread": {},
     }
 
 

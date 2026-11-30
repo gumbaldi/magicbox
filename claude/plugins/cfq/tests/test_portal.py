@@ -976,7 +976,7 @@ class PortalTest(CfqTestCase):
             "total": T5(5, 10, 500, 3000, 60), "byModel": {SONNET: T5(5, 10, 500, 3000, 60)}, "count": 1,
         })
         self.assertEqual(cost["layers"]["main_explore"], {"total": T5(0, 0, 0, 0, 0), "byModel": {}, "count": 0})
-        self.assertEqual(set(cost["layers"]), {"main", "main_explore", "worker", "worker_explore"})
+        self.assertEqual(set(cost["layers"]), {"main", "main_explore", "worker", "worker_explore", "tester", "proofread"})
         self.assertEqual(cost["agents"], [{
             "id": "agent-w1", "type": "cfq:cfq-phase-worker", "description": "Implement phase 02",
             "layer": "worker", "parent": None, "total": T5(5, 10, 500, 3000, 60),

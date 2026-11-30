@@ -323,11 +323,12 @@ class TestReport(CfqTestCase):
         self.assertEqual(list(out), ["batch", "finished", "phases", "totals", "layers", "models",
                                      "efforts", "deviations", "checks"])
         self.assertEqual(list(out["layers"]),
-                         ["planning", "orchestrator", "worker", "explorer", "worker_explorer"])
+                         ["planning", "orchestrator", "worker", "tester", "explorer", "worker_explorer"])
         self.assertEqual(out["layers"], {
             "planning": {"turns": 4, "output": 400, "billable_in": 150},
             "orchestrator": {"turns": 3, "output": 300, "billable_in": 100},
             "worker": {"turns": 6, "output": 700, "billable_in": 200},
+            "tester": {"turns": 0, "output": 0, "billable_in": 0},
             "explorer": {"turns": 1, "output": 50, "billable_in": 10},
             "worker_explorer": {"turns": 2, "output": 150, "billable_in": 20},
         })

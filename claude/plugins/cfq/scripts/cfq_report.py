@@ -224,11 +224,11 @@ def _totals_field(totals, key):
     return render.jq_alt(totals.get(key) if isinstance(totals, dict) else None, 0)
 
 
-LAYER_NAMES = ("main", "main_explore", "worker", "worker_explore")
+LAYER_NAMES = ("main", "main_explore", "worker", "worker_explore", "tester", "proofread")
 
 
 def phase_layer_sums(tel):
-    """The four cost layers (`main`, `main_explore`, `worker`, `worker_explore`) for one phase's
+    """The cost layers (LAYER_NAMES) for one phase's
     (or planning's) telemetry record, each a plain totals dict callers read with `_totals_field`
     exactly like `tel["totals"]` already was. Reads `layers` when present (schema 2, phase 04's
     `build_layers()`) -- used as-is, never re-derived, so a schema-2 record's own numbers are
@@ -237,7 +237,7 @@ def phase_layer_sums(tel):
     `main` = `totals`, `worker` = `subagent_worker` (falling back to the legacy collapsed
     `subagent` only when `subagent_worker` is entirely absent -- the same shim `cmd_summary`
     applied before this helper existed), `main_explore` = `subagent_explore`, `worker_explore` =
-    empty (no such split existed before schema 2). This is the one place both `cmd_summary` and
+    empty (no such split existed before schema 2); `tester` and `proofread` are empty too. This is the one place both `cmd_summary` and
     `cfq_portal.py`'s own cost aggregation read a phase's layer split from -- no subtraction
     anywhere downstream, since every layer here is already its own disjoint pool."""
     tel = tel if isinstance(tel, dict) else {}
@@ -252,12 +252,15 @@ def phase_layer_sums(tel):
         "main_explore": tel.get("subagent_explore") if isinstance(tel.get("subagent_explore"), dict) else {},
         "worker": worker if isinstance(worker, dict) else {},
         "worker_explore": {},
+        "tester": {},
+        "proofread": {},
     }
 
 
 _LAYER_LABELS = (
     ("main", "session"), ("main_explore", "explore"),
     ("worker", "worker"), ("worker_explore", "worker explore"),
+    ("tester", "tester"), ("proofread", "proof-reader"),
 )
 
 
@@ -390,13 +393,14 @@ def cmd_summary(args):
 
     planning = data.get("planning") if isinstance(data.get("planning"), dict) else None
     layers = {name: dict.fromkeys(_SUMMARY_KEYS, 0) for name in
-              ("planning", "orchestrator", "worker", "explorer", "worker_explorer")}
+              ("planning", "orchestrator", "worker", "tester", "explorer", "worker_explorer")}
     if planning is not None:
         for name in LAYER_NAMES:
             _add_totals(layers["planning"], _layer_totals(planning, name))
 
     phase_layer_names = (("orchestrator", "main"), ("explorer", "main_explore"),
-                         ("worker", "worker"), ("worker_explorer", "worker_explore"))
+                         ("worker", "worker"), ("tester", "tester"),
+                         ("worker_explorer", "worker_explore"))
     model_keys, effort_keys = [], []
     for p in phases:
         tel = p.get("telemetry") if isinstance(p, dict) else None
