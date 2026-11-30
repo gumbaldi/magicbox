@@ -128,8 +128,9 @@ never sees: a phase whose `Verification` depends on a file only a later phase cr
   4. When the agent's result arrives: apply the fixes (**How findings are handled**), run
      `bin/cfq batch audit "<batch-dir>" done --findings <n>`, print the `Phase Audit` line and
      continue with **Maintenance** and then `bin/cfq planning close`, which runs the lint.
-- **Who.** One Explore subagent on `planningPolicy.planExploreModelComplex` (from **Start Block**'s
-  preflight result — no new `bin/cfq settings get` call), per `<plugin-root>/references/explore-escalation.md`'s
+- **Who.** One Explore subagent on `planningPolicy.planExploreModelComplex` with effort
+  `planningPolicy.exploreEffortComplex` (both from **Start Block**'s preflight result — no new
+  `bin/cfq settings get` call), per `<plugin-root>/references/explore-escalation.md`'s
   judge/locate rule. The planner does not perform the audit itself: it wrote the files, and the
   failure mode this step exists for is the author reading their own intent instead of the text.
 - **What the agent is given.** The absolute batch directory path and the batch goal from

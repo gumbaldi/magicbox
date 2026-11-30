@@ -51,14 +51,14 @@ about the *worker's* session specifically — the `bin/cfq ctx` call above is ab
 
 `bin/cfq worker brief "<batch-dir>" --phase <NN>` for the resolved phase. The call writes the
 briefing to `<batch-dir>/.worker-brief.json` and prints `announcement`, `prompt`, `briefFile`, the
-worker's `model` and `escalation`. Print `announcement` verbatim, no rewording — the text is copied
+worker's `model`, `effort` and `escalation`. Print `announcement` verbatim, no rewording — the text is copied
 into the assistant's own reply, never only extracted by a script inside a Bash call, because tool
 output is not reliably shown to the user. It is the same rendering
 classic mode's own phase announcement uses (`<plugin-root>/references/ifq-phase.md`'s **Phase
 Announcement**), just carried in this JSON instead of printed by `bin/cfq brief` directly, since
 that call refuses while `orchestratorMode` is on. Then spawn one `cfq-phase-worker` sub-agent with
-`prompt` as its prompt, unchanged, and `model` as its model. The briefing file's content never goes
-into the prompt.
+`prompt` as its prompt, unchanged, `model` as its model and `effort` as its effort. The briefing
+file's content never goes into the prompt.
 
 ## 3. On return
 

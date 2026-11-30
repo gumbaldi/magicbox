@@ -65,7 +65,9 @@ ad-hoc `grep`/`find` or a whole-file read; a question that needs judgement (comp
 implementations, establish that something is absent) goes to `exploreModels.implExploreModelComplex`.
 A green verification run's raw output may be filtered
 by the same kind of subagent; a red run never is — the complete, unfiltered failure comes back
-either way. Every Explore call follows `<plugin-root>/references/explore-escalation.md`'s locate-vs-judge rule, never a blanket "delegate
+either way. Each Explore call passes the model from `exploreModels` together with the matching
+effort from `exploreEfforts`: `locate` with `implExploreModel`, `judge` with
+`implExploreModelComplex`. Every Explore call follows `<plugin-root>/references/explore-escalation.md`'s locate-vs-judge rule, never a blanket "delegate
 whatever seems slow". A phase touching `docs/<language.codeLanguage>/…` gets its counterpart
 written in every `language.docLanguages` entry before it goes green, per
 `<plugin-root>/references/doc-style.md` or the target repo's own `docs/STYLE.md` if one exists.
