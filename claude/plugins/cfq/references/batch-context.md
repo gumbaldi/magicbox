@@ -13,6 +13,15 @@ not any one phase's job — so it survives `/clear`, a phase finishing, the batc
 ## Goal
 <1-3 sentences: what this batch achieves and why>
 
+## Background
+<2-5 sentences of plain prose: what exists today, what goes wrong or is missing, and what prompted
+the batch. No line numbers or function names; name a file or setting only where the reader needs it>
+
+## Approach
+<one or two short paragraphs: the chosen way and why it fits, then the obvious alternative that was
+rejected and why, in one sentence. Then the roadmap, one bullet per phase>
+- NN — <phase title>: <what it delivers and why it sits at this point>
+
 ## Decisions
 <only decisions that hold across phases. A decision that already got a full ADR under docs/adr/
 is referenced by path, not repeated>
@@ -28,7 +37,11 @@ is referenced by path, not repeated>
 **Self-Critique of the Phase Cut** — either way, state the reason>
 ```
 
-`## Goal` is the only mandatory section, always at least one line of real content. Every other
+`## Goal`, `## Background` and `## Approach` are mandatory and run to about 150-350 words together.
+They are the human-readable overview of the batch: connected prose for a human reader, unlike a
+phase file's step lists. The portal opens on them, the worker reads them as well, and they never
+contradict a phase file. The roadmap bullets use the phase numbers, as `- NN — …`. `bin/cfq lint`
+warns (`context-overview`, `context-roadmap`) when a part or a roadmap line is missing. Every other
 section is written **only** when there is real content — an empty section is omitted entirely,
 never filled with a placeholder like "None." or "-".
 

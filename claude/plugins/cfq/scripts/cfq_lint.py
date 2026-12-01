@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Usage: cfq_lint.py <batch-dir>
 """Lints a parked batch of phase plans before pfq hands it off. Reports, never repairs, never
-aborts on soft findings (`depends`, `changes-steps`, `summary-missing`, `haiku-size`, `placeholder`
-and `out-of-scope-missing` are warn-only, and `model-reason` is warn-only in a relaxed batch; none of
-them affects the exit code).
+aborts on soft findings (`depends`, `changes-steps`, `summary-missing`, `haiku-size`, `placeholder`,
+`out-of-scope-missing`, `context-overview` and `context-roadmap` are warn-only, and `model-reason` is
+warn-only in a relaxed batch; none of them affects the exit code).
 
 Three rules resolve a file that no phase has created yet, against the plan itself: a bare absolute
 path that is not on disk is accepted while a pending phase creates it (an earlier phase of the same
@@ -317,7 +317,7 @@ def check_priority(d, batch_name, findings):
             findings.append(f"{batch_name}: priority: .priority is '{p}', want high or no file")
 
 
-def check_batch_context(d, batch_name, findings):
+def check_batch_context(d, batch_name, findings, warn_findings, all_files):
     ctx_file = d / ".batch-context.md"
     if not ctx_file.is_file():
         findings.append(f"{batch_name}: batch-context: missing .batch-context.md")
@@ -328,6 +328,25 @@ def check_batch_context(d, batch_name, findings):
         return
     if not re.search(r"\S", extract_section(ctx_text, "Goal")):
         findings.append(f"{batch_name}: batch-context: ## Goal section is empty")
+        return
+
+    bodies = {
+        name: extract_section(ctx_text, name) if has_heading(ctx_text, name) else ""
+        for name in ("Background", "Approach")
+    }
+    lacking = [f"## {name}" for name, body in bodies.items() if not body.strip()]
+    if lacking:
+        warn_findings.append(
+            f"warn: {batch_name}: context-overview: .batch-context.md lacks {', '.join(lacking)}"
+        )
+    if not bodies["Approach"].strip():
+        return
+    for path in all_files:
+        num = path.stem[:2]
+        if not re.search(rf"^\s*[-*]\s+{re.escape(num)}\b", bodies["Approach"], re.MULTILINE):
+            warn_findings.append(
+                f"warn: {batch_name}: context-roadmap: ## Approach has no roadmap line for phase {num}"
+            )
 
 
 def check_depends(d, batch_name, warn_findings):
@@ -388,7 +407,7 @@ def cmd_lint(args):
 
     check_numbering(all_files, batch_name, findings)
     check_priority(d, batch_name, findings)
-    check_batch_context(d, batch_name, findings)
+    check_batch_context(d, batch_name, findings, warn_findings, all_files)
     check_depends(d, batch_name, warn_findings)
 
     for line in findings:

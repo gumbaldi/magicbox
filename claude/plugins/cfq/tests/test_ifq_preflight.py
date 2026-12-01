@@ -1412,6 +1412,11 @@ x
 `bash tests/foo.sh` must exit 0
 """ + "\n## Out of Scope\n\n- Nothing else.\n"
 
+    OVERVIEW_CONTEXT = (
+        "# Batch Context\n\n## Goal\nDoes a thing.\n"
+        "## Background\nA reason.\n\n## Approach\nA way.\n\n- 01 — x\n"
+    )
+
     def test_lint_clean_batch_routine(self):
         repo = self._setup_repo("lint-clean")
         target = self._repos_dir / "lint-clean-target"
@@ -1419,7 +1424,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
 
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(out["status"], "OK", msg=f"status = {out}")
@@ -1445,7 +1450,7 @@ x
 ## Changes
 1. x
 """)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
 
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(
@@ -1467,7 +1472,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\n")
 
         out = self.json_out(self._run_pf(str(repo)))
@@ -1494,7 +1499,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\nalso-missing\n")
 
         out = self.json_out(self._run_pf(str(repo)))
@@ -1529,7 +1534,7 @@ x
 
 - Nothing else.
 """)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\n")
 
         out = self.json_out(self._run_pf(str(repo)))

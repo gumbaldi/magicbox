@@ -39,7 +39,8 @@ prints an `already ready` warning on stderr instead of resurrecting it: call `pl
 (idempotent) again afterwards.
 
 Print four status lines: `Park` (file count and batch dir, the number of inbox entries consumed, also covers the security
-snapshot of `planning open`), `Batch Context` (sections written, or `➖ Goal only`), `Git Exclude`, `Registry`.
+snapshot of `planning open`), `Batch Context` (sections written; Goal, Background and Approach at
+least), `Git Exclude`, `Registry`.
 
 ## Final Report Fields
 

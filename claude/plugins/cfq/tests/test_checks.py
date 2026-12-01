@@ -347,7 +347,10 @@ x
         target.touch()
         batch = root / ".claude" / "cfq" / "impl" / "2026-01-05-model"
         batch.mkdir(parents=True)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(
+            "# Batch Context\n\n## Goal\nDoes a thing.\n"
+            "## Background\nA reason.\n\n## Approach\nA way.\n\n- 01 — x\n"
+        )
         phase = self._valid_phase(target).replace("## Size\nM\n", f"## Size\nM\n{model_block}")
         if phase_edit is not None:
             phase = phase_edit(phase)
@@ -875,6 +878,74 @@ x
         proc = self.run_cfq("lint", str(batch))
         out = proc.stdout + proc.stderr
         self.assertNotIn("02-b.md:", out, f"done phase file content should never be linted: {out}")
+
+
+class BatchContextOverviewLintTest(PhaseDirsStatus, CfqTestCase):
+    """`## Background` and `## Approach` in `.batch-context.md` are warn-only lint checks."""
+
+    GOAL = "# Batch Context\n\n## Goal\nDoes a thing.\n"
+
+    def _lint(self, context, phases=("01-a",)):
+        batch = self._repos_dir / "overviewrepo" / ".claude" / "cfq" / "2026-01-09-overview"
+        batch.mkdir(parents=True)
+        target = self._repos_dir / "existing-target-overview"
+        target.touch()
+        for slug in phases:
+            (batch / f"{slug}.md").write_text(f"""# Phase
+## Size
+S
+## Context
+x
+## Affected Files
+- `{target}` (ändern)
+## Changes
+1. x
+## Verification
+`bash tests/foo.sh` must exit 0
+""")
+        (batch / ".batch-context.md").write_text(context)
+        proc = self.run_cfq("lint", str(batch))
+        return batch.name, proc.returncode, proc.stdout + proc.stderr
+
+    def test_goal_only_warns_about_both_sections(self):
+        name, code, out = self._lint(self.GOAL)
+        self.assertEqual(code, 0, out)
+        self.assertIn(
+            f"warn: {name}: context-overview: .batch-context.md lacks ## Background, ## Approach", out
+        )
+        self.assertNotIn("context-roadmap", out)
+
+    def test_full_overview_has_no_context_warning(self):
+        _, code, out = self._lint(
+            self.GOAL + "\n## Background\nA reason.\n\n## Approach\nA way.\n\n- 01 — A: x\n"
+        )
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("context-overview", out)
+        self.assertNotIn("context-roadmap", out)
+
+    def test_roadmap_missing_a_phase_warns_once(self):
+        _, code, out = self._lint(
+            self.GOAL + "\n## Background\nA reason.\n\n## Approach\nA way.\n\n- 01 — A: x\n",
+            phases=("01-a", "02-b"),
+        )
+        self.assertEqual(code, 0, out)
+        lines = [line for line in out.splitlines() if "context-roadmap" in line]
+        self.assertEqual(len(lines), 1, out)
+        self.assertIn("context-roadmap: ## Approach has no roadmap line for phase 02", lines[0])
+
+    def test_empty_background_is_named_alone(self):
+        name, code, out = self._lint(
+            self.GOAL + "\n## Background\n\n## Approach\nA way.\n\n- 01 — A: x\n"
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn(
+            f"warn: {name}: context-overview: .batch-context.md lacks ## Background\n", out
+        )
+
+    def test_missing_goal_stays_a_finding(self):
+        _, code, out = self._lint("# Batch Context\n\n## Decisions\nx\n")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(": batch-context: .batch-context.md missing ## Goal heading", out)
 
 
 class TestPhaseTemplate(PhaseDirsStatus, CfqTestCase):

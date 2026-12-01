@@ -71,7 +71,10 @@ x
 
 - Nothing else.
 """)
-        (batch_dir / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nTest the bundle.\n")
+        (batch_dir / ".batch-context.md").write_text(
+            "# Batch Context\n\n## Goal\nTest the bundle.\n"
+            "## Background\nA reason.\n\n## Approach\nA way.\n\n- 01 — x\n"
+        )
         write_status(batch_dir)
         return batch_dir
 
