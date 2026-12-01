@@ -99,11 +99,13 @@ def _is_table_sep(line, columns):
 
 def _render_list(lst):
     tag = lst["kind"]
+    start = lst.get("start", 1)
+    attrs = f' start="{start}"' if start != 1 else ""
     items = "".join(
         f"<li>{it['text']}{''.join(_render_list(sub) for sub in it['sub'])}</li>"
         for it in lst["items"]
     )
-    return f"<{tag}>{items}</{tag}>"
+    return f"<{tag}{attrs}>{items}</{tag}>"
 
 
 def md_min(text, keep_h1=False):
@@ -113,6 +115,12 @@ def md_min(text, keep_h1=False):
     through `md_inline(esc(value))`, never raw, with two exceptions: a fenced or indented code
     block's content and a `check:` command are escaped but never inline-formatted (a
     `**`/backtick inside them is literal, not Markdown).
+
+    A fence opens at any indent; an indented fence under an open list belongs to the innermost
+    item, and each of its code lines loses at most the fence's own indent. A list stays open
+    across blank lines: a following item continues it, an indented line starts a paragraph inside
+    the innermost item, and anything else at column 0 closes it. An ordered list that does not
+    start at 1 renders `<ol start="N">`.
 
     `keep_h1=False` (the default, used for a `.batch-context.md` section body, which never
     contains one) drops a level-1 heading entirely, unchanged from before this renderer grew a
@@ -128,6 +136,10 @@ def md_min(text, keep_h1=False):
     code_lines = []
     icode_lines = []  # an open indented code block (already escaped)
     icode_blanks = 0
+    fence_indent = 0
+    fence_in_list = False
+    list_gap = False  # a blank line was seen while a list is open
+    item_para_open = False  # the innermost item ends in a paragraph that can still grow
 
     def flush_para():
         if para_lines:
@@ -140,6 +152,8 @@ def md_min(text, keep_h1=False):
             parts.append(_render_list(lst))
 
     def close_list():
+        nonlocal item_para_open
+        item_para_open = False
         while stack:
             pop_list()
 
@@ -160,20 +174,32 @@ def md_min(text, keep_h1=False):
             icode_lines.clear()
         icode_blanks = 0
 
+    def close_code():
+        html = f"<pre><code>{chr(10).join(code_lines)}</code></pre>"
+        if fence_in_list:
+            stack[-1]["items"][-1]["text"] += html
+        else:
+            parts.append(html)
+
     def end_blocks():
         close_list()
         flush_para()
         flush_quote()
         flush_icode()
 
-    def add_item(indent, kind, item_text):
+    def add_item(indent, kind, item_text, number):
+        nonlocal item_para_open
+        item_para_open = False
         popped = False
         while stack and indent < stack[-1]["indent"]:
             pop_list()
             popped = True
         item = {"text": md_inline(esc(item_text.strip())), "sub": []}
+        new_list = {"kind": kind, "indent": indent, "items": [item]}
+        if kind == "ol":
+            new_list["start"] = number
         if stack and indent > stack[-1]["indent"] and not popped and len(stack) < _MAX_LIST_DEPTH:
-            lst = {"kind": kind, "indent": indent, "items": [item]}
+            lst = new_list
             stack[-1]["items"][-1]["sub"].append(lst)
             stack.append(lst)
             return
@@ -183,10 +209,9 @@ def md_min(text, keep_h1=False):
             return
         if stack:
             pop_list()  # same indent, other kind: a sibling list of the other kind
-        lst = {"kind": kind, "indent": indent, "items": [item]}
         if stack:
-            stack[-1]["items"][-1]["sub"].append(lst)
-        stack.append(lst)
+            stack[-1]["items"][-1]["sub"].append(new_list)
+        stack.append(new_list)
 
     prev_blank = True
     i = 0
@@ -195,24 +220,37 @@ def md_min(text, keep_h1=False):
         i += 1
         if in_code:
             prev_blank = False
-            if _MD_FENCE_RE.match(raw):
-                parts.append(f"<pre><code>{chr(10).join(code_lines)}</code></pre>")
+            if _MD_FENCE_RE.match(raw.lstrip()):
+                close_code()
                 code_lines = []
                 in_code = False
             else:
-                code_lines.append(esc(raw))
+                leading = len(raw) - len(raw.lstrip(" "))
+                code_lines.append(esc(raw[min(leading, fence_indent):]))
             continue
 
-        if _MD_FENCE_RE.match(raw):
-            end_blocks()
-            prev_blank = False
-            in_code = True
-            code_lines = []
-            continue
+        if _MD_FENCE_RE.match(raw.lstrip()):
+            cols = _split_indent(raw)[0]
+            # 4+ columns outside a list, after a blank or inside an indented block, is literal text
+            if not (cols >= 4 and not stack and (prev_blank or icode_lines)):
+                fence_indent = cols
+                fence_in_list = bool(stack) and cols > 0
+                if not fence_in_list:
+                    end_blocks()
+                prev_blank = False
+                list_gap = False
+                item_para_open = False
+                in_code = True
+                code_lines = []
+                continue
 
         if raw.strip() == "":
             if icode_lines:
                 icode_blanks += 1  # kept only if the code block goes on
+            elif stack:
+                flush_para()
+                flush_quote()
+                list_gap = True  # the next non-blank line decides whether the list goes on
             else:
                 end_blocks()
             prev_blank = True
@@ -230,6 +268,15 @@ def md_min(text, keep_h1=False):
                 icode_lines.append(esc(" " * (indent - 4) + body))
                 continue
             flush_icode()
+        if list_gap:
+            list_gap = False
+            if stack and not _MD_ITEM_RE.match(body):
+                if indent == 0:
+                    close_list()
+                else:
+                    stack[-1]["items"][-1]["text"] += f"<p>{md_inline(esc(body.strip()))}</p>"
+                    item_para_open = True
+                    continue
         if (indent >= 4 and after_blank and not stack and not para_lines
                 and not quote_lines and not quote_paras):
             icode_lines.append(esc(" " * (indent - 4) + body))
@@ -285,12 +332,17 @@ def md_min(text, keep_h1=False):
         if m:
             flush_para()
             flush_quote()
-            add_item(indent, "ul" if m.group(1) else "ol", m.group(3))
+            number = int(m.group(2)[:-1]) if m.group(2) else None
+            add_item(indent, "ul" if m.group(1) else "ol", m.group(3), number)
             continue
         if stack and indent > 0:
             # an indented continuation line joins the last item of the innermost open list
             item = stack[-1]["items"][-1]
-            item["text"] += " " + md_inline(esc(body.strip()))
+            more = " " + md_inline(esc(body.strip()))
+            if item_para_open:
+                item["text"] = item["text"][:-len("</p>")] + more + "</p>"
+            else:
+                item["text"] += more
             continue
         close_list()
         flush_quote()
@@ -305,6 +357,6 @@ def md_min(text, keep_h1=False):
     if in_code:
         # An unterminated fence still renders what it collected -- content is never dropped for
         # a source file that forgot its closing ``` .
-        parts.append(f"<pre><code>{chr(10).join(code_lines)}</code></pre>")
+        close_code()
     end_blocks()
     return "".join(parts)
