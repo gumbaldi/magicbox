@@ -498,6 +498,38 @@ def check_question_context_in_dialog(root):
     return fails
 
 
+# 9b. Added by batch 072 phase 02: `references/interaction-policy.md` carries the `## Dialog Size`
+#     rule (one decision per question, a line budget from `dialogLines`, the closing question
+#     layout), and the planning-side files that ask long questions point at it by name.
+DIALOG_SIZE_FILES = ("plan-inbox.md", "plan-self-critique.md", "grilling.md")
+
+
+def check_dialog_size(root):
+    fails = []
+    policy = root / "references" / "interaction-policy.md"
+    if policy.is_file():
+        text = policy.read_text()
+        marker = "## Dialog Size"
+        if marker not in text:
+            fails.append(f"FAIL: {policy}: lacks the '## Dialog Size' section")
+        else:
+            section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+            for needle in ("dialogLines", "One decision per question", "### Closing Question Layout"):
+                if needle not in section:
+                    fails.append(f"FAIL: {policy}: Dialog Size section lacks '{needle}'")
+    for name in DIALOG_SIZE_FILES:
+        f = root / "references" / name
+        if f.is_file() and "Dialog Size" not in f.read_text():
+            fails.append(f"FAIL: {f}: does not point at interaction-policy.md's Dialog Size")
+    skill = root / "skills" / "plan-for-queue" / "SKILL.md"
+    if skill.is_file() and "Dialog Size" not in skill.read_text():
+        fails.append(f"FAIL: {skill}: plan-for-queue does not point at Dialog Size")
+    critique = root / "references" / "plan-self-critique.md"
+    if critique.is_file() and "(see above)" in critique.read_text():
+        fails.append(f"FAIL: {critique}: a question text says '(see above)'")
+    return fails
+
+
 # 9. Added by batch 063 phase 02: `references/plan-self-critique.md` makes the planning session
 #    wait for the post-write audit -- it marks the audit with `bin/cfq batch audit` start/done and
 #    ends the turn on a `⏳ Phase Audit` line while the agent runs.
@@ -607,6 +639,7 @@ def run_all(root):
     fails += check_settings_documented(root)
     fails += check_skill_size_budget(root)
     fails += check_question_context_in_dialog(root)
+    fails += check_dialog_size(root)
     fails += check_dashboard_todo_delegates(root)
     fails += check_start_gate_and_overview_mentioned(root)
     fails += check_references_linked_from_entrypoint(root)
@@ -870,6 +903,33 @@ class ReferencePathsTest(CfqTestCase):
         (good / "references" / "grilling.md").write_text("Clean.\n")
         (good / "references" / "orchestrator.md").write_text("Clean.\n")
         self.assertEqual([], check_question_context_in_dialog(good))
+
+    def test_dialog_size(self):
+        bad = self._repos_dir / "dsize"
+        (bad / "references").mkdir(parents=True)
+        (bad / "skills" / "plan-for-queue").mkdir(parents=True)
+        (bad / "references" / "interaction-policy.md").write_text(
+            "## Decision Question Context\n\nFacts go inside the dialog.\n"
+        )
+        for name in DIALOG_SIZE_FILES:
+            (bad / "references" / name).write_text("")
+        (bad / "skills" / "plan-for-queue" / "SKILL.md").write_text("")
+        joined = "\n".join(check_dialog_size(bad))
+        self.assertIn("interaction-policy.md", joined, msg="missed the missing Dialog Size section")
+        self.assertIn("plan-inbox.md", joined, msg="missed a file without the pointer")
+        self.assertIn("plan-for-queue", joined, msg="missed the SKILL.md without the pointer")
+
+        good = self._repos_dir / "dsize-ok"
+        (good / "references").mkdir(parents=True)
+        (good / "skills" / "plan-for-queue").mkdir(parents=True)
+        (good / "references" / "interaction-policy.md").write_text(
+            "## Dialog Size\n\n`dialogLines`. One decision per question.\n\n"
+            "### Closing Question Layout\n\nText.\n"
+        )
+        for name in DIALOG_SIZE_FILES:
+            (good / "references" / name).write_text("See **Dialog Size**.\n")
+        (good / "skills" / "plan-for-queue" / "SKILL.md").write_text("See **Dialog Size**.\n")
+        self.assertEqual([], check_dialog_size(good))
 
     def test_dashboard_todo_delegates(self):
         tmp = self._repos_dir / "f8"
