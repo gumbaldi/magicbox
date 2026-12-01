@@ -172,16 +172,23 @@ class PortalTest(CfqTestCase):
             "## Goal\nBuild the **portal** safely <script>alert('goal')</script>.\n"
             "Second line of the same paragraph.\n\nA second paragraph, not part of the row.\n\n"
             "## Decisions\n- Decision one\n- Decision two\n\n"
-            "## Invariants\nNever break the build.\n"
+            "## Invariants\nNever break the build.\n\n"
+            "## Background\nToday the plans are hard to read.\n\n"
+            "## Approach\nAdd an overview.\n\n- 01 — Setup: first.\n- 02 — Build: second.\n\n"
         ))
         self._write(done / "done" / "01-setup.md", (
             "# Setup phase\n\n## Size\n\nS\n\n## Context\n\nSetup context.\n\n"
             "## Affected Files\n\n- `claude/setup.py`\n"
         ))
         self._write(done / "done" / "02-build.md", (
-            "# Build the <script>alert('title')</script> thing\n\n## Size\n\nL\n\n## Context\n\n"
+            "# Build the <script>alert('title')</script> thing\n\n"
+            "## Summary\n\nBuilds the thing.\n\n## Size\n\nL\n\n"
+            "## Model\n\nsonnet\nEffort: high\nReason: needs judgement.\n\n## Context\n\n"
             "Some context with <script>alert(1)</script> in it.\n\n"
-            "## Affected Files\n\n- `claude/x.py` -- the change\n- `claude/y.py`\n\n## Verification\n\n```bash\ntrue\n```\n"
+            "## Affected Files\n\n- `claude/x.py` -- the change\n- `claude/y.py`\n\n"
+            "## Changes\n\n1. Change the thing:\n   - run it:\n\n     ```bash\n     echo hi\n     ```\n\n"
+            "## Out of Scope\n\n- Anything else.\n\n## Reuse\n\n- The existing helper.\n\n"
+            "## Dependencies\n\nNone inside this batch.\n\n## Verification\n\n```bash\ntrue\n```\n"
         ))
         report = {
             "repo": str(repo), "batch": DONE_BATCH, "started": "2026-09-01T09:30:00+00:00",
@@ -304,6 +311,18 @@ class PortalTest(CfqTestCase):
         for f in files:
             key, _payload = self._payload(f)
             self.assertEqual(key + ".js", str(f.relative_to(data)), f"{f} registers the wrong key")
+
+    def test_queue_carries_worker_models_by_family(self):
+        repo = self._world()
+        models = self._load(repo, "queue")["workerModels"]
+        self.assertEqual(list(models), ["sonnet"])
+        self.assertEqual(models["sonnet"]["phases"], 1)
+        self.assertEqual(models["sonnet"]["firstAttemptGreen"], 0.0)
+
+    def test_attempt_carries_the_ledger_tester_or_none(self):
+        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "sonnet"}
+        self.assertEqual(cfq_portal.attempt_payload(ledger_phase("01-a", "green", tester=tester))["tester"], tester)
+        self.assertIsNone(cfq_portal.attempt_payload(ledger_phase("01-a", "green"))["tester"])
 
     def test_file_set_and_second_sync_writes_nothing(self):
         repo = self.make_repo()
@@ -922,7 +941,7 @@ class PortalTest(CfqTestCase):
             ],
         )
 
-        self.assertEqual(set(b["context"]), {"goal", "decisions", "invariants"})
+        self.assertEqual(set(b["context"]), {"goal", "decisions", "invariants", "background", "approach"})
         self.assertIn("<strong>portal</strong>", b["context"]["goal"])
         self.assertIn("<ul>", b["context"]["decisions"])
         self.assertIn("Never break the build.", b["context"]["invariants"])
@@ -976,7 +995,7 @@ class PortalTest(CfqTestCase):
             "total": T5(5, 10, 500, 3000, 60), "byModel": {SONNET: T5(5, 10, 500, 3000, 60)}, "count": 1,
         })
         self.assertEqual(cost["layers"]["main_explore"], {"total": T5(0, 0, 0, 0, 0), "byModel": {}, "count": 0})
-        self.assertEqual(set(cost["layers"]), {"main", "main_explore", "worker", "worker_explore"})
+        self.assertEqual(set(cost["layers"]), {"main", "main_explore", "worker", "worker_explore", "tester", "proofread"})
         self.assertEqual(cost["agents"], [{
             "id": "agent-w1", "type": "cfq:cfq-phase-worker", "description": "Implement phase 02",
             "layer": "worker", "parent": None, "total": T5(5, 10, 500, 3000, 60),
@@ -1746,6 +1765,53 @@ class PortalTest(CfqTestCase):
             {"name": "c", "status": "done", "finished": "2026-10-02T00:00:00Z", "cost": {"total": {}, "byModel": {}}},
         ]
         self.assertEqual(cfq_portal.recent_summary(rows, {})["batches"], ["c", "a", "b"])
+
+
+class PortalPhasePlanTest(CfqTestCase):
+    """The structured `plan` object of a phase payload."""
+
+    auto_status = True
+
+    _cfq = PortalTest._cfq
+    _data_dir = PortalTest._data_dir
+    _write = PortalTest._write
+    _build_world = PortalTest._build_world
+    _payload = PortalTest._payload
+    _load = PortalTest._load
+    _sync = PortalTest._sync
+    _world = PortalTest._world
+
+    def _done_batch(self):
+        return self._load(self._world(), f"batch/{DONE_BATCH}")
+
+    def test_full_phase_file_is_split_into_parts(self):
+        build = self._done_batch()["phases"][1]
+        plan = build["plan"]
+        self.assertEqual(plan["summaryHtml"], "<p>Builds the thing.</p>")
+        self.assertEqual(plan["model"], {"name": "sonnet", "effort": "high", "reason": "needs judgement."})
+        self.assertEqual(plan["dependenciesHtml"], "<p>None inside this batch.</p>")
+        self.assertEqual(plan["files"], [
+            {"path": "claude/x.py", "note": "the change"}, {"path": "claude/y.py", "note": ""},
+        ])
+        self.assertEqual([s["title"] for s in plan["sections"]],
+                         ["Context", "Changes", "Out of Scope", "Reuse", "Verification"])
+        context = plan["sections"][0]["html"]
+        self.assertIn("&lt;script&gt;", context)
+        self.assertNotIn("<script", context)
+        self.assertTrue(build["planHtml"])
+
+    def test_missing_sections_stay_empty(self):
+        plan = self._done_batch()["phases"][0]["plan"]
+        self.assertEqual(plan["summaryHtml"], "")
+        self.assertIsNone(plan["model"])
+        self.assertEqual(plan["dependenciesHtml"], "")
+        self.assertEqual(plan["files"], [{"path": "claude/setup.py", "note": ""}])
+        self.assertEqual([s["title"] for s in plan["sections"]], ["Context"])
+
+    def test_batch_context_carries_background_and_approach(self):
+        context = self._done_batch()["context"]
+        self.assertTrue(context["background"])
+        self.assertTrue(context["approach"])
 
 
 if __name__ == "__main__":

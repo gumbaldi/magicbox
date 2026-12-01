@@ -110,11 +110,12 @@ test("costRows: one row per model with all five fields, a totals row equal to co
   assert.equal(K.costRows(null).length, 1);
 });
 
-test("layerRows: four layers in fixed order, an empty one listed, per-model rows nested", () => {
+test("layerRows: six layers in fixed order, an empty one listed, per-model rows nested", () => {
   const batch = consistentBatch();
   const rows = K.layerRows(batch.cost);
-  assert.deepEqual(rows.map((r) => r.layer), LAYERS);
-  assert.deepEqual(rows.map((r) => r.label), ["Session", "Session explorers", "Workers", "Worker explorers"]);
+  const ordered = [...LAYERS, "tester", "proofread"];
+  assert.deepEqual(rows.map((r) => r.layer), ordered);
+  assert.deepEqual(rows.map((r) => r.label), ["Session", "Session explorers", "Workers", "Worker explorers", "Testers", "Proof-readers"]);
   assert.equal(rows[1].empty, true);
   assert.equal(rows[1].turns, 0);
   assert.deepEqual(rows[1].models, []);
@@ -122,7 +123,23 @@ test("layerRows: four layers in fixed order, an empty one listed, per-model rows
   assert.equal(rows[0].turns, 80);
   assert.deepEqual(rows[2].models.map((m) => m.model), ["claude-sonnet-5-5"]);
   assert.equal(rows[2].models[0].turns, 160);
-  assert.equal(K.layerRows(null).length, 4);
+  assert.equal(K.layerRows(null).length, 6);
+});
+
+test("layer labels: a tester layer with turns shows Testers, a planning proofread layer shows Proof-readers", () => {
+  const impl = consistentBatch();
+  const t = { ...ZERO, turns: 7, input: 50, output: 300, cache_read: 900, cache_creation: 20 };
+  impl.implementation.cost.layers.tester = { total: t, byModel: { "claude-haiku-5": t }, count: 1 };
+  impl.implementation.cost.byModel["claude-haiku-5"] = add(impl.implementation.cost.byModel["claude-haiku-5"], t);
+  const { body } = renderTab(impl, "cost");
+  assert.match(collectText(body), /Testers/);
+  assert.equal(K.layerRows(impl.implementation.cost).find((r) => r.layer === "tester").turns, 7);
+
+  const plan = consistentBatch();
+  const p = { ...ZERO, turns: 3, input: 10, output: 40, cache_read: 100, cache_creation: 5 };
+  plan.planning.cost.layers.proofread = { total: p, byModel: { "claude-haiku-5": p }, count: 1 };
+  const planBody = renderTab(plan, "cost").body;
+  assert.match(collectText(planBody), /Proof-readers/);
 });
 
 test("phaseCostRows: Planning and every phase summed over attempts; the sum equals the batch total", () => {

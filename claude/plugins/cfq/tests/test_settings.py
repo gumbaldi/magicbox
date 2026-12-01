@@ -411,6 +411,42 @@ class SettingsTest(CfqTestCase):
                 proc = self.run_cfq("settings", "set", key, "ultra", home=self.home)
                 self.assertNotEqual(proc.returncode, 0, msg=f"set {key} ultra should fail")
 
+    # 5k. workerModels / workerEffort / testerModel / testerEffort / explore efforts / planProofRead
+    def test_05k_worker_tester_explore_settings(self):
+        listed = self.json_out(self.run_cfq("settings", "list", home=self.home))
+        self.assertEqual(listed["workerModels"], ["sonnet", "haiku"])
+        self.assertEqual(listed["workerEffort"], "high")
+        self.assertEqual(listed["testerModel"], "haiku")
+        self.assertEqual(listed["testerEffort"], "high")
+        self.assertEqual(listed["exploreEffort"], "medium")
+        self.assertEqual(listed["exploreEffortComplex"], "high")
+        self.assertIs(listed["planProofRead"], True)
+
+        efforts = ["low", "medium", "high", "xhigh", "max"]
+        for key in ("workerEffort", "testerEffort", "exploreEffort", "exploreEffortComplex"):
+            with self.subTest(key=key):
+                for value in efforts:
+                    self.run_cfq("settings", "set", key, value, home=self.home, check=True)
+                    got = self.run_cfq("settings", "get", key, home=self.home).stdout.strip()
+                    self.assertEqual(got, value, msg=f"set {key} {value} -> got '{got}'")
+                for value in ("off", "ultra"):
+                    proc = self.run_cfq("settings", "set", key, value, home=self.home)
+                    self.assertNotEqual(proc.returncode, 0, msg=f"set {key} {value} should fail")
+
+        self.run_cfq("settings", "set", "testerModel", "off", home=self.home, check=True)
+        got = self.run_cfq("settings", "get", "testerModel", home=self.home).stdout.strip()
+        self.assertEqual(got, "off", msg=f"set testerModel off -> got '{got}'")
+        proc = self.run_cfq("settings", "set", "testerModel", "Haiku 5", home=self.home)
+        self.assertNotEqual(proc.returncode, 0, msg="testerModel 'Haiku 5' should fail")
+
+        listed = self.json_out(
+            self.run_cfq(
+                "settings", "list", home=self.home,
+                env={"CFQ_WORKER_MODELS": "haiku,sonnet"},
+            )
+        )
+        self.assertEqual(listed["workerModels"], ["haiku", "sonnet"])
+
     # 5h. orchestratorModels: default, round-trip, env comma split, repo overrides global
     def test_05h_orchestrator_models(self):
         got = self.run_clean(
@@ -1196,8 +1232,10 @@ class SettingsTest(CfqTestCase):
                 "planModels", "implModels", "orchestratorModels", "allowAnyModel",
                 "planExploreModel", "planExploreModelComplex", "implExploreModel",
                 "implExploreModelComplex", "planSessionEffort", "implSessionEffort",
+                "workerModels", "workerEffort", "testerModel", "testerEffort",
+                "exploreEffort", "exploreEffortComplex",
             },
-            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection"},
+            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead"},
             "implementation": {
                 "orchestratorMode", "strictWorkerReport", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
                 "implBlockedPlugins",

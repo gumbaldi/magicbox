@@ -124,7 +124,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | Key | Env | Default | Scope | Meaning |
 |---|---|---|---|---|
 | `planModels` | `CFQ_PLAN_MODELS` | `opus,fable` | global, repo | models allowed to plan; a mismatch only warns |
-| `implModels` | `CFQ_IMPL_MODELS` | `sonnet,haiku` | global, repo | models allowed to implement; a mismatch aborts `ifq`. Also the list a phase may be planned and spawned on (`## Model`); the first entry is the default. the default `orchestratorModels` already keeps the `/ifq` session itself on Sonnet |
+| `implModels` | `CFQ_IMPL_MODELS` | `sonnet,haiku` | global, repo | models allowed to implement; a mismatch aborts `ifq`. It is also the last fallback of an empty `workerModels`. The default `orchestratorModels` already keeps the `/ifq` session itself on Sonnet |
 | `orchestratorModels` | `CFQ_ORCHESTRATOR_MODELS` | `sonnet` | global, repo | models the orchestrator session itself is allowed to run under; an explicitly empty list falls back to `implModels` |
 | `allowAnyModel` | `CFQ_ALLOW_ANY_MODEL` | `false` | global, repo | lifts both model checks above |
 | `planExploreModel` | `CFQ_PLAN_EXPLORE_MODEL` | `haiku` | global, repo | model pfq's research subagents run on |
@@ -133,6 +133,13 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | `implExploreModelComplex` | `CFQ_IMPL_EXPLORE_MODEL_COMPLEX` | `sonnet` | global, repo | model for ifq's Explore agents whose task is to judge rather than to locate |
 | `planSessionEffort` | `CFQ_PLAN_SESSION_EFFORT` | `high` | global, repo | minimum reasoning effort a `/pfq` session should run at (`off`, `low`, `medium`, `high`, `xhigh`, `max`); a lower level prints a warning under the model line and never blocks. `off` disables the check |
 | `implSessionEffort` | `CFQ_IMPL_SESSION_EFFORT` | `high` | global, repo | the same for `/ifq` |
+| `workerModels` | `CFQ_WORKER_MODELS` | `sonnet,haiku` | global, repo | models a phase worker may run on; the first entry is the default worker, a phase's `## Model` section may name any entry, an escalation goes to the next stronger entry; empty falls back to `orchestratorModels`, then `implModels` |
+| `workerEffort` | `CFQ_WORKER_EFFORT` | `high` | global, repo | effort a phase worker is spawned with (`low`, `medium`, `high`, `xhigh`, `max`) unless its `## Model` section names one |
+| `testerModel` | `CFQ_TESTER_MODEL` | `haiku` | global, repo | model of the tester agent that checks a worker's staged result before the orchestrator commits it; `off` lets the worker commit itself without a check |
+| `testerEffort` | `CFQ_TESTER_EFFORT` | `high` | global, repo | effort the tester agent is spawned with |
+| `exploreEffort` | `CFQ_EXPLORE_EFFORT` | `medium` | global, repo | effort of `/pfq` and `/ifq` Explore agents that locate |
+| `exploreEffortComplex` | `CFQ_EXPLORE_EFFORT_COMPLEX` | `high` | global, repo | effort of `/pfq` and `/ifq` Explore agents that judge |
+| `planProofRead` | `CFQ_PLAN_PROOF_READ` | `true` | global, repo | `/pfq`'s post-write audit also runs a proof-reading agent over every phase planned for a model below the default worker; `false` skips it |
 
 ### Planning
 
@@ -149,7 +156,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | Key | Env | Default | Scope | Meaning |
 |---|---|---|---|---|
 | `orchestratorMode` | `CFQ_ORCHESTRATOR_MODE` | `true` | global, repo | `ifq` runs each phase in its own sub-agent instead of implementing in the session itself |
-| `strictWorkerReport` | `CFQ_STRICT_WORKER_REPORT` | `true` | global, repo | the worker verdict parks the report's `outOfScope` findings as plan entries itself, asks the user when the report's `checks` list names a planned check as not run, and rejects a malformed list; `false` reads the new report fields but acts on none of them |
+| `strictWorkerReport` | `CFQ_STRICT_WORKER_REPORT` | `true` | global, repo | the worker verdict parks the report's `outOfScope` findings as plan entries itself, asks the user when the report's `checks` list names a planned check as not run, and rejects a malformed list, including a skipped check without evidence (`attempted` and `reason`); the worker stores its report as `.worker-report.json` in the batch directory and the orchestrator reads it from that file. `false` reads the `checks` and `outOfScope` fields but acts on none of them, and uses the returned message as the only report |
 | `onePhasePerSession` | `CFQ_ONE_PHASE_PER_SESSION` | `true` | global, repo | `ifq` always hands off after one phase instead of continuing automatically while the context gate allows it; no effect in orchestrator mode |
 | `branchPerBatch` | `CFQ_BRANCH_PER_BATCH` | `true` | global, repo | `ifq` creates one branch per batch right after the go-ahead |
 | `baseBranchStrategy` | `CFQ_BASE_BRANCH_STRATEGY` | `chainTip` | global, repo | which branch `ifq` recommends as the base of a new batch branch: `chainTip` = the batch branch that contains all other batch branches (never `main` or another non-batch branch while a batch branch exists), `newest` = the newest branch by commit date |
@@ -157,7 +164,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | `batchReview` | `CFQ_BATCH_REVIEW` | `off` | global, repo | `off`, or the effort level (`low`, `medium`, `high`) of a `/code-review` over the whole batch when its last phase is green |
 | `batchReviewFindings` | `CFQ_BATCH_REVIEW_FINDINGS` | `auto` | global, repo | what the batch review does with findings: `park` all as a plan entry, `fix` all in the session, or `auto` = fix small ones, park the rest |
 | `implBlockedPlugins` | `CFQ_IMPL_BLOCKED_PLUGINS` | `superpowers` | global, repo | prohibition for implementation |
-| `requiredTools` | `CFQ_REQUIRED_TOOLS` | empty | global, repo | tool names a repo needs (`pytest`, `py:pytest`); `ifq` stops before touching anything when one is missing, `pfq` only warns. Names are looked up on the `PATH` (or, with `py:`, as an importable Python module), never run; an entry that is not a plain name counts as missing |
+| `requiredTools` | `CFQ_REQUIRED_TOOLS` | empty | global, repo | tool names a repo needs (`pytest`, `py:pytest`); `ifq` stops before touching anything when one is missing, `pfq` only warns. Names are looked up on the `PATH` (or, with `py:`, as an importable Python module), never run or imported; an entry that is not a plain name counts as missing. With at least one `py:` entry the whole list is checked in the session's shell with its `python3` (the preflight returns the command to run there), and the status line names that interpreter; without one, the preflight checks in its own process |
 
 Worked example for the two review settings: `batchReview: low` with `batchReviewFindings: auto`
 runs a low-effort `/code-review` over the finished batch, fixes the small findings in one commit
@@ -283,8 +290,9 @@ restate a field list inline — read the field here, then read it back from the 
 `status` values follow CLAUDE.md's Status Vocabulary.
 
 - **`bin/cfq preflight-plan <repo-root> [--injected]`** — `{status, repo: {root, known}, planningPolicy:
-  {planModels, allowAnyModel, planExploreModel, planExploreModelComplex, planBlockedPlugins,
-  grillMode, useMattpocockGrilling, usePonytailAudit}, language: {codeLanguage, docLanguages,
+  {planModels, workerModels, allowAnyModel, planExploreModel, planExploreModelComplex,
+  exploreEffort, exploreEffortComplex, planBlockedPlugins, grillMode, useMattpocockGrilling,
+  usePonytailAudit, planProofRead}, language: {codeLanguage, docLanguages,
   docLevel}, queue: {openBatches: [{name, priority, open, dependsOn}]}, maintenance: {status, n},
   security: {available}, reporting: {reportDir, htmlReport}}`. `status`: `OK` or `NO_REPO` (only
   `repo.root`/`.known` set then). With `--injected` (the call `commands/pfq.md` runs when the command
@@ -296,7 +304,8 @@ restate a field list inline — read the field here, then read it back from the 
   missing, `INJECTION_OFF` or `PREFLIGHT_ERROR`.
 - **`bin/cfq preflight-impl <repo-root> [--select <batch>] [--injected]`** — `{status, repo: {root}, policy:
   {implModels, allowAnyModel, implBlockedPlugins, onePhasePerSession, implExploreModel,
-  implExploreModelComplex, orchestratorMode, orchestratorModels, batchReview,
+  implExploreModelComplex, orchestratorMode, orchestratorModels, workerModels, workerEffort,
+  testerModel, testerEffort, exploreEffort, exploreEffortComplex, batchReview,
   batchReviewFindings}, reporting: {reportDir, htmlReport}, selection: {selectable: [{name,
   priority, open, done}], blocked: [{name, dependsOn, unknownDeps}], planning: [name, …],
   inProgress, multipleInProgress}, batch: {name, priority, phaseCount, dependsOn} |

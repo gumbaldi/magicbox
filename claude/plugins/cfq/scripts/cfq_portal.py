@@ -10,7 +10,8 @@ version) and the data layer it reads, under `reports/data/`:
     queue.js           the repo overview: totals, one row per batch, one row per entry
     batch/<name>.js    one file per batch (also one without a report.json): context, planning,
                        phases with their attempts, cost, notes, closing result, security
-    entry/<id>.js      one file per todo card / plan-inbox entry, open and closed (the archive)
+                       (each phase's plan file as `planHtml`, and split into parts as `plan`)
+    entry/<id>.js     one file per todo card / plan-inbox entry, open and closed (the archive)
 
 Every data file registers a JSON payload on `window.CFQ_DATA` rather than being fetched, since
 browsers block `fetch()` of a local JSON file under `file://` but a `<script src>` tag still works:
@@ -993,7 +994,8 @@ def now_items(rows, batch_payloads):
     return items
 
 
-def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloads=None, audits=None):
+def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloads=None, audits=None,
+                        worker_models=None):
     groups = {"inProgress": 0, "planned": 0, "done": 0}
     for r in rows:
         if r["status"] == "in_progress":
@@ -1031,6 +1033,7 @@ def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloa
         },
         "baselines": base or {},
         "sizes": points or [],
+        "workerModels": worker_models or {},
         "recent": recent,
         "attention": cfq_flags.attention_items(waiting, recent["batches"]),
         "attentionCounts": {
@@ -1080,7 +1083,42 @@ def attempt_payload(p):
         "cost": cost_of(tel),
         "tools": tools if isinstance(tools, dict) else {},
         "skills": {"used": sorted(k for k in by_skill if k != "-")},
+        "tester": p.get("tester") if isinstance(p.get("tester"), dict) else None,
     }
+
+
+PLAN_SECTION_RE = re.compile(r"^##\s+(.*)$", re.M)
+PLAN_FILE_RE = re.compile(r"^- `([^`]+)`(.*)$")
+PLAN_NOTE_SEPARATOR_RE = re.compile(r"^(?:--|—|-)\s*")
+
+
+def phase_plan(text, fields):
+    """A phase file split into the parts the viewer lays out: `summaryHtml`, `model` (`{name,
+    effort, reason}` from `parse_phase_body`'s `fields`, or `None`), `dependenciesHtml`, `files`
+    (`[{path, note}]`) and `sections` (`[{title, html}]`, every other non-empty `## ` section in
+    file order). The title and `## Size` are left out. `planHtml` stays the whole-file fallback."""
+    parts = PLAN_SECTION_RE.split(text)
+    plan = {"summaryHtml": "", "model": None, "dependenciesHtml": "", "files": [], "sections": []}
+    if fields.get("model") is not None:
+        plan["model"] = {"name": fields["model"], "effort": fields.get("effort"), "reason": fields.get("reason")}
+    for heading, body in zip(parts[1::2], parts[2::2]):
+        title, body = heading.strip(), body.strip("\n")
+        key = title.lower()
+        if key in ("size", "model"):
+            continue
+        if key == "affected files":
+            for m in filter(None, map(PLAN_FILE_RE.match, body.split("\n"))):
+                note = PLAN_NOTE_SEPARATOR_RE.sub("", m.group(2).strip())
+                plan["files"].append({"path": m.group(1), "note": note})
+            continue
+        html = cfq_lib_markdown.md_min(body, keep_h1=False)
+        if key == "summary":
+            plan["summaryHtml"] = html
+        elif key == "dependencies":
+            plan["dependenciesHtml"] = html
+        elif body.strip():
+            plan["sections"].append({"title": title, "html": html})
+    return plan
 
 
 def phase_payloads(bd, data, host=None):
@@ -1106,6 +1144,7 @@ def phase_payloads(bd, data, host=None):
             "size": fields.get("size") or "",
             "state": rec["status"],
             "planHtml": cfq_lib_markdown.md_min(text, keep_h1=False) if f else "",
+            "plan": phase_plan(text, fields) if f else None,
             "affectedFiles": extract_affected_files(text) if f else [],
             "attempts": attempts.get(slug, []),
             "flags": [],
@@ -1268,6 +1307,7 @@ def sync(repo_root, batch_names=None):
     original = {name: copy.deepcopy(p) for name, p in payloads.items() if name not in fresh}
     points = cfq_flags.size_points(payloads.values())
     base = cfq_flags.baselines(points)
+    models = cfq_flags.worker_model_comparison(payloads.values())
     for name, payload in payloads.items():
         for ph in payload["phases"]:
             ph["baseline"] = phase_baseline(ph.get("size"), base)
@@ -1280,6 +1320,7 @@ def sync(repo_root, batch_names=None):
     audits = {b["name"]: bool(b.get("audit")) for b in scan["batches"]}
     queue_payload = build_queue_payload(
         repo_root, list(rows.values()), entries, base, points, payloads, audits,
+        worker_models=models,
     )
     write("queue", queue_payload)
 

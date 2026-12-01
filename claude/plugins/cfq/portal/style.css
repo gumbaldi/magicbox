@@ -25,7 +25,7 @@
 
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--sans);margin:0}
-main{max-width:70rem;margin:0 auto;padding:1.5rem 1rem 4rem}
+main{max-width:100rem;margin:0 auto;padding:1.5rem 1rem 4rem}
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 h1{font-size:1.4rem;font-weight:650;letter-spacing:-.01em;margin:.5rem 0;text-wrap:balance}
@@ -42,7 +42,7 @@ button{font:inherit;color:inherit}
 
 /* ---- top bar: brand, repository switcher, breadcrumbs, search --------------------------------- */
 .topbar{position:sticky;top:0;z-index:5;background:var(--surface);border-bottom:1px solid var(--line)}
-.topbar .top-in{max-width:70rem;margin:0 auto;display:flex;align-items:center;gap:.75rem;
+.topbar .top-in{max-width:100rem;margin:0 auto;display:flex;align-items:center;gap:.75rem;
   flex-wrap:wrap;padding:.6rem 1rem}
 .topbar .brand{font-weight:700;letter-spacing:-.01em;color:var(--fg);text-decoration:none}
 .topbar .repo{border:1px solid var(--line-strong);border-radius:6px;padding:.15rem .6rem;
@@ -251,7 +251,8 @@ svg.chart .median{stroke:var(--fg);stroke-width:2;stroke-dasharray:5 3}
   border-radius:var(--r);padding:1.25rem;text-align:center}
 
 /* ---- rendered Markdown ---------------------------------------------------------------------- */
-.prose{max-width:60rem}
+.prose{max-width:none}
+.prose p,.prose li,.prose blockquote{max-width:90ch}
 .prose h3{font-size:1.05rem;margin:1.2rem 0 .4rem}
 .prose h4{margin:1rem 0 .3rem}
 .prose h5{font-size:.85rem;margin:.9rem 0 .25rem;color:var(--fg-muted)}
@@ -305,7 +306,8 @@ table.data.phases tr.detail-row[hidden]{display:none}
 table.data.phases td .sub{font-size:.74rem}
 .phases-top{margin:0 0 1rem}
 
-.phase-detail{padding:.75rem 1rem 1rem}
+/* contained, so a long code line scrolls in its block instead of widening the phase table */
+.phase-detail{padding:.75rem 1rem 1rem;contain:inline-size}
 .detail-bar{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;align-items:center;justify-content:space-between;
   border-bottom:1px solid var(--border);margin:0 0 .75rem}
 .subtabs{display:flex;gap:.25rem}
@@ -328,8 +330,26 @@ dl.result dd{margin:0;max-width:72ch}
   background:var(--surface-2);border-radius:var(--r);padding:.5rem .7rem;margin:0 0 .4rem}
 .provisional{color:var(--warn);background:var(--warn-bg);padding:.05rem .45rem;border-radius:.3rem;
   font-size:.8rem;font-weight:600;cursor:help}
-.plan-text{max-width:72ch}
-.context-section .prose{max-width:72ch}
+.plan-summary{font-size:1rem;margin-bottom:.6rem}
+.plan-chips{display:flex;flex-wrap:wrap;gap:.4rem .6rem;align-items:center;margin:.2rem 0 .6rem}
+.plan-deps{display:inline-flex;gap:.4rem}
+.plan-deps p{margin:0}
+.plan-reason{font-size:.8rem;margin:0 0 .6rem}
+.plan-part h3{font-size:1.05rem;margin:1.2rem 0 .4rem}
+ul.plan-files{list-style:none;padding:0;columns:2 28rem}
+ul.plan-files li{margin:.15rem 0;break-inside:avoid;overflow-wrap:anywhere}
+.plan-aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(22rem,1fr));gap:0 2rem}
+.plan-aside>*{min-width:0}
+details.plan-context{border-top:1px solid var(--border);margin-top:1rem;padding-top:.5rem}
+details.plan-context summary{cursor:pointer;color:var(--fg-muted)}
+
+/* ---- batch overview tab --------------------------------------------------------------------- */
+.overview-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(16rem,2fr);gap:0 2.5rem;
+  align-items:start}
+.overview-list{list-style:none;margin:0;padding:0}
+.overview-row{display:grid;grid-template-columns:1.5rem minmax(0,1fr) 1.5rem auto;gap:.6rem;
+  align-items:baseline;padding:.4rem 0;border-bottom:1px solid var(--border)}
+@media (max-width:60rem){.overview-grid{grid-template-columns:minmax(0,1fr)}}
 
 .kind{display:inline-block;padding:.05rem .5rem;border-radius:.3rem;font-size:.76rem;font-weight:600;
   border:1px solid var(--border-strong);cursor:help}
@@ -363,6 +383,10 @@ table.data.cost-table tr.empty-layer td{color:var(--fg-faint)}
 .out-seg.i4,.out-legend .swatch.i4{background:var(--impl);opacity:.6}
 .out-seg.i2,.out-legend .swatch.i2{background:var(--impl)}
 .out-seg.i3,.out-legend .swatch.i3{background:var(--impl);opacity:.7}
+.out-seg.p3,.out-legend .swatch.p3{background:var(--plan);opacity:.4}
+.out-seg.p4,.out-legend .swatch.p4{background:var(--plan);opacity:.25}
+.out-seg.i5,.out-legend .swatch.i5{background:var(--impl);opacity:.85}
+.out-seg.i6,.out-legend .swatch.i6{background:var(--impl);opacity:.25}
 .out-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.3rem 1rem;font-size:.82rem}
 .out-legend-item{display:flex;align-items:center;gap:.4rem}
 .out-legend .swatch{display:inline-block;width:.7rem;height:.7rem;border-radius:2px}

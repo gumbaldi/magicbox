@@ -237,6 +237,39 @@
     if (table) root.appendChild(table);
   }
 
+  // ---- worker models ----------------------------------------------------------------------------
+
+  // One row per worker model family: the ratios from `queue.workerModels` as percentages, the
+  // medians as given. A ratio that is null renders as the dash of the numbers table.
+  function renderModels(doc, root, ctx) {
+    var C = core(), K = charts();
+    var queue = ctx && ctx.queue;
+    if (!hasCost(queue)) return;
+    frame(doc, root, "Worker models",
+      "Finished green phases grouped by the model their first worker ran on. Token figures are medians per phase over all its attempts; no prices.");
+    var workers = (queue && queue.workerModels) || {};
+    var fams = Object.keys(workers).sort();
+    root.appendChild(K.legend(doc, K.modelSlots(fams)));
+    if (!fams.length) {
+      root.appendChild(C.el(doc, "p", "No finished phase ran on a worker yet.", "empty"));
+      return;
+    }
+    var pct = function (r) { return typeof r === "number" ? Math.round(r * 100) + " %" : null; };
+    var rows = fams.map(function (f) {
+      var w = workers[f] || {};
+      return {
+        family: f, phases: w.phases, first: pct(w.firstAttemptGreen), esc: pct(w.escalated),
+        found: pct(w.testerFound), turns: w.turnsMedian, output: w.outputMedian, billable: w.billableMedian,
+      };
+    });
+    root.appendChild(numbersDisclosure(doc, [
+      { key: "family", label: "Model" }, { key: "phases", label: "Phases", num: true },
+      { key: "first", label: "Green first try" }, { key: "esc", label: "Escalated" },
+      { key: "found", label: "Tester found" }, { key: "turns", label: "Turns (median)", num: true },
+      { key: "output", label: "Output (median)", num: true }, { key: "billable", label: "Billable in (median)", num: true },
+    ], rows));
+  }
+
   // Per size: the rolling baseline (last 50 finished phases), the all-time median and the phase count.
   function baselineTable(doc, baselines) {
     var C = core();
@@ -269,4 +302,5 @@
 
   CFQ.core.register("overviewPanel", { id: "cost", order: 10, render: renderCost });
   CFQ.core.register("overviewPanel", { id: "calibration", order: 20, render: renderCalibration });
+  CFQ.core.register("overviewPanel", { id: "models", order: 30, render: renderModels });
 })();

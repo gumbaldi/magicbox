@@ -37,5 +37,5 @@ Which lines this covers: `Model Gate`/`Plugin Boundaries`/`Commit Hook`/`Batch` 
 
 Everything else still has no script behind it and stays composed by the model, following the
 prose rules above: `Failed Attempt`, `Escalation`, `Size Gate`, `Language` on the `pfq` side,
-`Phases`, `Self-Critique`, `Park`, `Phase Audit`, the Start Gate's own `Start Gate`
-line and the ifq code review's `Review` line.
+`Phases`, `Self-Critique`, `Park`, `Phase Audit`, `Proof-Read`, the Start Gate's own
+`Start Gate` line and the ifq code review's `Review` line.

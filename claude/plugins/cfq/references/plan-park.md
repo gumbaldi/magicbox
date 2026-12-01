@@ -39,7 +39,8 @@ prints an `already ready` warning on stderr instead of resurrecting it: call `pl
 (idempotent) again afterwards.
 
 Print four status lines: `Park` (file count and batch dir, the number of inbox entries consumed, also covers the security
-snapshot of `planning open`), `Batch Context` (sections written, or `➖ Goal only`), `Git Exclude`, `Registry`.
+snapshot of `planning open`), `Batch Context` (sections written; Goal, Background and Approach at
+least), `Git Exclude`, `Registry`.
 
 ## Final Report Fields
 
@@ -64,3 +65,6 @@ research to an Explore agent doesn't have that share stay invisible. Interview d
 part of this line that stays prose, not a script field — it is a fact about this session, not
 something the script can see. If `cost` is null or unusable, the whole line
 reads `⚠️ unavailable` — never a guessed number in its place.
+
+A correction asked for after the report is made in the plan files, then `bin/cfq park` if a phase
+file was added, renamed or removed, then `bin/cfq planning close` again (idempotent).

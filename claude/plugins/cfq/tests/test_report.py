@@ -321,13 +321,14 @@ class TestReport(CfqTestCase):
         })
         out = self._summary(batch)
         self.assertEqual(list(out), ["batch", "finished", "phases", "totals", "layers", "models",
-                                     "efforts", "deviations"])
+                                     "efforts", "deviations", "checks"])
         self.assertEqual(list(out["layers"]),
-                         ["planning", "orchestrator", "worker", "explorer", "worker_explorer"])
+                         ["planning", "orchestrator", "worker", "tester", "explorer", "worker_explorer"])
         self.assertEqual(out["layers"], {
             "planning": {"turns": 4, "output": 400, "billable_in": 150},
             "orchestrator": {"turns": 3, "output": 300, "billable_in": 100},
             "worker": {"turns": 6, "output": 700, "billable_in": 200},
+            "tester": {"turns": 0, "output": 0, "billable_in": 0},
             "explorer": {"turns": 1, "output": 50, "billable_in": 10},
             "worker_explorer": {"turns": 2, "output": 150, "billable_in": 20},
         })
@@ -445,6 +446,28 @@ class TestReport(CfqTestCase):
             "phases": [{"phase": "01-a", "status": "green"}],
         })
         self.assertEqual(self._summary(batch)["deviations"], {"count": 0, "unique": []})
+
+    def test_summary_counts_planned_and_skipped_checks_over_all_entries(self):
+        batch = self._write_report("2026-01-22-checks", {
+            "phases": [
+                {"phase": "01-a", "status": "red", "checks": [
+                    {"check": "unit", "status": "ran"}, {"check": "browser", "status": "skipped"}]},
+                {"phase": "01-a", "status": "green", "checks": [
+                    {"check": "unit", "status": "ran"}, {"check": "browser", "status": "skipped"},
+                    "not an object", 3]},
+                {"phase": "02-b", "status": "green", "checks": "unit ran"},
+                {"phase": "03-c", "status": "green", "checks": {"status": "skipped"}},
+                {"phase": "04-d", "status": "green"},
+                "not a phase",
+            ],
+        })
+        self.assertEqual(self._summary(batch)["checks"], {"total": 4, "skipped": 2})
+
+    def test_summary_without_checks_gives_zeros(self):
+        batch = self._write_report("2026-01-23-no-checks", {
+            "phases": [{"phase": "01-a", "status": "green"}],
+        })
+        self.assertEqual(self._summary(batch)["checks"], {"total": 0, "skipped": 0})
 
     def test_summary_missing_report_json_exits_1_without_output(self):
         proc = self.run_cfq("report", "summary", str(self._batch("2026-01-20-missing")))

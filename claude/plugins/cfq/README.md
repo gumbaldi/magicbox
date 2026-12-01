@@ -59,7 +59,9 @@ clarifies open points, proposes a phase split, and parks numbered plan files. Ne
 It then shows the finished plan in detail (batch context, and per phase the context, files, change
 steps and verification) and releases the batch only after your go-ahead; the plan files are plain
 Markdown under `.claude/cfq/impl/<batch>/` and may be edited by hand. Each phase file follows the
-skeleton in `<plugin-root>/references/phase-template.md`.
+skeleton in `<plugin-root>/references/phase-template.md`. Besides its Goal, the batch context holds
+a **Background** (what exists today and what prompted the batch) and an **Approach** (the chosen way,
+the rejected alternative and a roadmap of the phases), written in plain prose for a human reader.
 
 ### `/ifq`
 
@@ -74,7 +76,7 @@ is offered with the warning attached, and the user decides whether to continue o
 
 At the end of a batch the closing report names the batch branch and the branch it was cut from, and states whether the
 branch is pushed, read from `origin/<branch>` as of the last push or fetch of this clone.
-Merging is the user's own step; cfq writes no entry for it. Its cost line shows the planning session apart from the orchestrator, worker and explorer layers, which add up to the total, and lists each distinct deviation once with a count; it carries no skills line.
+Merging is the user's own step; cfq writes no entry for it. Its cost line shows the planning session (its proof-reader included) apart from the orchestrator, worker, tester and explorer layers, which add up to the total, and lists each distinct deviation once with a count; it carries no skills line.
 
 ```bash
 /ifq                 # ask which batch, then the start gate before touching anything
@@ -113,9 +115,29 @@ sequenceDiagram
 On by default (`orchestratorMode`). Instead of implementing every phase in the session itself,
 `/ifq` spawns one worker sub-agent per phase — each with a fresh context window and a
 deterministic briefing — and decides between phases whether the next one starts. The worker
-implements, verifies and commits its own phase; the orchestrator only reads its returned report,
+implements and verifies its own phase; the orchestrator only reads its report,
 never its code. The worker reads its briefing from a file in the batch directory
 (`.worker-brief.json`, written by `bin/cfq worker brief`); the orchestrator passes only the path.
+The report comes back the same way: the worker stores it as `.worker-report.json` with
+`bin/cfq worker report`, and the orchestrator reads it with `bin/cfq worker verdict --from-file`, so
+a resumed worker's report arrives too. A planned check the report lists as skipped needs
+`attempted` (what was tried) and `reason`, and the orchestrator asks you before it goes on; the batch
+report counts the planned and the skipped checks. Setting `strictWorkerReport` (default on) to
+`false` turns off the evidence rule and that question; with the tester off it also turns off the
+stored report, and the returned message is then the only report.
+When a worker is not allowed to make a planned `CLAUDE.md` edit, it reports the exact text and the
+orchestrator asks you; on **Apply it** the orchestrator makes the edit itself and commits it
+separately.
+
+A tester checks each phase before its commit while `testerModel` is not `off` (default `haiku`).
+The worker stops at a staged tree, and the `cfq-phase-tester` agent re-runs the planned checks and
+matches every planned step against the diff. A pass lets the orchestrator commit the phase
+(`bin/cfq worker commit`). On a finding the same worker gets one fix round, then the phase goes to
+the next stronger worker model; where there is none, or the phase was already escalated, you are
+asked. A tester that fails twice (no usable report, or a changed staged tree) asks you too: commit
+without a check, or stop the batch. With `testerModel off` the worker commits its own phase, with
+no check in between. Classic mode has no tester.
+
 In practice this means no `/clear`-and-`/model sonnet` cycle between phases: the
 same session keeps going, and each phase's worker runs visibly in the terminal. The session still
 hands off when a rate-limit window is crossed, same as before — the capacity-based context gate
@@ -127,10 +149,20 @@ go back to implementing every phase in the session itself.
 
 #### Model per phase
 
-The planner can name a model for a single phase (an optional `## Model` heading, chosen from
-`implModels`), so a small phase runs on a cheaper model than the rest. A worker that finds its phase
-harder than planned can hand it to the next stronger model, which continues on the working tree;
-a phase that failed on a smaller model runs on the default model the next time.
+Phase workers run on a model from `workerModels` (default `sonnet,haiku`); its first entry is the
+default worker, so Sonnet unless you change it. The planner can name another entry for a single
+phase in an optional `## Model` section: the model alone on the first line, an optional `Effort:`
+line and a `Reason:` line. Haiku is planned where a phase fits about 8 steps and 5 files, spells out
+every change so that no decision is left, and has no reason to need a stronger model. A worker that
+finds its phase harder than planned can hand it to the next stronger model in the list, which
+continues on the working tree; a phase that failed on a smaller model runs on the default model the
+next time.
+
+While `planProofRead` is on (the default), `/pfq`'s post-write audit also has a Haiku agent
+proof-read every phase planned for a model below the default worker (it runs on
+`planExploreModel`), and the planner corrects what it finds. Effort is set per role: `workerEffort`
+(a phase's `Effort:` line overrides it), `testerEffort`, `exploreEffort` for Explore agents that
+locate and `exploreEffortComplex` for those that judge.
 
 #### Batch review
 
@@ -272,6 +304,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 | `settings` | The global/repo/env settings tiers; `trust-hook` approves (terminal only), withdraws (`--revoke`) or reports (`--status`) a repository's `phaseCommitCommand`; approving refuses a command with control characters or a newline. |
 | `telemetry` | Turns, wallclock and tokens per planning session and per implemented phase — `record`, `sync`, `show`, and `settle`, which recomputes provisional records once their session has ended. |
 | `trash` | The only sanctioned delete under `.claude/cfq/` — moves to `.trash/<timestamp>/`, never erases. |
+| `worker` | The orchestrator's phase worker: `brief` writes its briefing, `report` stores its report, `verdict` judges that report. |
 
 ## Hook contract
 
@@ -386,9 +419,9 @@ Every phase `ifq` finishes — green or red — is recorded to `<batch-dir>/repo
 entry holds the summary, the verification that ran, the deviations from the plan, optional
 observations (the one model-written addition: anything else that stood out), the diffstat of its
 commit (files, insertions, deletions, per path), the errors of a red run, the commit SHA, and the
-telemetry per model and per layer (session, worker, sub-agents). The batch itself records the
-planning cost, the ledger of `plan/` and `todo/` notes written during the work, the `plan/`
-entries the batch was parked from (`fromPlan`), and a `finish` snapshot taken when the batch
+telemetry per model and per layer (session, worker, tester, proof-reader, sub-agents). The batch
+itself records the planning cost, the ledger of `plan/` and `todo/` notes written during the work,
+the `plan/` entries the batch was parked from (`fromPlan`), and a `finish` snapshot taken when the batch
 closed (language findings, maintenance, security, changelog, errors). Everything except the
 summary, deviations and observations is written by scripts, at zero model-token cost. The file
 lives in the batch directory, so it travels with the batch into `done/` and is covered by the same
@@ -414,17 +447,24 @@ locale.
   plus batches waiting on an unknown dependency or the running audit, and **Last 10
   batches** shows planning and implementation side by side. Below sit the tabs Batches (sortable
   table with status, progress, dates, cost, deviations and flags), Trends (cost per batch, grouped
-  by planning and implementation or by model, and a size calibration of turns and output per phase
-  against its planned `S`/`M`/`L`), Todos, Plan inbox and Archive.
+  by planning and implementation or by model, a size calibration of turns and output per phase
+  against its planned `S`/`M`/`L`, and a Worker models table that compares finished green phases by
+  the model their first worker ran on: green on the first try, escalated, tester findings, median
+  turns and tokens), Todos, Plan inbox and Archive.
 - **Batch page** — a header with status, branch, merge state (read from Git: whether the batch's
   branch, or its last recorded commit, is reachable from the default branch), flags, a result band
-  and cards for the planning and implementation parts, then the tabs Phases, Cost, Plan context,
-  Notes and Closing. Phases holds a timeline and the phase table; opening a phase shows its result
-  (summary, verification, deviations, observations, errors), its plan, its cost per model and
-  layer, and its files with the diffstat. Cost splits a batch into planning and implementation,
-  each by model, by agent and by layer, with the by-phase table against the rolling size baseline.
-  Notes lists the `plan/` and `todo/` entries written during the work; Closing shows the `finish`
-  snapshot.
+  and cards for the planning and implementation parts, then the tabs Overview, Phases, Cost, Plan
+  context, Notes and Closing. Overview shows the batch's Background and Approach beside the list of
+  phases and is the default when the batch has either; otherwise the page opens on Phases. Phases
+  holds a timeline and the phase table; opening a phase shows its result (summary, verification,
+  deviations, observations, errors), its plan, its cost per model and layer, and its files with the
+  diffstat. The plan view leads with the summary and labels for size, model and dependencies,
+  followed by the change steps, the affected files, the minor sections side by side and the context
+  folded as "Technical context". Cost splits a batch into planning and implementation,
+  each by model, by agent and by layer (testers and proof-readers each have their own), with the
+  by-phase table against the rolling size baseline.
+  Plan context holds the other batch context sections; Notes lists the `plan/` and `todo/` entries
+  written during the work; Closing shows the `finish` snapshot.
 - **Entry page** — the full text of one todo card or plan entry, with the batch and phase it
   came from and, for a plan entry, the batch it was parked into.
 - **Cross-repo index** (with `reportDir`) — one row per mirrored repo with its running batches and
@@ -461,8 +501,8 @@ share — plus a `mode` (`orchestrator` or
 `orchestratorMode` setting. Usage is counted once per API response, not once per transcript line.
 Every sub-agent is its own node, attributed to the session that spawned it through the spawning
 tool call, and every node and layer (session, session's Explore agents, worker, worker's Explore
-agents) carries its split by model. `subagent` counts the sub-agents' own turns — read from each
-phase worker's own `subagents/agent-*.jsonl` transcripts — while `totals` stays the session's own;
+agents, tester, proof-reader) carries its split by model. `subagent` counts the sub-agents' own
+turns — read from each phase worker's own `subagents/agent-*.jsonl` transcripts — while `totals` stays the session's own;
 the two are not to be added blindly.
 
 A planning record also carries the interview depth (`interview_depth`: `quick`, `thorough` or
@@ -512,9 +552,10 @@ Change via `/cfq`, or `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings set [--repo <pat
 See [`docs/configuration.md`](docs/configuration.md) for the full settings reference, including
 the language and documentation-level settings.
 
-A repo can list the tools it needs in `requiredTools` (for example `py:pytest`): the preflight of
-`/ifq` stops when one is missing, the one of `/pfq` only warns. Entries are names that are looked
-up, never commands that are run.
+A repo can list the tools it needs in `requiredTools` (for example `py:pytest`): `/ifq` stops when
+one is missing, `/pfq` only warns. Entries are names that are looked up, never commands that are run.
+With a `py:` entry the session runs the check in its own shell, so the `python3` your commands use
+there checks the whole list, and the `Required Tools` status line names that interpreter.
 
 A repo's `phaseCommitCommand` (a shell command run before every phase commit) only runs after you
 approved that exact command in a terminal: `bin/cfq settings trust-hook`. The prompt refuses a command

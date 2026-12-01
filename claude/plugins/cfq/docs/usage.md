@@ -18,7 +18,8 @@ finding becomes a `plan/` entry for a later session, never a question.
 The plan lives at `<repo>/.claude/cfq/impl/<batch>/NN-<slug>.md` plus `.batch-context.md`, plain
 Markdown. You may edit these files by hand until `/ifq` starts the phase; `/ifq` lints the batch
 again at its start. The report ends with the link to the batch page of the report portal, where the
-same plan is readable.
+same plan is readable. `.batch-context.md` opens with Goal, Background and Approach. That is the
+readable overview of the plan, and the report shows it first.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/cfq" lint "<batch-dir>"   # check your edits
@@ -133,7 +134,7 @@ mode, the default).
 ### Escalation and the batch review
 
 `⚠️ Escalation` appears when a worker judged its phase harder than planned and handed it to the
-next stronger model from `implModels`. That model continues on the working tree with a handover
+next stronger model from `workerModels`. That model continues on the working tree with a handover
 note; no question is asked. A phase is escalated once per session, and a worker that cannot
 escalate further asks you instead. A phase that failed on a smaller model than the default is
 retried on the default model on the next `/ifq` run.

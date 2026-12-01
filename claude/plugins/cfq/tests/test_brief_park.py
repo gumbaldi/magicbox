@@ -1375,6 +1375,24 @@ class PhaseModelHeadingTest(PhaseDirsStatus, CfqTestCase):
         fields = parse_phase_body("# P\n\n## Model\n\nHaiku extra words\n")
         self.assertEqual(fields["model"], "haiku")
 
+    def test_model_section_effort_and_reason_lines(self):
+        body = (
+            "# T\n\n## Size\n\nS\n\n## Model\n\nhaiku\nEffort: Medium\n"
+            "Reason: every edit is spelled out\n\n## Context\n\nx\n"
+        )
+        fields = parse_phase_body(body)
+        self.assertEqual(
+            (fields["model"], fields["effort"], fields["reason"]),
+            ("haiku", "medium", "every edit is spelled out"),
+        )
+        bare = parse_phase_body("# T\n\n## Size\n\nS\n\n## Model\n\nhaiku\n\n## Context\n\nx\n")
+        self.assertIsNone(bare["effort"])
+        self.assertIsNone(bare["reason"])
+        none = parse_phase_body("# T\n\n## Size\n\nS\n\n## Context\n\nEffort: low\nReason: y\n")
+        self.assertEqual((none["model"], none["effort"], none["reason"]), (None, None, None))
+        empty = parse_phase_body("# T\n\n## Model\n\nhaiku\nEffort:\n")
+        self.assertIsNone(empty["effort"])
+
     def test_classic_phase_output_says_not_applied(self):
         batch = self._batch("model-classic", "## Model\n\nhaiku\n\n")
         out = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout.splitlines()

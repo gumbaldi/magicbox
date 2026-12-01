@@ -357,6 +357,10 @@ export function fixtureQueue() {
       { batch: "045-2026-09-20-alpha-done", phase: "01-first", size: "S", turns: 18, output: 8000, finished: "2026-09-21T10:00:00Z" },
       { batch: "045-2026-09-20-alpha-done", phase: "02-second", size: "M", turns: 44, output: 21000, finished: "2026-09-21T12:00:00Z" },
     ],
+    workerModels: {
+      sonnet: { phases: 2, firstAttemptGreen: 1, escalated: 0, testerChecked: 2, testerFound: 0.5, turnsMedian: 20, outputMedian: 200, billableMedian: 5000 },
+      haiku: { phases: 1, firstAttemptGreen: 1, escalated: 0, testerChecked: 1, testerFound: 0, turnsMedian: 14, outputMedian: 90, billableMedian: 3000 },
+    },
     attention: [
       { level: "warn", code: "red-attempt", batch: "047-2026-10-01-gamma-progress", phase: "01-a", text: "phase is red" },
       { level: "plan", code: "audit-running", batch: "049-2026-10-05-epsilon-planned", phase: null, text: "plan audit running" },
@@ -405,7 +409,7 @@ function attempt(over) {
     filesTouched: ["/home/code/git/demo/scripts/a.py"], parkedPlanEntries: [],
     time: { from: "2026-10-01T08:00:00Z", until: "2026-10-01T08:30:00Z", wallclock_s: 1800, active_s: 1500 },
     settled: true, mode: "orchestrator", cost: doneCost(), tools: { Bash: 12, Edit: 8 },
-    skills: { used: [] },
+    skills: { used: [] }, tester: null,
     ...over,
   };
 }
@@ -486,7 +490,23 @@ export function fixtureBatch(kind = "done") {
   // Output per phase is 6200 and 12400 (all attempts): 1.0x and 2.5x their size-S baseline.
   done.phases[0].baseline = { size: "S", outputMedian: 6200, turnsMedian: 75 };
   done.phases[1].baseline = { size: "S", outputMedian: 4960, turnsMedian: 75 };
+  if (kind === "rich") {
+    done.context = { ...done.context, background: "<p>Why we do it.</p>", approach: "<p>How.</p><ul><li>01 — First</li></ul>" };
+    done.phases.forEach((p) => { p.plan = richPlan(p.title); });
+  }
   return done;
+}
+
+// The structured plan of a phase in the `done` base, as `portal sync` splits a phase file.
+function richPlan(title) {
+  return {
+    summaryHtml: `<p>Summary of ${title}.</p>`,
+    model: { name: "haiku", effort: "medium", reason: "small edit" },
+    dependenciesHtml: "<p>None inside this batch.</p>",
+    files: [{ path: "/home/code/git/demo/scripts/a.py", note: "" }, { path: "scripts/b.py", note: "(new)" }],
+    sections: ["Context", "Changes", "Out of Scope", "Verification"]
+      .map((t) => ({ title: t, html: `<p>${t} of ${title}.</p>` })),
+  };
 }
 
 export function fixtureEntry(kind = "todo_open") {

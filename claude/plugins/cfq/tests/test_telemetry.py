@@ -527,14 +527,35 @@ class TelemetryTest(CfqTestCase):
         self._record(str(self.batch), "phase", "01-foo")
         return self._last_record()
 
+    def _scenario_tester_and_proofreader(self):
+        """routine: a tester and a proof-reader, each spawned by the session at depth 1 and
+        linked to its spawning Agent call inside the window."""
+        subdir = self._subagent_dir()
+        with self.transcript.open("a") as f:
+            f.write(self._agent_call_line("2026-08-13T10:00:10.000Z", "msg_t1", "toolu_T") + "\n")
+            f.write(self._agent_call_line("2026-08-13T10:00:20.000Z", "msg_p1", "toolu_P") + "\n")
+        (subdir / "agent-t1.jsonl").write_text(
+            _sub_line("2026-08-13T10:00:15.000Z", "cfq:cfq-phase-tester", model="claude-haiku-5") + "\n"
+        )
+        _write_meta(subdir, "t1", "cfq:cfq-phase-tester", description="Test phase 01", spawn_depth=1,
+                    tool_use_id="toolu_T")
+        (subdir / "agent-p1.jsonl").write_text(
+            _sub_line("2026-08-13T10:00:25.000Z", "cfq:cfq-plan-proofreader", model="claude-haiku-5") + "\n"
+        )
+        _write_meta(subdir, "p1", "cfq:cfq-plan-proofreader", description="Proof-read plan", spawn_depth=1,
+                    tool_use_id="toolu_P")
+        self._record(str(self.batch), "phase", "01-foo")
+        return self._last_record()
+
     def _assert_layers_invariant(self, rec):
-        """main + main_explore + worker + worker_explore == totals + subagent, field by field --
-        the one invariant every fixture in this file must hold."""
+        """main + main_explore + worker + worker_explore + tester + proofread == totals + subagent,
+        field by field -- the one invariant every fixture in this file must hold."""
         layers = rec["layers"]
         totals, subagent = rec["totals"], rec["subagent"]
         for field in ("turns", "input", "output", "cache_read", "cache_creation", "billable_in"):
             want = totals[field] + subagent[field]
-            got = sum(layers[name][field] for name in ("main", "main_explore", "worker", "worker_explore"))
+            got = sum(layers[name][field]
+                      for name in ("main", "main_explore", "worker", "worker_explore", "tester", "proofread"))
             self.assertEqual(got, want, msg=f"layers invariant broke on {field}: {got} != {want}")
 
     def test_layers_invariant_holds_for_every_fixture(self):
@@ -546,6 +567,7 @@ class TelemetryTest(CfqTestCase):
             ("classic", self._scenario_classic),
             ("missing_meta", self._scenario_missing_meta),
             ("stale_agent_excluded", self._scenario_stale_agent_excluded),
+            ("tester_and_proofreader", self._scenario_tester_and_proofreader),
         )
         for name, build in scenarios:
             with self.subTest(scenario=name):
@@ -584,13 +606,25 @@ class TelemetryTest(CfqTestCase):
 
         self._assert_layers_invariant(rec)
 
+    def test_tester_and_proofreader_get_their_own_layers(self):
+        rec = self._scenario_tester_and_proofreader()
+
+        layers = rec["layers"]
+        self.assertEqual(layers["tester"]["count"], 1)
+        self.assertEqual(layers["proofread"]["count"], 1)
+        self.assertEqual(layers["main_explore"]["count"], 0, msg="neither agent is a plain Explore")
+        self._assert_layers_invariant(rec)
+
     def test_agents_and_layers_classic_mode_no_worker(self):
         rec = self._scenario_classic()
 
-        self.assertEqual(rec["layers"]["worker"], {
+        empty = {
             "turns": 0, "input": 0, "output": 0, "cache_read": 0, "cache_creation": 0,
             "billable_in": 0, "models": [], "efforts": [], "count": 0, "by_model": {},
-        })
+        }
+        self.assertEqual(rec["layers"]["worker"], empty)
+        self.assertEqual(rec["layers"]["tester"], empty)
+        self.assertEqual(rec["layers"]["proofread"], empty)
         self.assertEqual(rec["layers"]["worker_explore"]["count"], 0)
         self.assertEqual(rec["layers"]["main_explore"]["count"], 1)
         self.assertEqual(rec["layers"]["main_explore"]["turns"], 1)
@@ -1286,6 +1320,8 @@ class TelemetryShowTest(CfqTestCase):
                 "main_explore": {"turns": 3, "output": 130, "billable_in": 0},
                 "worker": {"turns": 0, "output": 0, "billable_in": 0},
                 "worker_explore": {"turns": 0, "output": 0, "billable_in": 0},
+                "tester": {"turns": 0, "output": 0, "billable_in": 0},
+                "proofread": {"turns": 0, "output": 0, "billable_in": 0},
             },
             msg=f"layers = {out}",
         )
@@ -1320,6 +1356,8 @@ class TelemetryShowTest(CfqTestCase):
                     "main_explore": {"turns": 0, "output": 0, "billable_in": 0},
                     "worker": {"turns": 0, "output": 0, "billable_in": 0},
                     "worker_explore": {"turns": 0, "output": 0, "billable_in": 0},
+                    "tester": {"turns": 0, "output": 0, "billable_in": 0},
+                    "proofread": {"turns": 0, "output": 0, "billable_in": 0},
                 },
             },
             msg=f"missing telemetry.jsonl should aggregate to all zeros, got {out}",
@@ -1355,6 +1393,8 @@ class TelemetryShowTest(CfqTestCase):
                 "main_explore": {"turns": 1, "output": 50, "billable_in": 0},
                 "worker": {"turns": 6, "output": 700, "billable_in": 200},
                 "worker_explore": {"turns": 2, "output": 150, "billable_in": 0},
+                "tester": {"turns": 0, "output": 0, "billable_in": 0},
+                "proofread": {"turns": 0, "output": 0, "billable_in": 0},
             },
             msg=f"layers = {out}",
         )

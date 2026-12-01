@@ -1,3 +1,119 @@
+- batchNumber: 71
+  batch: 071-2026-12-01-readable-plans-and-report-layout
+  branch: cfq/071-2026-12-01-readable-plans-and-report-layout
+  base: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
+  started: 2026-12-01
+  status: done
+  finished: 2026-12-01
+  phases:
+    - phase: "01-render-code-and-loose-lists-in-markdown-lists"
+      status: "green"
+      summary: "md_min() renders indented fences inside their list item, keeps lists open across blank lines and emits ol start numbers"
+    - phase: "02-portal-payload-structured-phase-plan"
+      status: "green"
+      summary: "added phase_plan() so each portal phase payload carries a structured plan (summary, model, dependencies, files, sections) next to the unchanged planHtml"
+    - phase: "03-viewer-overview-tab-compact-plan-wider-page"
+      status: "green"
+      summary: "added the batch Overview tab (default when background or approach exist), the structured phase plan view, the Plan context filter and the 100rem page width with 90ch running text"
+    - phase: "04-pfq-writes-background-and-approach"
+      status: "green"
+      summary: "mandatory Background and Approach (with phase roadmap) in the batch context format, plus warn-only context-overview and context-roadmap lint checks"
+    - phase: "05-docs-and-release-0-52-0"
+      status: "green"
+      summary: "documented the batch overview, the Overview tab, the compact phase plan view and the renderer changes in README, usage guide, design notes and the plugin CLAUDE.md, and set the version to 0.52.0"
+- batchNumber: 70
+  batch: 070-2026-11-30-tester-agent-worker-models-and-effort-per-role
+  branch: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
+  base: cfq/069-2026-11-30-inbox-claude-md-path-pytest-gate-and-skill-budget
+  started: 2026-11-30
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-settings-worker-tester-explore-proofread"
+      status: "green"
+      summary: "Seven settings (workerModels, workerEffort, testerModel, testerEffort, exploreEffort, exploreEffortComplex, planProofRead) added to SCHEMA, the models/planning menu groups, the settings reference table, and test_05k_worker_tester_explore_settings."
+    - phase: "02-preflights-carry-new-settings"
+      status: "green"
+      summary: "Carried workerModels, exploreEffort, exploreEffortComplex and planProofRead into planningPolicy, and workerModels, workerEffort, testerModel, testerEffort, exploreEffort and exploreEffortComplex into the ifq policy with the orchestratorModels fallback; added two tests and updated the docs key lists."
+    - phase: "03-worker-model-and-effort-from-worker-models"
+      status: "green"
+      summary: "worker brief resolves default, allowed and escalation models from workerModels (falling back to implModels) and passes effort and exploreEfforts, with parse_phase_body returning effort and reason"
+    - phase: "04-lint-model-section-and-plan-hygiene"
+      status: "green"
+      summary: "cfq_lint reads workerModels (implModels fallback) and checks the Model reason and effort; warn-only haiku-size, placeholder and out-of-scope-missing checks; phase template gains ## Out of Scope; tests for each new check"
+    - phase: "05-phase-rules-sonnet-default-haiku-where-it-fits"
+      status: "green"
+      summary: "rewrote phase-quality.md rule 8, added rules 11 and 12 with matching frame text, and pointed plan-for-queue at planningPolicy.workerModels"
+    - phase: "06-pass-model-and-effort-on-every-spawn"
+      status: "green"
+      summary: "every sub-agent spawn instruction (Explore, phase worker, audit agent) names its model and the configured effort"
+    - phase: "07-proofread-cheaper-model-phases"
+      status: "green"
+      summary: "a cfq-plan-proofreader agent that the post-write audit spawns next to the audit agent for phases below the default worker, with a Proof-Read status line"
+    - phase: "08-worker-hands-over-staged-phase"
+      status: "green"
+      summary: "deferred commit mode in cfq_worker.py: brief --defer-commit, report --message-file handover, verdict TEST while it is pending, and the new worker commit verb that commits only an unchanged staged tree"
+    - phase: "09-tester-brief-report-verdict"
+      status: "green"
+      summary: "scripts/cfq_tester.py with the brief, report and verdict verbs, its tests and the bin/cfq tester noun"
+    - phase: "10-run-tester-before-orchestrator-commit"
+      status: "green"
+      summary: "new cfq-phase-tester agent, deferred commit mode and a tester-findings section in the phase worker, and section 3a Tester in the orchestrator reference"
+    - phase: "11-tester-and-proofread-cost-layers"
+      status: "green"
+      summary: "tester and proofread become their own telemetry layers in cfq_telemetry.py and cfq_report.py (layer names, resolver, build_layers loop, schema-1 shims, summary output order with tester) and the layer tests in test_telemetry.py, test_report.py and test_portal.py cover them, including a new tester/proofread scenario and test"
+    - phase: "12-portal-data-compare-by-worker-model"
+      status: "green"
+      summary: "worker_model_comparison() in cfq_lib/flags.py, its workerModels key in queue.js written by sync(), and the attempt tester carry-through in attempt_payload(), with tests and viewer fixtures"
+    - phase: "13-viewer-worker-model-panel-and-layer-labels"
+      status: "green"
+      summary: "A Worker models panel (renderModels, registered as the models panel at order 30) on the Trends tab with a legend and a numbers table per worker model family; tester and proof-reader layer labels in the batch-cost.js label tables and output-bar parts, with their tints in style.css; tests extended for the panel, its empty state and the new labels"
+    - phase: "14-docs-and-release-0-51-0"
+      status: "green"
+      summary: "documented the tester step, worker-model and effort settings, proof-reading and six cost layers in the user docs and design notes and set version 0.51.0, with the CLAUDE.md edit left for the user"
+- batchNumber: 69
+  batch: 069-2026-11-30-inbox-claude-md-path-pytest-gate-and-skill-budget
+  branch: cfq/069-2026-11-30-inbox-claude-md-path-pytest-gate-and-skill-budget
+  base: cfq/068-2026-11-30-session-tool-probe-and-file-based-worker-reports
+  started: 2026-11-30
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-drop-the-pytest-requirement"
+      status: "green"
+      summary: "Removed the requiredTools key (py:pytest) from the repository settings via cfq settings unset, and replaced the pytest paragraph in claude/plugins/cfq/CLAUDE.md with a note that the suite is stdlib unittest and CI installs pytest."
+    - phase: "02-document-the-left-out-claude-md-path"
+      status: "green"
+      summary: "documented the path for a left-out CLAUDE.md edit in the worker definition, the orchestrator reference, the README and the design notes"
+    - phase: "03-slim-the-planning-skill"
+      status: "green"
+      summary: "moved the rare-path instructions of the planning skill into reference files, bringing SKILL.md to 14393 characters as loaded"
+    - phase: "04-add-the-worker-row-and-release-0-50-0"
+      status: "green"
+      summary: "Added the `worker` row to the README command reference table after the `trash` row and bumped cfq's plugin version from 0.49.0 to 0.50.0."
+- batchNumber: 68
+  batch: 068-2026-11-30-session-tool-probe-and-file-based-worker-reports
+  branch: cfq/068-2026-11-30-session-tool-probe-and-file-based-worker-reports
+  base: cfq/067-2026-11-24-remove-dead-code-and-one-time-migrations
+  started: 2026-11-30
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-probe-required-python-modules-in-the-session-shell"
+      status: "green"
+      summary: "a probe command, returned by both preflights for lists with a py: entry, that checks requiredTools with the session shell's python3 and names the interpreter"
+    - phase: "02-deliver-the-worker-report-through-a-file"
+      status: "green"
+      summary: "added `worker report`, `worker verdict --from-file`, the commands `workerReport` and `phaseReopen`, and removal of a stale stored report by `worker brief`"
+    - phase: "03-require-evidence-for-skipped-checks"
+      status: "green"
+      summary: "strict green reports are refused when a skipped check lacks attempted or reason, skippedChecks lists check, attempted and reason, and report summary counts planned and skipped checks"
+    - phase: "04-teach-worker-and-orchestrator-the-new-report-rules"
+      status: "green"
+      summary: "worker, orchestrator, planner and batch-end texts describe the run-first check rule, skip evidence, the stored report, follow-up reopening and the Checks closing field"
+    - phase: "05-document-the-changes-and-release-0-49-0"
+      status: "green"
+      summary: "documented the session-shell tool check and the file-based worker report in README, configuration, design notes and setting descriptions, and set version 0.49.0 (the plugin CLAUDE.md edit is left out)"
 - batchNumber: 67
   batch: 067-2026-11-24-remove-dead-code-and-one-time-migrations
   branch: cfq/067-2026-11-24-remove-dead-code-and-one-time-migrations

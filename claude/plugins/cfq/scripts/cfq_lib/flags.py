@@ -85,6 +85,84 @@ def baselines(points):
     return result
 
 
+WORKER_AGENT = "cfq:cfq-phase-worker"
+MODEL_FAMILIES = ("haiku", "sonnet", "opus", "fable")
+
+
+def _model_family(model):
+    return next((f for f in MODEL_FAMILIES if f in model), "other")
+
+
+def _worker_family(agent):
+    """The family of the model that produced most of one worker agent's output."""
+    by_model = agent.get("byModel") or {}
+    if not by_model:
+        return "other"
+    top = max(by_model, key=lambda m: (by_model[m] or {}).get("output", 0))
+    return _model_family(top)
+
+
+def _worker_run(p):
+    """One phase as `worker_model_comparison` counts it, or `None` when it does not count."""
+    attempts = p.get("attempts") or []
+    if p.get("state") != "done" or not attempts or attempts[-1].get("status") != "green":
+        return None
+    costs = [a.get("cost") or {} for a in attempts]
+    workers = [
+        _worker_family(ag) for c in costs for ag in (c.get("agents") or []) if ag.get("type") == WORKER_AGENT
+    ]
+    if not workers:
+        return None
+    totals = [c.get("total") or {} for c in costs]
+    tester = attempts[-1].get("tester")
+    return {
+        "family": workers[0],
+        "first": len(attempts) == 1 and len(workers) == 1,
+        "escalated": any(f != workers[0] for f in workers[1:]),
+        "turns": sum(t.get("turns", 0) for t in totals),
+        "output": sum(t.get("output", 0) for t in totals),
+        "billable": sum(t.get("input", 0) + t.get("cache_creation", 0) for t in totals),
+        "checked": isinstance(tester, dict),
+        "found": isinstance(tester, dict) and (tester.get("rounds") or 0) > 0,
+    }
+
+
+def _group_summary(runs):
+    n = len(runs)
+    checked = [r for r in runs if r["checked"]]
+    return {
+        "phases": n,
+        "firstAttemptGreen": round(sum(r["first"] for r in runs) / n, 2),
+        "escalated": round(sum(r["escalated"] for r in runs) / n, 2),
+        "testerChecked": len(checked),
+        "testerFound": round(sum(r["found"] for r in checked) / len(checked), 2) if checked else None,
+        "turnsMedian": statistics.median(r["turns"] for r in runs),
+        "outputMedian": statistics.median(r["output"] for r in runs),
+        "billableMedian": statistics.median(r["billable"] for r in runs),
+    }
+
+
+def worker_model_comparison(batches):
+    """`{family: {phases, firstAttemptGreen, escalated, testerChecked, testerFound, turnsMedian,
+    outputMedian, billableMedian}}` over the finished phases that ran a phase worker.
+
+    Family: the first of haiku, sonnet, opus, fable contained in the model name, else `other`. A
+    worker agent's model: the `byModel` key with the largest `output`. A phase counts when its state
+    is `done`, its last attempt is `green` and a `cfq:cfq-phase-worker` ran in any attempt; its group
+    is the family of the first worker, the planned model. First-attempt green: one attempt and one
+    worker. Escalated: a later worker of another family. `testerChecked` counts phases whose last
+    attempt has a dict `tester`; `testerFound` is the share of those with `tester.rounds > 0`, `None`
+    when none is checked. Medians run over the per-phase sums of every attempt's `cost.total`:
+    turns, output, and billable = input + cache_creation. Ratios are rounded to two places."""
+    groups = {}
+    for b in batches:
+        for p in b.get("phases") or []:
+            run = _worker_run(p)
+            if run is not None:
+                groups.setdefault(run["family"], []).append(run)
+    return {family: _group_summary(runs) for family, runs in sorted(groups.items())}
+
+
 def _flag(level, code, text, phase):
     return {"level": level, "code": code, "text": text, "phase": phase}
 

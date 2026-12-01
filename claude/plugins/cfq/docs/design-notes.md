@@ -894,3 +894,80 @@ finished one-time step or had no caller. Claude Code still exports the `env` blo
 environment, so a `CFQ_*` variable set there keeps working and is reported as `env:process`.
 `migrate_width()` stays because `batch allocate` needs it; only the CLI verb is gone.
 `tools/once_migrate_status.py` stays until both machines are confirmed migrated.
+
+## cfq: why Python modules are probed in the session shell
+
+`bin/cfq` runs its own interpreter, while the workers call `python3` in the session's shell, where an
+alias or a virtualenv can point somewhere else. A `py:` entry checked inside cfq could report a module
+as present that the workers cannot import, or the reverse. With a `py:` entry the preflight therefore
+returns a command, the session runs it in its own shell, and the status line names the interpreter
+that answered. The command carries no string from the settings and imports no listed module. Rejected:
+only naming the interpreter in the status line, which leaves the check wrong, and passing an
+interpreter path into the preflight, because the preflight injected when a command loads cannot be
+relied on to resolve `python3` like the session shell.
+
+## cfq: why the worker report goes through a file
+
+A resumed sub-agent cannot hand back a report a second time, so the orchestrator never received the
+result of a follow-up. The worker now stores the report as `.worker-report.json` in the batch
+directory (`worker report`) and the orchestrator reads it there (`worker verdict --from-file`), which
+works for a resumed worker as for a fresh one. The returned message stays as the fallback, and
+`strictWorkerReport` off uses it alone. Rejected: spawning a fresh worker for every follow-up, which
+reads everything again.
+
+## ifq: why a left-out `CLAUDE.md` edit goes to the user
+
+A worker receives its task as an agent message, and its harness may refuse to treat that as
+permission to change a `CLAUDE.md`. Workers usually may, so the path only starts when one refuses:
+the worker reports the exact text, the user approves it in the orchestrator session, and that
+session applies it. Rejected: running every phase that touches `CLAUDE.md` in the orchestrator
+session, which costs its context on most documentation phases; a separate planner phase for such
+edits, which adds rules to the planner and the loop; and telling the worker that the released plan
+authorizes the edit, which argues around a harness rule.
+
+## pfq: why the security check runs without a forge binary
+
+`security.available` only says whether `gh` or `tea` is on `PATH`. Without one the forge side of
+the check comes back empty, while a `package.json` repository still gets a local `npm audit`, so
+the check runs either way.
+
+## ifq: why a tester agent checks the staged tree before the commit
+
+A false green is the expensive failure: it is committed, pushed and built upon before anyone notices.
+A detected one is cheap, a fix round in the worker that still holds the context. The user chose an
+agent over a script that re-runs the checks, because only an agent can also match each planned step
+against the diff. The check runs before the commit, so a finding leaves no commit to revert and the
+history stays clean. The tester has a shell, so cfq compares `git write-tree` with the tree the
+worker handed over; a tester that changes the index counts as a tester failure, and its verdict is
+not used.
+
+## ifq: why Sonnet stays the default worker
+
+Planning Haiku for the phases that fit it is enough to collect a comparison. The user keeps Haiku off
+the default until that comparison holds about 20 Haiku phases. `workerModels ["haiku", "sonnet"]`
+switches the default, with no code change, and `["sonnet"]` plans no Haiku phase at all. This
+replaces the earlier decision to try Haiku first.
+
+## pfq: why proof-reading rides the post-write audit barrier
+
+The post-write audit already waits for a background agent before the batch is released, so the
+proof-reader is spawned beside it and needs no marker or wait of its own. It has its own agent type,
+`cfq:cfq-plan-proofreader`, so its cost is a layer of its own and can be weighed against what it
+finds. Only phases below the default worker are read, because those are the plans a weaker model has
+to follow literally.
+
+## cfq: why the worker-model comparison counts tokens, not dollars
+
+The user chose tokens and turns for the comparison between worker models. That matches why cost has no
+price table: a rate table would go stale. The portal puts first-attempt greens, escalations and tester
+findings next to the token medians, so a cheaper model that needs more attempts shows as such.
+
+## pfq: why the readable plan is a batch overview, not prose phase files
+
+Decided on 2026-12-01. Phase files stay work orders. Prose phase files would cost expensive planner
+output for every phase and be less exact for a cheaper worker. The readable layer is an overview
+written once per batch: Background, Approach and a roadmap, together with the Goal about 150-350
+words, roughly 3-5 % more planner output. It lives in `.batch-context.md` by the user's choice,
+accepting a small extra input per worker phase in exchange for the worker seeing the why. The report
+opens on it when present.
+

@@ -15,7 +15,7 @@ import { fakeDoc, fakeRoot, byClass, collectText, loadPortal } from "./helpers.m
 const DIR = process.env.CFQ_PORTAL_DIR;
 const GLOBAL_DIR = process.env.CFQ_PORTAL_GLOBAL_DIR;
 const CFQ = loadPortal();
-const BATCH_TABS = ["phases", "cost", "context", "notes", "closing"];
+const BATCH_TABS = ["overview", "phases", "cost", "context", "notes", "closing"];
 
 function loaderFor(dir, failures) {
   return async function load(p) {
@@ -75,7 +75,10 @@ async function walkRepo(dir, prefix, onlyOneBatch) {
     const titles = batch ? batch.phases.map((p) => p.title) : [];
     await walk(`${base}batch/${row.name}`, load, failures, titles);
     if (onlyOneBatch) continue;
-    for (const tab of BATCH_TABS) await walk(`${base}batch/${row.name}/${tab}`, load, failures);
+    for (const tab of BATCH_TABS) {
+      const want = tab === "overview" && batch && batch.context && batch.context.background ? ["Background"] : [];
+      await walk(`${base}batch/${row.name}/${tab}`, load, failures, want);
+    }
     for (const ph of batch ? batch.phases : []) {
       await walk(`${base}batch/${row.name}/phase/${ph.slug}`, load, failures);
     }

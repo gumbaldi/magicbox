@@ -272,19 +272,21 @@ not a mood — cheap model to locate, expensive to judge; read
 `bin/cfq settings get` call here:
 
 - **Code search, always delegated.** The implementing session never searches files itself.
-  Before the first edit, one Explore subagent on `implExploreModel` returns, for each step of the
-  phase's `## Changes`, the absolute file path and line range to edit, plus any callers or
-  existing patterns a step asks for. Format: one line per hit, `<path>:<start>-<end> — <what is
-  there>`, at most one quoted source line per hit, no file dumps. The implementing session then
+  Before the first edit, one Explore subagent on `implExploreModel` (`effort: policy.exploreEffort`)
+  returns, for each step of the phase's `## Changes`, the absolute file path and line range to edit,
+  plus any callers or existing patterns a step asks for. Format: one line per hit,
+  `<path>:<start>-<end> — <what is there>`, at most one quoted source line per hit, no file dumps.
+  The implementing session then
   reads the phase file and only those ranges (`Read` with `offset`/`limit`), never whole files to
   orient itself. The one search it may run itself: a single `grep -n` for an anchor the phase file
   names literally, when the phase touches one file apart from its tests. A question that comes up
   later goes to another Explore call, not to ad-hoc `grep`/`find` or a whole-file read; a question
   that needs judgement (compare two implementations, establish that something is absent) goes to
-  `implExploreModelComplex`, per `explore-escalation.md`. Implementation, tests and documentation
-  are never delegated.
+  `implExploreModelComplex` (`effort: policy.exploreEffortComplex`), per `explore-escalation.md`.
+  Implementation, tests and documentation are never delegated.
 - **Verification output filtering, green case only.** Running the phase's verification command
-  (tests, build, lint) can itself be delegated to an `implExploreModel` subagent when the raw output
+  (tests, build, lint) can itself be delegated to an `implExploreModel` subagent
+  (`effort: policy.exploreEffort`) when the raw output
   would be long — it runs the command and reports back pass/fail plus which command ran, nothing
   more. This is a locate-shaped task (pass/fail, which command), so it always stays on the cheap
   model even where the pre-implementation research above escalated.

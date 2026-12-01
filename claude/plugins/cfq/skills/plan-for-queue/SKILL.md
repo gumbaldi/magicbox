@@ -36,7 +36,7 @@ Status lines, not prose — read `${CLAUDE_PLUGIN_ROOT}/references/output-format
 
 Runs before anything else. A "Plan mode is active" reminder is present in context → call
 `ExitPlanMode` now, naming what this session is about to write ("interview and park plan files for
-`<repo>`") — this skill writes batch and phase files in **Park**, so it cannot run under Plan Mode.
+`<repo>`").
 The context carries a JSON object with `"injected": true` and `status` `OK` or `NO_REPO` (the
 `/pfq` command ran the preflight while loading) → that object is the preflight result, never
 repeat the call, and remember the path as `injected`. `INJECTION_OFF`, `PREFLIGHT_ERROR` or no
@@ -46,15 +46,12 @@ object → remember `fallback` and run the preflight once for the whole session:
 ```
 `status: "NO_REPO"` → report and end. Otherwise this result covers every later step too — never
 re-derive or re-run `bin/cfq settings`/`scan`/`registry`/`maintenance`/`note` for anything it
-already carries — its own `note import`/`note list --overview`/`note list --detail` calls already
-produced `inbox.count`/`.imported`/`.overview`/`.detail`.
+already carries.
 
 ## Step 2 — Inbox
 
-`inbox.pendingImport` above `0` → run `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" note import "<repo-root>"`,
-then `note list "<repo-root>" --overview` and `--detail` again, and print those instead of the
-injected `inbox.overview`/`inbox.detail` (the entries must live in `plan/` before one can be chosen
-for `--from-plan`).
+`inbox.pendingImport` above `0` → follow **Pending Import** in
+`${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md` before printing anything.
 
 Print `Inbox` as returned, then `inbox.overview` verbatim right after it — always, with or without
 arguments, zero entries included (`INBOX  empty`). Arguments were passed with the invocation → don't open the inbox question regardless of
@@ -63,19 +60,17 @@ Question**). When those arguments refer to or ask about inbox entries, print `in
 after `inbox.overview` first. No
 arguments and `inbox.count == 0` → nothing further here. No arguments and `inbox.count > 0` → read
 `${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md` and follow it. `queue.awaitingAudit` non-empty and
-no arguments → print one line naming the batch, read `${CLAUDE_PLUGIN_ROOT}/references/plan-self-critique.md` first and resume
-its audit per **The Post-Write Audit** (start, agent, wait, done), then continue at **Maintenance**. No question.
+no arguments → follow **Resuming an Interrupted Audit** in `${CLAUDE_PLUGIN_ROOT}/references/plan-self-critique.md`.
 
 ## Step 3 — Start Block
 
-Print the `INTERVIEW` header on entering — the preflight already ran at **Preflight**, no new call.
+Print the `INTERVIEW` header on entering.
 `setup.globalDone` is `false` → read `${CLAUDE_PLUGIN_ROOT}/references/setup-wizard.md` and run its
 **Global Part** now, first in this step.
 
-**Model Gate**: print `Model Gate` as returned — the preflight's own `statusLines` entry already
-resolved whether `allowAnyModel` skips the check, or which list applies. The match itself still
-needs the running model's name (system prompt, not the preflight): substring it against
-`planModels`, like `ifq`'s gate. No match → add one more warning naming the model and the list, and
+**Model Gate**: print `Model Gate` as returned (`allowAnyModel` already applied). The match needs
+the running model's name (system prompt, not the preflight): substring it against `planModels`, like
+`ifq`'s gate. No match → add one more warning naming the model and the list, and
 continue regardless — this never blocks, unlike `ifq`.
 
 `repo.known` is `false` → read `${CLAUDE_PLUGIN_ROOT}/references/setup-wizard.md` and run its **Repo
@@ -84,7 +79,9 @@ is `true` → print `Config  ➖ known repo` instead, without reading that secti
 
 **Plugin Boundaries**: `planningPolicy.planBlockedPlugins` (no new call) — used neither directly
 nor indirectly, nor recommended in this session's phase files, from research onward. Print
-`Plugin Boundaries` as returned, then the `Required Tools` line as returned when the preflight carries one; it never blocks.
+`Plugin Boundaries` as returned. `Required Tools` never blocks: `requiredTools.probe` non-null →
+run it unchanged, as its own Bash call (not via `bin/cfq`), and print its `statusLines` entry
+(non-zero exit or unreadable output → check failed); else print the preflight's line, if any.
 
 Then ask everything that belongs before research starts in one `AskUserQuestion` call, every time —
 never skip, never infer. On an unknown repo the repo setup wizard's own area/value questions
@@ -136,11 +133,10 @@ without a question; print `Queue Check` there.
 Once nothing is left open, ask once more before writing any plans: "Before I write the plans: is
 there anything else we should discuss? Something I misunderstood, an edge case, a constraint?"
 (one `AskUserQuestion`; when autonomous decisions are listed (`interaction-policy.md`'s **Active
-Interview Duty**), the list is in the question text). The question text also lists, with title and
-date, the inbox entries the plan covers ("covered — moved to `plan/done/` when parked") and, apart,
-the ones it may cover ("possibly covered", consumed only when the user confirms); rules in
-`${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md`'s **Entries Covered by the Plan**. The user strikes
-or adds entries in the answer. Proceed once nothing else is open; if something comes up, ask again.
+Interview Duty**), the list is in the question text).
+With inbox entries present, the question text also lists the ones the plan covers or may
+cover, per **Entries Covered by the Plan** in `${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md`.
+Proceed once nothing else is open; if something comes up, ask again.
 
 ## Step 8 — Language and Cut Phases
 
@@ -157,10 +153,9 @@ follow `language.md`. Print `Language`. Propose a
 split — one phase = one self-testable, individually committable unit — as a status update (phase
 list + S/M/L sizes); no dedicated confirmation question gates the write, that gate is
 **Self-Critique of the Phase Cut**. Follow `phase-quality.md` (and `phase-template.md` as the
-phase-file skeleton), always, before writing any phase's Changes and Verification text — it also steers the
-Size letter (rule 5). For each phase, estimate **Size** `S`/`M`/`L` and write the `## Size` heading
-— mechanics (letter placement, what parses it, the degrade-to-`M` fallback) in `phase-quality.md` rule 5. Per phase, decide the
-optional `## Model` heading per that file's rule 8, from `planningPolicy.implModels`. Print `Phases` once
+phase-file skeleton), always, before writing any phase's Changes and Verification text. For each phase, estimate **Size** `S`/`M`/`L` and write the `## Size` heading
+per `phase-quality.md` rule 5. Per phase, decide the
+optional `## Model` heading per that file's rule 8, from `planningPolicy.workerModels`. Print `Phases` once
 written — no phase file is written to disk yet, that's **Park**, after **Self-Critique of the
 Phase Cut**.
 
@@ -178,16 +173,10 @@ Entering this step closes `PLANNING` and opens `POSTCHECKS`.
 "${CLAUDE_PLUGIN_ROOT}/bin/cfq" planning open "<repo-root>" "<YYYY-MM-DD>" "<topic-slug>"
 ```
 (repo root: **Preflight**'s `repo.root`, no repeat `git rev-parse`) runs the security check
-whatever `security.available` says (a capability hint only: without a forge binary the forge side
-comes back empty, a `package.json` repo still gets a local `npm audit`), reserves the batch and
-stores the security snapshot. Read its JSON directly (no `jq`, no `/tmp` file) and print its
+whatever `security.available` says, reserves the batch and stores the security snapshot. Read its JSON directly (no `jq`, no `/tmp` file) and print its
 `statusLines` entry `Security` verbatim. `status` is not `OK` → surface `action`/`detail` and stop,
-nothing parked. `securityEntry.needed` true and `securityEntry.exists` false → write the `plan/`
-entry via `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" note plan "<repo-root>" "security-findings" - <<'EOF' … EOF`
-(body on stdin, never a temp file; counts per severity and the fixable advisories, plus either of
-two closings: when a phase of this batch names every fixable critical and high advisory, the body
-names that phase and says the entry can be closed once it lands, with no sentence saying a decision
-is open; otherwise the body says a decision is still open); otherwise write nothing. Never a
+nothing parked. `securityEntry.needed` true and `securityEntry.exists` false → follow
+`${CLAUDE_PLUGIN_ROOT}/references/plan-security-entry.md`; otherwise write nothing. Never a
 question, never a phase in this batch.
 
 Write `NN-<slug>.md` per phase into `batchDir` — all phase files in one response (anchors are looked up before that turn, not between the writes), mechanics in
@@ -202,7 +191,7 @@ follow `batch-context.md` (read in Group B). Then `"${CLAUDE_PLUGIN_ROOT}/bin/cf
 
 ## Step 11 — Post-Write Audit
 
-Follow **The Post-Write Audit** of the self-critique reference (already read in Group B, do not read it again). Print `Phase Audit`: `✅` with the count and `no findings`, or `⚠️` per correction as a `   └ ` sub-line.
+Follow **The Post-Write Audit** of the self-critique reference. Print `Phase Audit`: `✅` with the count and `no findings`, or `⚠️` per correction as a `   └ ` sub-line, then `Proof-Read` the same way (`➖` when it did not run).
 
 ## Step 12 — Maintenance
 
@@ -225,6 +214,4 @@ corrections of one run in one response; several `Edit` calls on one file are app
 stop.
 
 Then the `RESULT · plan-for-queue` block — field list in
-`plan-park.md`'s **Final Report Fields** (read in Group B). A correction asked for
-after the report is made in the plan files, then `bin/cfq park` if a phase file was added, renamed
-or removed, then `planning close` again (idempotent).
+`plan-park.md`'s **Final Report Fields** (read in Group B).

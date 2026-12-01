@@ -7,6 +7,7 @@ Python in batch `017` phase 09 (see batch `014` phase 02 for the shadowing patte
 
 import json
 import os
+import shlex
 import shutil
 import sys
 import time
@@ -222,6 +223,25 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
             msg=f"missing reporting object: {out}",
         )
 
+    def test_policy_carries_worker_tester_and_effort_keys(self):
+        repo = self._setup_repo("worker-policy")
+        batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
+        batch.mkdir(parents=True)
+        (batch / "01-a.md").write_text("# T\n\n## Size\n\nS\n")
+
+        out = self.json_out(self._run_pf(str(repo)))
+        policy = out["policy"]
+        self.assertEqual(policy["workerModels"], ["sonnet", "haiku"], msg=f"policy = {policy}")
+        self.assertEqual(policy["workerEffort"], "high", msg=f"policy = {policy}")
+        self.assertEqual(policy["testerModel"], "haiku", msg=f"policy = {policy}")
+        self.assertEqual(policy["testerEffort"], "high", msg=f"policy = {policy}")
+        self.assertEqual(policy["exploreEffort"], "medium", msg=f"policy = {policy}")
+        self.assertEqual(policy["exploreEffortComplex"], "high", msg=f"policy = {policy}")
+
+        self._cfq_set("--repo", str(repo), "testerModel", "off")
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["testerModel"], "off", msg=f"policy = {out['policy']}")
+
     def test_use_ponytail_audit_not_in_policy(self):
         repo = self._setup_repo("ponytail-policy")
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
@@ -270,12 +290,13 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
     def test_required_tools_unset_gives_no_line_and_empty_lists(self):
         repo = self._tools_repo("tools-unset")
         out = self.json_out(self._run_pf(str(repo)))
-        self.assertEqual(out["requiredTools"], {"entries": [], "missing": []})
+        unset = {"entries": [], "missing": [], "probe": None}
+        self.assertEqual(out["requiredTools"], unset)
         self.assertNotIn("Required Tools", [e["label"] for e in out["statusLines"]])
 
         empty = self.json_out(self._run_pf(str(self._setup_repo("tools-unset-empty"))))
         self.assertEqual(empty["status"], "NO_BATCH")
-        self.assertEqual(empty["requiredTools"], {"entries": [], "missing": []})
+        self.assertEqual(empty["requiredTools"], unset)
 
     HOOK = "echo checked"
 
@@ -317,7 +338,7 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
 
     def test_commit_hook_line_is_on_the_empty_result_with_required_tools(self):
         repo = self._hook_repo("hook-empty", with_batch=False)
-        env = {"CFQ_REQUIRED_TOOLS": "py:json"}
+        env = {"CFQ_REQUIRED_TOOLS": "sh"}
         out = self.json_out(self._run_pf(str(repo), env=env))
         self.assertEqual(out["status"], "NO_BATCH")
         labels = [e["label"] for e in out["statusLines"]]
@@ -333,26 +354,40 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
 
     def test_required_tools_present_gives_done_line_after_plugin_boundaries(self):
         repo = self._tools_repo("tools-present")
-        out = self.json_out(self._run_pf(str(repo), env={"CFQ_REQUIRED_TOOLS": "py:json"}))
+        out = self.json_out(self._run_pf(str(repo), env={"CFQ_REQUIRED_TOOLS": "sh"}))
         labels = [e["label"] for e in out["statusLines"]]
         self.assertEqual(labels.index("Required Tools"), labels.index("Plugin Boundaries") + 1)
         entry = out["statusLines"][labels.index("Required Tools")]
         self.assertEqual((entry["icon"], entry["detail"]), ("done", "1 present"))
-        self.assertEqual(out["requiredTools"], {"entries": ["py:json"], "missing": []})
+        self.assertEqual(out["requiredTools"], {"entries": ["sh"], "missing": [], "probe": None})
 
     def test_required_tools_missing_gives_fail_line_on_every_path(self):
-        env = {"CFQ_REQUIRED_TOOLS": "py:json,py:cfq_no_such_module"}
+        env = {"CFQ_REQUIRED_TOOLS": "sh,cfq-no-such-tool"}
         for out in (
             self.json_out(self._run_pf(str(self._tools_repo("tools-missing")), env=env)),
             self.json_out(self._run_pf(str(self._setup_repo("tools-missing-empty")), env=env)),
         ):
-            self.assertEqual(out["requiredTools"]["missing"], ["py:cfq_no_such_module"])
+            self.assertEqual(out["requiredTools"]["missing"], ["cfq-no-such-tool"])
+            self.assertIsNone(out["requiredTools"]["probe"])
             entry = next(e for e in out["statusLines"] if e["label"] == "Required Tools")
             self.assertEqual(entry["icon"], "fail")
             self.assertEqual(
                 entry["detail"],
-                "missing: py:cfq_no_such_module · install them, then re-run /ifq",
+                "missing: cfq-no-such-tool · install them, then re-run /ifq",
             )
+
+    def test_required_tools_with_python_entry_hands_over_a_probe_on_every_path(self):
+        env = {"CFQ_REQUIRED_TOOLS": "py:json,py:cfq_no_such_module"}
+        for repo in (self._tools_repo("tools-probe"), self._setup_repo("tools-probe-empty")):
+            out = self.json_out(self._run_pf(str(repo), env=env))
+            required = out["requiredTools"]
+            self.assertEqual(required["entries"], ["py:json", "py:cfq_no_such_module"])
+            self.assertEqual(required["missing"], [])
+            self.assertEqual(
+                shlex.split(required["probe"]),
+                ["python3", str(self.scripts_copy / "cfq_lib" / "tools.py"), "ifq", str(repo)],
+            )
+            self.assertNotIn("Required Tools", [e["label"] for e in out["statusLines"]])
 
     def test_orchestrator_policy_present_and_true_by_default(self):
         repo = self._setup_repo("orch-default")
@@ -1375,7 +1410,12 @@ x
 1. x
 ## Verification
 `bash tests/foo.sh` must exit 0
-"""
+""" + "\n## Out of Scope\n\n- Nothing else.\n"
+
+    OVERVIEW_CONTEXT = (
+        "# Batch Context\n\n## Goal\nDoes a thing.\n"
+        "## Background\nA reason.\n\n## Approach\nA way.\n\n- 01 — x\n"
+    )
 
     def test_lint_clean_batch_routine(self):
         repo = self._setup_repo("lint-clean")
@@ -1384,7 +1424,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
 
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(out["status"], "OK", msg=f"status = {out}")
@@ -1410,7 +1450,7 @@ x
 ## Changes
 1. x
 """)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
 
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(
@@ -1432,7 +1472,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\n")
 
         out = self.json_out(self._run_pf(str(repo)))
@@ -1459,7 +1499,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\nalso-missing\n")
 
         out = self.json_out(self._run_pf(str(repo)))
@@ -1490,8 +1530,11 @@ x
 - `{target}` (ändern)
 ## Changes
 1. x
+## Out of Scope
+
+- Nothing else.
 """)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\n")
 
         out = self.json_out(self._run_pf(str(repo)))
