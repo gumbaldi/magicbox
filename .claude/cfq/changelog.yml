@@ -1,3 +1,9 @@
+- batchNumber: 71
+  batch: 071-2026-12-01-readable-plans-and-report-layout
+  branch: cfq/071-2026-12-01-readable-plans-and-report-layout
+  base: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
+  started: 2026-12-01
+  status: in-progress
 - batchNumber: 70
   batch: 070-2026-11-30-tester-agent-worker-models-and-effort-per-role
   branch: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
