@@ -385,11 +385,15 @@ for batch status/open/done/blocked/planning rather than re-deriving it, and
 `cfq_report.phase_layer_sums()` (six-layer cost split, per-model split included) for every cost
 total it writes; `merged` comes from Git: whether the batch's branch, or its last recorded commit, is reachable
 from the default branch, two Git calls per `sync`. The Markdown subset renderer (`cfq_lib/markdown.py`: headings, lists nested
-up to three levels, paragraphs, fenced and indented code blocks, block quotes, pipe tables, `---`
-rules, `check:` lines, `**bold**`/`*emphasis*`/`` `code` ``; no links) produces the `…Html` fields,
+up to three levels that stay open across blank lines, `<ol start="N">` for an ordered list that
+does not start at 1, paragraphs, fenced code blocks (also inside list items) and indented code
+blocks, block quotes, pipe tables, `---` rules, `check:` lines,
+`**bold**`/`*emphasis*`/`` `code` ``; no links) produces the `…Html` fields,
 the only values the viewer inserts as HTML — every other value reaches the DOM through
 `textContent`. It is used by `cfq_portal.py` alone; `cfq_report.py`'s old Overview renderer was
-deleted as dead code (batch 047 phase 03).
+deleted as dead code (batch 047 phase 03). Each phase payload carries its plan file split into parts
+as `plan` (`summaryHtml`, `model`, `dependenciesHtml`, `files`, `sections`; `null` without a phase
+file) next to the whole-file `planHtml`, which the viewer renders for data that has no `plan`.
 
 `cfq_lib/flags.py` derives the portal's flags (`warn`/`info`, thresholds as module constants, not
 settings) and the per-size baselines and calibration points in `queue.js` as pure functions over the
@@ -428,7 +432,8 @@ of editing earlier files; `charts.js` draws the inline-SVG charts and `overview-
 registers three `overviewPanel`s shown on the Trends tab — cost per batch, size calibration and
 `models`, the worker-model table read from `queue.js`'s `workerModels`; `batch.js` draws the batch page
 — header, tab bar, phase table with per-phase detail — and registers its own `batchTab`/`phaseTab`
-items; `batch-cost.js`, `batch-notes.js` and `timeline.js` register the Cost tab and sub-tab, the
+items, among them the Overview tab, the default when the batch context has `background` or
+`approach` and the route names no phase; `batch-cost.js`, `batch-notes.js` and `timeline.js` register the Cost tab and sub-tab, the
 Notes and Closing tabs and the `batchPhasesTop` timeline; `entry.js` draws the todo-card/plan-entry
 page and `repos.js` the cross-repo index of a `reportDir` mirror). `tests/js/*.test.mjs` run under
 Node over a fake DOM (`tests/js/helpers.mjs`, which also holds the contract-shaped fixtures every

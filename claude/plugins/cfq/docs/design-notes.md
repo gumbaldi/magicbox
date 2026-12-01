@@ -961,3 +961,13 @@ to follow literally.
 The user chose tokens and turns for the comparison between worker models. That matches why cost has no
 price table: a rate table would go stale. The portal puts first-attempt greens, escalations and tester
 findings next to the token medians, so a cheaper model that needs more attempts shows as such.
+
+## pfq: why the readable plan is a batch overview, not prose phase files
+
+Decided on 2026-12-01. Phase files stay work orders. Prose phase files would cost expensive planner
+output for every phase and be less exact for a cheaper worker. The readable layer is an overview
+written once per batch: Background, Approach and a roadmap, together with the Goal about 150-350
+words, roughly 3-5 % more planner output. It lives in `.batch-context.md` by the user's choice,
+accepting a small extra input per worker phase in exchange for the worker seeing the why. The report
+opens on it when present.
+

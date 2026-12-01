@@ -59,7 +59,9 @@ clarifies open points, proposes a phase split, and parks numbered plan files. Ne
 It then shows the finished plan in detail (batch context, and per phase the context, files, change
 steps and verification) and releases the batch only after your go-ahead; the plan files are plain
 Markdown under `.claude/cfq/impl/<batch>/` and may be edited by hand. Each phase file follows the
-skeleton in `<plugin-root>/references/phase-template.md`.
+skeleton in `<plugin-root>/references/phase-template.md`. Besides its Goal, the batch context holds
+a **Background** (what exists today and what prompted the batch) and an **Approach** (the chosen way,
+the rejected alternative and a roadmap of the phases), written in plain prose for a human reader.
 
 ### `/ifq`
 
@@ -451,14 +453,18 @@ locale.
   turns and tokens), Todos, Plan inbox and Archive.
 - **Batch page** — a header with status, branch, merge state (read from Git: whether the batch's
   branch, or its last recorded commit, is reachable from the default branch), flags, a result band
-  and cards for the planning and implementation parts, then the tabs Phases, Cost, Plan context,
-  Notes and Closing. Phases holds a timeline and the phase table; opening a phase shows its result
-  (summary, verification, deviations, observations, errors), its plan, its cost per model and
-  layer, and its files with the diffstat. Cost splits a batch into planning and implementation,
+  and cards for the planning and implementation parts, then the tabs Overview, Phases, Cost, Plan
+  context, Notes and Closing. Overview shows the batch's Background and Approach beside the list of
+  phases and is the default when the batch has either; otherwise the page opens on Phases. Phases
+  holds a timeline and the phase table; opening a phase shows its result (summary, verification,
+  deviations, observations, errors), its plan, its cost per model and layer, and its files with the
+  diffstat. The plan view leads with the summary and labels for size, model and dependencies,
+  followed by the change steps, the affected files, the minor sections side by side and the context
+  folded as "Technical context". Cost splits a batch into planning and implementation,
   each by model, by agent and by layer (testers and proof-readers each have their own), with the
   by-phase table against the rolling size baseline.
-  Notes lists the `plan/` and `todo/` entries written during the work; Closing shows the `finish`
-  snapshot.
+  Plan context holds the other batch context sections; Notes lists the `plan/` and `todo/` entries
+  written during the work; Closing shows the `finish` snapshot.
 - **Entry page** — the full text of one todo card or plan entry, with the batch and phase it
   came from and, for a plan entry, the batch it was parked into.
 - **Cross-repo index** (with `reportDir`) — one row per mirrored repo with its running batches and
