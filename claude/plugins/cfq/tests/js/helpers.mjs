@@ -490,7 +490,23 @@ export function fixtureBatch(kind = "done") {
   // Output per phase is 6200 and 12400 (all attempts): 1.0x and 2.5x their size-S baseline.
   done.phases[0].baseline = { size: "S", outputMedian: 6200, turnsMedian: 75 };
   done.phases[1].baseline = { size: "S", outputMedian: 4960, turnsMedian: 75 };
+  if (kind === "rich") {
+    done.context = { ...done.context, background: "<p>Why we do it.</p>", approach: "<p>How.</p><ul><li>01 — First</li></ul>" };
+    done.phases.forEach((p) => { p.plan = richPlan(p.title); });
+  }
   return done;
+}
+
+// The structured plan of a phase in the `done` base, as `portal sync` splits a phase file.
+function richPlan(title) {
+  return {
+    summaryHtml: `<p>Summary of ${title}.</p>`,
+    model: { name: "haiku", effort: "medium", reason: "small edit" },
+    dependenciesHtml: "<p>None inside this batch.</p>",
+    files: [{ path: "/home/code/git/demo/scripts/a.py", note: "" }, { path: "scripts/b.py", note: "(new)" }],
+    sections: ["Context", "Changes", "Out of Scope", "Verification"]
+      .map((t) => ({ title: t, html: `<p>${t} of ${title}.</p>` })),
+  };
 }
 
 export function fixtureEntry(kind = "todo_open") {

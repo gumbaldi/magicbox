@@ -540,11 +540,87 @@
     var C = core();
     var editRow = phase.edit && C.fileEditControls(doc, phase.edit, { open: "Open folder", copy: "Copy path" });
     if (editRow) root.appendChild(editRow);
+    if (phase.plan) {
+      renderStructuredPlan(doc, root, ctx, phase);
+      return;
+    }
     if (!phase.planHtml) {
       root.appendChild(C.el(doc, "p", "No plan text recorded.", "empty"));
       return;
     }
     root.appendChild(C.html(doc, "div", phase.planHtml, "prose plan-text"));
+  }
+
+  // A titled block of pre-rendered Markdown (`markup` is one of the payload's `…Html` values).
+  function proseSection(doc, title, markup, className) {
+    var C = core();
+    var section = C.el(doc, "section", null, className);
+    section.appendChild(C.el(doc, "h3", title));
+    section.appendChild(C.html(doc, "div", markup, "prose"));
+    return section;
+  }
+
+  function planChips(doc, phase) {
+    var C = core();
+    var plan = phase.plan;
+    var chips = C.el(doc, "div", null, "plan-chips");
+    chips.appendChild(C.el(doc, "span", "Size " + (phase.size || "M"), "pill"));
+    var model = plan.model;
+    if (model && model.name) {
+      var chip = C.el(doc, "span", "Model " + model.name + (model.effort ? " · " + model.effort : ""), "pill");
+      if (model.reason) chip.setAttribute("title", model.reason);
+      chips.appendChild(chip);
+    }
+    if (plan.dependenciesHtml) {
+      var deps = C.el(doc, "span", null, "plan-deps");
+      deps.appendChild(C.el(doc, "span", "Depends on", "faint"));
+      deps.appendChild(C.html(doc, "span", plan.dependenciesHtml));
+      chips.appendChild(deps);
+    }
+    return chips;
+  }
+
+  function planFiles(doc, ctx, files) {
+    var C = core();
+    var section = C.el(doc, "section", null, "plan-part");
+    section.appendChild(C.el(doc, "h3", "Affected files"));
+    var list = C.el(doc, "ul", null, "plan-files");
+    files.forEach(function (file) {
+      var li = C.el(doc, "li");
+      var code = C.el(doc, "code", relPath(file.path, ctx.site && ctx.site.repo, []));
+      code.setAttribute("title", file.path);
+      li.appendChild(code);
+      if (file.note) li.appendChild(C.el(doc, "span", " " + file.note, "muted"));
+      list.appendChild(li);
+    });
+    section.appendChild(list);
+    return section;
+  }
+
+  function renderStructuredPlan(doc, root, ctx, phase) {
+    var C = core();
+    var plan = phase.plan;
+    var sections = plan.sections || [];
+    var titled = function (title) { return sections.filter(function (s) { return s.title === title; }); };
+
+    if (plan.summaryHtml) root.appendChild(C.html(doc, "div", plan.summaryHtml, "plan-summary prose"));
+    root.appendChild(planChips(doc, phase));
+    if (plan.model && plan.model.reason) root.appendChild(C.el(doc, "p", plan.model.reason, "plan-reason faint"));
+    titled("Changes").forEach(function (s) { root.appendChild(proseSection(doc, s.title, s.html, "plan-part")); });
+    if (plan.files && plan.files.length) root.appendChild(planFiles(doc, ctx, plan.files));
+
+    var rest = sections.filter(function (s) { return s.title !== "Changes" && s.title !== "Context"; });
+    if (rest.length) {
+      var aside = C.el(doc, "div", null, "plan-aside");
+      rest.forEach(function (s) { aside.appendChild(proseSection(doc, s.title, s.html, "plan-part")); });
+      root.appendChild(aside);
+    }
+    titled("Context").forEach(function (s) {
+      var details = C.el(doc, "details", null, "plan-context");
+      details.appendChild(C.el(doc, "summary", "Technical context"));
+      details.appendChild(C.html(doc, "div", s.html, "prose"));
+      root.appendChild(details);
+    });
   }
 
   var KIND_LABEL = { planned: "planned", unplanned: "unplanned", untouched: "untouched" };
@@ -752,21 +828,74 @@
     root.appendChild(scroll);
   }
 
+  // ---- Overview tab -----------------------------------------------------------------------------
+
+  var OVERVIEW_KEYS = ["background", "approach"];
+
+  function hasOverview(batch) {
+    var context = (batch && batch.context) || {};
+    return OVERVIEW_KEYS.some(function (k) { return !!context[k]; });
+  }
+
+  function overviewPhases(doc, ctx) {
+    var C = core();
+    var batch = ctx.batch;
+    var host = C.el(doc, "div", null, "overview-phases");
+    var phases = batch.phases || [];
+    if (!phases.length) {
+      host.appendChild(C.el(doc, "p", "No phases recorded.", "empty"));
+      return host;
+    }
+    host.appendChild(C.el(doc, "h3", "Phases"));
+    var list = C.el(doc, "ul", null, "overview-list");
+    phases.forEach(function (phase) {
+      var li = C.el(doc, "li", null, "overview-row");
+      var hasNum = phase.num !== undefined && phase.num !== null;
+      li.appendChild(C.el(doc, "span", hasNum ? phase.num : "–", "faint"));
+      var title = link(doc, "", C.href(ctx, "batch/" + batch.name + "/phase/" + phase.slug));
+      title.appendChild(C.inlineCode(doc, phase.title || phase.slug));
+      li.appendChild(title);
+      li.appendChild(C.el(doc, "span", phase.size || "–", "muted"));
+      li.appendChild(C.statusPill(doc, phase.state));
+      list.appendChild(li);
+    });
+    host.appendChild(list);
+    return host;
+  }
+
+  function renderOverviewTab(doc, root, ctx) {
+    var C = core();
+    var context = (ctx.batch && ctx.batch.context) || {};
+    if (!hasOverview(ctx.batch)) {
+      root.appendChild(C.el(doc, "p", "No overview written for this batch.", "empty"));
+      root.appendChild(overviewPhases(doc, ctx));
+      return;
+    }
+    var grid = C.el(doc, "div", null, "overview-grid");
+    var prose = C.el(doc, "div", null, "overview-prose");
+    OVERVIEW_KEYS.forEach(function (key) {
+      if (context[key]) prose.appendChild(proseSection(doc, capitalize(key), context[key], "context-section"));
+    });
+    grid.appendChild(prose);
+    grid.appendChild(overviewPhases(doc, ctx));
+    root.appendChild(grid);
+  }
+
   // ---- Plan context tab -------------------------------------------------------------------------
 
   function renderContextTab(doc, root, ctx) {
     var C = core();
     var context = (ctx.batch && ctx.batch.context) || {};
-    var keys = Object.keys(context).filter(function (k) { return k.toLowerCase() !== "goal" && context[k]; });
+    // The goal is in the page header, background and approach are the Overview tab.
+    var keys = Object.keys(context).filter(function (k) {
+      return ["goal"].concat(OVERVIEW_KEYS).indexOf(k.toLowerCase()) === -1 && context[k];
+    });
     if (!keys.length) {
       root.appendChild(C.el(doc, "p", "No batch context recorded.", "empty"));
       return;
     }
     keys.forEach(function (key) {
-      var section = C.el(doc, "section", null, "context-section");
-      section.appendChild(C.el(doc, "h3", capitalize(key)));
-      section.appendChild(C.html(doc, "div", context[key], "prose"));
-      root.appendChild(section);
+      root.appendChild(proseSection(doc, capitalize(key), context[key], "context-section"));
     });
   }
 
@@ -797,8 +926,10 @@
 
     var tabs = C.registered("batchTab");
     var wanted = ctx.route && ctx.route.tab;
-    var active = tabs.filter(function (t) { return t.id === wanted; })[0]
-      || tabs.filter(function (t) { return t.id === "phases"; })[0] || tabs[0];
+    var byId = function (id) { return tabs.filter(function (t) { return t.id === id; })[0]; };
+    // A phase route opens that row in the phase table, so it never lands on the Overview.
+    var fallback = hasOverview(batch) && !(ctx.route && ctx.route.phase) ? "overview" : "phases";
+    var active = byId(wanted) || byId(fallback) || tabs[0];
     if (!active) return;
     root.appendChild(C.tabs(doc, tabs.map(function (t) {
       var n = typeof t.count === "function" ? t.count(batch) : null;
@@ -823,6 +954,7 @@
     render: render,
   };
 
+  CFQ.core.register("batchTab", { id: "overview", label: "Overview", order: 5, render: renderOverviewTab });
   CFQ.core.register("batchTab", {
     id: "phases", label: "Phases", order: 10,
     count: function (batch) { return ((batch && batch.phases) || []).length; },
