@@ -22,7 +22,8 @@ and `cfq_report.py`'s `skills` verb added as batch `019`
 phase 04; `cfq_guard.py` (new) added as batch `019` phase 06; `cfq_portal.py` (new, plus the
 CLI-less `cfq_lib/markdown.py`, split out of `cfq_report.py`) added as batch `040` phase 01;
 the CLI-less `cfq_lib/flags.py` and `cfq_telemetry.py`'s `settle` verb added as batch `050`; the
-CLI-less `cfq_lib/phase_state.py` and `cfq_phase.py`'s `skip`/`unskip` verbs added as batch `051`) —
+CLI-less `cfq_lib/phase_state.py` and `cfq_phase.py`'s `skip`/`unskip` verbs added as batch `051`;
+`cfq_tester.py` (new) added as batch `070`) —
 `bin/cfq` itself stays shell by
 design, see Commands — three Markdown command aliases (`commands/`: `cfq`, `pfq`, `ifq`), and `evals/`, on-demand behavioural cases for the skill prose. No build step, no package
 manager; `bin/cfq doctor check` reports the host's dependency inventory (`bash`, `git` required,
@@ -46,9 +47,9 @@ python3 -m unittest discover -s claude/plugins/cfq/tests -k settings   # one are
 The test suite sets `CFQ_SETTINGS_AUTO_REPO=0` through `cfq_testlib.py`, so a settings read never
 picks up this checkout's own settings file.
 
-The suite runs with `python3 -m pytest claude/plugins/cfq/tests`; this repository declares
-`py:pytest` in `requiredTools` (set by the last phase of batch 059), so `/ifq` stops here when
-pytest is missing. `python3 -m unittest discover -s claude/plugins/cfq/tests` runs the same files.
+The suite is stdlib `unittest` and runs with the session shell's `python3` through the commands
+above. CI (`.github/workflows/cfq.yml`) installs pytest and runs the same files with it; this
+repository declares no `requiredTools`.
 
 ```bash
 claude plugin eval claude/plugins/cfq --case <name> --runs 1 --ablation none --scaffold --trust-plugin --no-publish
@@ -118,7 +119,12 @@ session's telemetry), `finish` (the closing snapshot `cfq finish` takes), `notes
 `plan/` entries `park --from-plan` consumed) — closed onto the ledger together
 with the file's move into `done/` and the phase's own Git commit by the single transactional call
 `cfq phase commit <batch-dir> <phase-json-file> <message-file>` for green phases — commits
-whatever is already staged (never runs `git add` itself), moves the `.md` file, appends the ledger
+whatever is already staged (never runs `git add` itself), first runs the optional repo-only
+`phaseCommitCommand` hook after the nothing-staged check (a non-zero exit stops the commit with
+`HOOK_FAILED`; the command runs only when its trust state is exactly `trusted`, so one the user has
+not approved in a terminal through `cfq settings trust-hook` is never run and stops it with
+`HOOK_UNTRUSTED` — the approval is a hash in
+`~/.claude/cfq/trusted-hooks.json`, `cfq_lib/hook_trust.py`), moves the `.md` file, appends the ledger
 entry, backfills the commit SHA and pushes (a push failure stays non-fatal; a failure to record
 after a successful commit is reported with the SHA instead, never reverting the commit); `cfq
 phase record <batch-dir> <phase-json-file>` is the red-phase path (append the ledger entry only,
@@ -143,20 +149,31 @@ re-park during the same `plan-for-queue` session but only while it still exists,
 re-creates it after `batch ready` has removed it — a re-park at that point warns on stderr instead;
 removed only once `plan-for-queue`'s lint step goes clean — a batch younger than 30 minutes with
 this marker still present is still being written and `implement-for-queue`
-never offers it, mirroring `.lock`'s staleness window). `.review` replaces `.planning` when
-`plan-for-queue` enters its review gate (`cfq batch review`), stores a per-file hash snapshot,
-has no staleness window, and is removed only by `cfq batch ready`; `implement-for-queue` never
-offers a batch that carries it. A batch has a `done/` for finished phases
+never offers it, mirroring `.lock`'s staleness window). `.audit` (written by `cfq batch audit start`
+while `plan-for-queue`'s post-write audit runs in the background, removed by `cfq batch audit
+done`) holds the batch: scan and both preflights report it as planning, `batch ready` refuses
+while it exists, and `implement-for-queue` never offers it; a leftover review marker file is ignored
+by the scan and deleted by `batch ready`; the `auditBarrier` setting (default `true`)
+switches the marker off, and the `audit` entries in `report.json` (duration, findings) are the
+comparison metric. A batch has a `done/` for finished phases
 and a sibling `impl/done/` for finished batches); `plan/` is the inbox of planning requests
 (`<YYYY-MM-DD>-<slug>.md`, format in `claude/plugins/cfq/references/queue-entries.md`) that `implement-for-queue` drops for
 follow-up work out of scope for the current phase, and `plan-for-queue` reads and parks into `done/`
-(an entry whose fix landed incidentally, rather than through `park --from-plan`, is closed instead
+(every entry the plan covers, not only the one the user chose, goes through `park --from-plan` at
+Park; an entry whose fix landed incidentally, outside any plan, is closed instead
 via `cfq note close`, which appends a `## Closed` section and moves it into `plan/done/`);
 `todo/` holds one-off follow-ups (`<YYYY-MM-DD>-<slug>.md`, optional `check: <shell-command>` line)
 that `implement-for-queue` writes, `code-for-queue` works off through `cfq note sweep` (**Management**,
 current repo only). `implement-for-queue` reads `impl/`, writes `plan/` and `todo/`;
-`plan-for-queue` reads `plan/`, writes `impl/`. `.worker-brief.json` (written by `cfq worker brief`, read by the phase worker, replaced per phase)
-may sit in a batch directory next to `status.json`. `.lock`, `telemetry.jsonl` (one line per planning
+`plan-for-queue` reads `plan/`, writes `impl/`. `.worker-brief.json` (written by `cfq worker brief`, read by the phase worker, replaced per phase;
+carries `baseCommit`, the commit a pre-existing failure is proven against)
+and `.worker-report.json` (written by `cfq worker report`, under `strictWorkerReport` or a deferred commit,
+read by `cfq worker verdict --from-file`, which removes it unless the phase still waits for the tester), plus,
+while `testerModel` is not `off`, `.worker-commit.json` (written by `cfq worker report --message-file`,
+consumed by `cfq worker commit`), `.tester-brief.json`, `.tester-report.json` and `.tester-state.json`
+(copied into the ledger entry as `tester`) may sit in a batch directory next to `status.json`. `cfq worker verdict` parks the report's `outOfScope`
+findings as `plan/` entries and raises the `skippedCheck` trigger for a planned check the report lists
+as not run. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
 session and per phase) and `.maintenance` (the maintenance-run marker) stay at the queue root, not
 inside any of the three subdirectories — `.lock` is held by the currently running
 `implement-for-queue` session, liveness derived from the holder's transcript mtime. Apart from phase
@@ -187,9 +204,7 @@ env vars on top on read only — a `set` on an env-overridden key writes the fil
 until the variable is gone. Adding a setting means adding **one schema entry** — type, default,
 scope (`global` and/or `repo`), optional `env` mapping, description — every subcommand
 (`list`/`get`/`set`/`unset`/`describe`) and every precedence tier reads that one entry generically,
-there is no second hand-written case arm or table to keep in sync. `migrate <repo-root>` copies
-whatever the legacy per-repo `env` block (`<repo>/.claude/settings.json`) currently overrides into
-the new repo-scoped file, so that mechanism doesn't have to live forever. `stopUsed`
+there is no second hand-written case arm or table to keep in sync. `stopUsed`
 is resolved by `ctx_usage.py` through `bin/cfq settings get stopUsed`, same precedence chain as
 any other setting — anyone reworking that script breaks the precedence chain at exactly that
 point. `preflight-impl` passes its repository with `--repo`; a bare `bin/cfq ctx` relies on the
@@ -247,9 +262,17 @@ A record's sub-agent turns are further split by the `WORKER_AGENT` attribution n
 `subagent_worker` and `subagent_explore` (the unchanged `subagent` field stays the sum of both), so
 a phase-worker sub-agent's activity is never counted as an Explore agent's, or vice versa, by any
 downstream aggregate that reads it — including `bin/cfq report summary`'s orchestrator/worker
-split, and `bin/cfq telemetry show --session`'s `layers` object.
+split, and `bin/cfq telemetry show --session`'s `layers` object. The split partitions on
+`attributionAgent`, so `subagent_explore` holds every non-worker sub-agent, tester and proof-reader
+turns included; only `layers` shows those two apart.
 
-**Schema 3 counts per API response and records every sub-agent as its own node, grouped into four
+A record also carries `active_s`, the active working time: the responses of the session and of
+every attributed sub-agent are sorted by timestamp and the gaps of at most `ACTIVE_GAP_S` (300)
+seconds are summed, so time spent waiting for the user does not count. It is computed from
+timestamps alone, at no model-token cost, and sits next to `wallclock_s` at the record's top level;
+a record written before the field existed has none, and the portal then shows calendar time only.
+
+**Schema 3 counts per API response and records every sub-agent as its own node, grouped into six
 cost layers.** Claude Code writes one transcript line per content block of a response, each
 repeating that response's `message.id` and usage, so `collapse_responses()` reduces the lines to
 one entry per `message.id` before anything is summed; a `turn` is a response, never a line. A
@@ -270,11 +293,12 @@ portal's cost-by-model views read. `layers` sums the nodes (plus the session's o
 session spawned directly), `worker` (each `cfq:cfq-phase-worker` instance), `worker_explore`
 (sub-agents a worker spawned — resolved by walking `parentAgentId` up through every meta file in
 the directory, `_resolve_layer()`, not only the ones with turns in this window, so a depth-≥3
-agent still resolves through an intermediate parent). Each layer carries `sums()`, `models`,
+agent still resolves through an intermediate parent), `tester` (each `cfq:cfq-phase-tester` instance) and
+`proofread` (each `cfq:cfq-plan-proofreader` instance), both attributed by agent type. Each layer carries `sums()`, `models`,
 `efforts`, `by_model` and `count` (number of agents; always `1` for `main`). Invariant, asserted per
-fixture in `tests/test_telemetry.py`: `main + main_explore + worker + worker_explore` == `totals +
-subagent`, field by field — this holds structurally because every listed agent's turns land in
-exactly one of the three non-`main` layers. Records are appended to `telemetry.jsonl` as before,
+fixture in `tests/test_telemetry.py`: `main + main_explore + worker + worker_explore + tester + proofread` ==
+`totals + subagent`, field by field — this holds structurally because every listed agent's turns land in
+exactly one of the five non-`main` layers. Records are appended to `telemetry.jsonl` as before,
 so `telemetry sync` carries the new fields into the telemetry repo without any change on its own
 part; only a reader that cares needs to look at `schema`.
 
@@ -306,9 +330,11 @@ failure output, because the implementing model needs the full error to fix it; s
 failure is exactly the case where a cheaper model can lose the detail that matters.
 
 The second is ownership, not delegation: `implement-for-queue`'s orchestrator mode spawns one
-worker sub-agent per phase (`references/orchestrator.md`), and that worker implements, verifies
-and commits its own phase completely — including the code, the tests and any documentation the
-phase touches. The orchestrator reads only the worker's returned report, never the diff it
+worker sub-agent per phase (`references/orchestrator.md`), and that worker owns the phase's
+implementation and verification completely — including the code, the tests and any documentation the
+phase touches. With the tester on (`testerModel` not `off`) it stops at a staged tree, and the
+orchestrator commits that tree through `cfq worker commit` after `cfq tester verdict` returns
+`COMMIT`; with the tester off the worker commits its own phase. The orchestrator reads only the worker's returned report, never the diff it
 produced, so the same "parent doesn't need the raw result back" condition holds even though the
 subagent's own work is implementation. This does not reopen delegation for a classic-mode session:
 what still never fits, in either mode, is a fragment of work whose result the *parent itself* must
@@ -327,18 +353,19 @@ worker) is the same comparison already run per batch — read it before assuming
 favors orchestrator mode. `layers.orchestrator` is the `main` layer's own turns/output (the session
 itself) and `layers.worker` the `worker` layer's, both read straight off each record's `layers` (or
 derived the same way for an older record) rather than by subtracting one pool from another. The
-planning session is its own layer, `layers.planning` (all four of its layers summed), apart from the
-phases'; `layers.explorer` and `layers.worker_explorer` are the phases' `main_explore` and
-`worker_explore`. The invariant across the five named layers is
-`planning + orchestrator + worker + explorer + worker_explorer` == `totals`, for `turns`, `output`
-and `billable_in` alike — five disjoint layers summing to the total, never a subtraction that could
+planning session is its own layer, `layers.planning` (all six of its layers summed), apart from the
+phases'; `layers.tester` is the phases' `tester` layer, and `layers.explorer` and
+`layers.worker_explorer` are their `main_explore` and `worker_explore`. The invariant across the six
+named layers is
+`planning + orchestrator + worker + tester + explorer + worker_explorer` == `totals`, for `turns`,
+`output` and `billable_in` alike — six disjoint layers summing to the total, never a subtraction that could
 go negative. Anyone tempted to delegate anything beyond exploration,
-verification execution, or a whole self-committing phase should re-run the relevant comparison
+verification execution, or a whole phase should re-run the relevant comparison
 first, not take this paragraph on faith.
 
 **`cfq_portal.py` is the data layer behind `<repo>/.claude/cfq/reports/index.html`**, and, since
 batch `040` phase 05, the *only* HTML `report` produces — a `portal sync <repo-root> [--batch
-<name>]...` / `portal rebuild <repo-root> [--migrate]` pair that writes into
+<name>]...` / `portal rebuild <repo-root>` pair that writes into
 `<repo>/.claude/cfq/reports/data/`: `site.js` (repo, commit URL, plugin version), `queue.js` (the
 repo overview — totals, per-size baselines, calibration points, one row per batch and per entry),
 `batch/<name>.js` (context, phases with their attempts, cost, notes, closing result, flags, and an
@@ -355,14 +382,18 @@ timestamp beyond one already in the source data) and written only when their con
 so a `sync` that changes nothing writes nothing and reports `{"written": [], "unchanged": <n>,
 "removed": []}`. `sync` reuses `cfq_scan.scan_repo()` (the dashboard's own per-repo record builder)
 for batch status/open/done/blocked/planning rather than re-deriving it, and
-`cfq_report.phase_layer_sums()` (four-layer cost split, per-model split included) for every cost
+`cfq_report.phase_layer_sums()` (six-layer cost split, per-model split included) for every cost
 total it writes; `merged` comes from Git: whether the batch's branch, or its last recorded commit, is reachable
 from the default branch, two Git calls per `sync`. The Markdown subset renderer (`cfq_lib/markdown.py`: headings, lists nested
-up to three levels, paragraphs, fenced and indented code blocks, block quotes, pipe tables, `---`
-rules, `check:` lines, `**bold**`/`*emphasis*`/`` `code` ``; no links) produces the `…Html` fields,
+up to three levels that stay open across blank lines, `<ol start="N">` for an ordered list that
+does not start at 1, paragraphs, fenced code blocks (also inside list items) and indented code
+blocks, block quotes, pipe tables, `---` rules, `check:` lines,
+`**bold**`/`*emphasis*`/`` `code` ``; no links) produces the `…Html` fields,
 the only values the viewer inserts as HTML — every other value reaches the DOM through
 `textContent`. It is used by `cfq_portal.py` alone; `cfq_report.py`'s old Overview renderer was
-deleted as dead code (batch 047 phase 03).
+deleted as dead code (batch 047 phase 03). Each phase payload carries its plan file split into parts
+as `plan` (`summaryHtml`, `model`, `dependenciesHtml`, `files`, `sections`; `null` without a phase
+file) next to the whole-file `planHtml`, which the viewer renders for data that has no `plan`.
 
 `cfq_lib/flags.py` derives the portal's flags (`warn`/`info`, thresholds as module constants, not
 settings) and the per-size baselines and calibration points in `queue.js` as pure functions over the
@@ -371,19 +402,38 @@ recomputes its `flags`, unless a file in its batch directory is newer than that 
 (`batch_newer_than()`, stat only) — then it is rebuilt, so hand edits show up. Every batch,
 written or not, is part of the `reportDir` mirror.
 
+The payloads split planning from implementation. A batch payload carries `planning` (`from`,
+`until`, `wallclock_s`, `active_s`, `settled`, `cost`, `interviewDepth`, `phaseCount`, `audit`, the
+`report.json` audit runs) and `implementation` (the same time fields plus `activeComplete`, and the
+`cost` summed over the phase attempts); `time` holds `wallclock_s` and `active_s`, which is `null`
+for a record written before it was measured, never `0`. Each phase carries `baseline`
+(`{size, outputMedian, turnsMedian}` or `null`), attached in `sync()` once the baselines exist. The
+queue payload carries `now` (running, waiting and next batches with their current phase),
+`attention` (warnings and waiting batches of open and recently finished batches, capped, with
+`attentionCounts` counted before the cap), `recent` (the last `RECENT_BATCHES` finished batches with
+planning and implementation totals side by side) and, per batch row, `cost.planning`,
+`cost.implementation` and `time`; the merged `cost`/`cost.total` stays. `baselines` takes the last
+`BASELINE_WINDOW` (50) finished, green, costed phases of a size ordered by finish time (not by batch
+name) and keeps the all-time medians next to them; a phase over `OUTLIER_FACTOR` times its size's
+median raises `cost-outlier` at level `info`, once the window holds `BASELINE_MIN_SAMPLES` points.
+The viewer's top bar (repo switcher, breadcrumbs, search) and Trends tab read these keys, and the
+charts colour a model by its family (Fable, Opus, Sonnet, Haiku), planning and implementation by one
+colour each.
+
 The viewer shell is every file in the plugin's `portal/` directory: `install_shell()` globs the
 directory (`shell_files()` — `index.html` goes to the root, everything else to `assets/`), so a new
 script needs no registration, and runs whenever `reports/.portal-version` differs from the running
 plugin's own version. The same version change deletes what the new version no longer ships — files in
-`assets/` that `portal/` lacks and the flat `<batch>.html` files the retired per-batch renderer left
-under `reports/` (`remove_legacy_html()`) — and reports both in `removed`; an unchanged version
+`assets/` that `portal/` lacks — and reports them in `removed`; an unchanged version
 copies and removes nothing. The viewer is several plain scripts on one shared `CFQ` namespace
-(`core.js` first, `app.js` last — router, route table and data-path rules; `overview.js` — KPI strip
-and the sortable batch table; later views register through `CFQ.core.register(slot, item)` instead
+(`core.js` first, `app.js` last — router, route table and data-path rules; `overview.js` — the Now,
+Needs attention and Last 10 sections, the sortable batch table and the Trends tab; later views register through `CFQ.core.register(slot, item)` instead
 of editing earlier files; `charts.js` draws the inline-SVG charts and `overview-charts.js`
-registers the cost-per-batch and size-calibration `overviewPanel`s; `batch.js` draws the batch page
+registers three `overviewPanel`s shown on the Trends tab — cost per batch, size calibration and
+`models`, the worker-model table read from `queue.js`'s `workerModels`; `batch.js` draws the batch page
 — header, tab bar, phase table with per-phase detail — and registers its own `batchTab`/`phaseTab`
-items; `batch-cost.js`, `batch-notes.js` and `timeline.js` register the Cost tab and sub-tab, the
+items, among them the Overview tab, the default when the batch context has `background` or
+`approach` and the route names no phase; `batch-cost.js`, `batch-notes.js` and `timeline.js` register the Cost tab and sub-tab, the
 Notes and Closing tabs and the `batchPhasesTop` timeline; `entry.js` draws the todo-card/plan-entry
 page and `repos.js` the cross-repo index of a `reportDir` mirror). `tests/js/*.test.mjs` run under
 Node over a fake DOM (`tests/js/helpers.mjs`, which also holds the contract-shaped fixtures every
@@ -391,12 +441,14 @@ viewer test file shares); `tests/js/e2e.test.mjs` walks every view over the file
 sync` wrote; `tests/test_portal_viewer.py` runs them. No CDN, no build step, charts are hand-written
 SVG.
 
-`cfq_lib/host_paths.py` is the single place that turns a repo path into an editor link, an OS path and a `file://` URL for the host the browser runs on (`posix`, `windows` or `wsl`); its translations are pure, while `resolve()` reads the two global settings `hostPlatform` and `wslDistro` and degrades to `posix` instead of ever failing a sync. `sync()` reads the settings once (`settings list --repo`) and writes an `edit` object
-(`{"path": <OS path>, "url": <editor link>}`, `url` omitted when `editor` is `off`) into the payloads of
-editable items only: a phase not `done` (`phase_payloads()`), a batch with any phase not `done`
-(`edit.dir`, plus `edit.context` while `.batch-context.md` exists) and an open `plan/`/`todo/` entry
-(`entry/<id>.js` only, never the `queue.js` row, `entry_summary()` drops it). `edit` is computed at
-sync time from `host_paths` and the `editor` setting and always points at the repo-local files, also
+`cfq_lib/host_paths.py` is the single place that turns a repo path into an editor link, an OS path and a `file://` URL for the host the browser runs on (`posix`, `windows` or `wsl`); its translations are pure, while `resolve()` reads the two global settings `hostPlatform` and `wslDistro` and degrades to `posix` instead of ever failing a sync. `sync()` reads the settings once (`settings list --repo`) and writes an `edit` object into the payloads of
+editable items only: a phase not `done` (`phase_payloads()`) and an open `plan/`/`todo/` entry
+get `{"path": <OS path>, "dir": {"path", "url"}}`, a batch with any phase not `done` gets
+`{"dir": {"path", "url"}, "context": {"path"}}` (`context` while `.batch-context.md` exists); `url`
+is omitted when `editor` is `off`, and single files carry no link (a remote single-file link opens an
+empty window). An entry's `edit` goes into `entry/<id>.js` only, never the `queue.js` row
+(`entry_summary()` drops it). `edit` is computed at
+sync time from `host_paths` and the `editor` setting and always points at the repo-local paths, also
 in a `reportDir` mirror; a batch read back outside a `--batch` filter keeps its stored `edit`.
 
 With `reportDir` set, `sync()` additionally mirrors every data file into
@@ -407,11 +459,7 @@ acquire`, `finish`, `batch ready`, `trash put`/`restore`, `note`'s mutating verb
 fires `cfq_lib/portal_hook.py`'s `sync()` as a side effect after its own mutation succeeds — first
 `telemetry settle`, then the portal sync, the latter gated on `htmlReport` and neither touching
 the triggering verb's own exit code or stdout. The portal is the only HTML cfq produces; on demand,
-`bin/cfq portal sync <repo-root>` refreshes it. `portal rebuild <repo-root> --migrate` is the
-one-time cleanup for a repo that still carries the old per-batch HTML
-files — it deletes every stale `reports/*.html` (repo-local, and this repo's own mirror directory
-under `reportDir` when set) whose name matches a batch's own shape, never touching `assets/`,
-`data/`, or the portal's own `index.html`.
+`bin/cfq portal sync <repo-root>` refreshes it.
 
 ## Conventions
 
@@ -476,7 +524,8 @@ under `reportDir` when set) whose name matches a batch's own shape, never touchi
 
 Every read-only aggregator (`cfq_pfq_preflight.py`, `cfq_ifq_preflight.py`, `cfq_scan.py
 --format=`, `cfq_runtime.py plugins`, and any future one) reports a
-`status` field skills react to structurally, never by parsing prose. `status` is always exactly one
+`status` field skills react to structurally, never by parsing prose (`cfq_ifq_preflight.py` has the
+same read-only `--injected` mode as `cfq_pfq_preflight.py`). `status` is always exactly one
 of:
 
 - `OK` — normal result, no caller action needed beyond reading `data`.
@@ -485,8 +534,8 @@ of:
 - `MULTIPLE_IN_PROGRESS` — more than one batch has an active lock/in-progress marker (invariant
   violation, must be surfaced, never silently picked around).
 - `BLOCKED` — batch exists but `.dependsOn` is unsatisfied.
-- `PLANNING` — batch still has its `.planning` marker, or is held by `.review`; not
-  implementation-ready. The `review` field carries the distinction, no new status string.
+- `PLANNING` — batch still has its `.planning` marker, or is held by `.audit`; not
+  implementation-ready.
 - `LOCKED` — another session holds the repo lock.
 - `DIRTY` — repo has uncommitted changes where a clean tree was required.
 - `UNKNOWN_CONTEXT` — context usage could not be resolved (mirrors `ctx_usage.py`'s existing

@@ -1,6 +1,3 @@
 {
-  "stopPct": 0,
-  "requiredTools": [
-    "py:pytest"
-  ]
+  "stopPct": 0
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Usage: cfq_telemetry.py record <batch-dir> planning [--depth quick|thorough|docs] | phase <phase-slug>
+# Usage: cfq_telemetry.py record <batch-dir> planning [--depth quick|thorough|docs] [--preflight injected|fallback] | phase <phase-slug>
 #        cfq_telemetry.py record <batch-dir> bootstrap <skill-name> <callCount> <durationMs>
 #        cfq_telemetry.py sync [<repo-root>]
 #        cfq_telemetry.py show <repo-root> [--session]
@@ -40,7 +40,8 @@ from cfq_lib.proc import git as proc_git  # noqa: E402
 PROG = "cfq_telemetry.py"
 
 USAGE = (
-    f"usage: {PROG} record <batch-dir> planning [--depth quick|thorough|docs] | phase <phase-slug> | "
+    f"usage: {PROG} record <batch-dir> planning [--depth quick|thorough|docs] "
+    "[--preflight injected|fallback] | phase <phase-slug> | "
     "sync [<repo-root>] | "
     "show <repo-root> [--session] | settle <repo-root>"
 )
@@ -49,6 +50,10 @@ USAGE = (
 # still be running; `settle` leaves its records alone until it has been quiet for that long.
 SETTLE_QUIET_SECONDS = 120
 
+# `active_s` sums the gaps between neighbouring responses (session and attributed sub-agents) that
+# are at most this many seconds; a longer pause is the user thinking or the machine idle.
+ACTIVE_GAP_S = 300
+
 # The phase worker's plugin-namespaced agent name -- the one place it is defined is
 # agents/cfq-phase-worker.md, which resolves to this form (references/orchestrator.md,
 # "Sub-agent type"). A record's `mode` is "orchestrator" exactly when this name shows up in
@@ -56,6 +61,8 @@ SETTLE_QUIET_SECONDS = 120
 # in-session implementation, and a record labelled from the setting would call that phase
 # "orchestrator" and poison the comparison mode exists for.
 WORKER_AGENT = "cfq:cfq-phase-worker"
+TESTER_AGENT = "cfq:cfq-phase-tester"
+PROOFREAD_AGENT = "cfq:cfq-plan-proofreader"
 
 TS_TRAILING_MS_RE = re.compile(r"\.\d+Z$")
 
@@ -120,6 +127,14 @@ def ts(value):
     except ValueError:
         return 0
     return int(dt.replace(tzinfo=timezone.utc).timestamp())
+
+
+def active_seconds(timestamps, gap_s=ACTIVE_GAP_S):
+    """Whole seconds of activity in `timestamps`: sorted, every gap between neighbours of at most
+    `gap_s` seconds counted, longer gaps dropped. Unparseable values are skipped; fewer than two
+    usable timestamps give 0."""
+    stamps = sorted(s for s in (ts(t) for t in timestamps) if s)
+    return int(sum(b - a for a, b in zip(stamps, stamps[1:]) if b - a <= gap_s))
 
 
 def usage_field(item, field):
@@ -234,9 +249,14 @@ def _parent_chain(parent, meta_by_id):
 
 
 def _resolve_layer(agent_type, depth, parent, meta_by_id):
-    """worker = type WORKER_AGENT. worker_explore = any agent whose parent chain reaches a
-    worker. Everything else -- a depth-1 non-worker, or a chain that runs out (missing/malformed
-    meta) before reaching a worker -- is main_explore."""
+    """tester / proofread = type TESTER_AGENT / PROOFREAD_AGENT, each its own layer. worker =
+    type WORKER_AGENT. worker_explore = any agent whose parent chain reaches a worker. Everything
+    else -- a depth-1 non-worker, or a chain that runs out (missing/malformed meta) before
+    reaching a worker -- is main_explore."""
+    if agent_type == TESTER_AGENT:
+        return "tester"
+    if agent_type == PROOFREAD_AGENT:
+        return "proofread"
     if agent_type == WORKER_AGENT:
         return "worker"
     for _, pmeta in _parent_chain(parent, meta_by_id):
@@ -347,8 +367,8 @@ def _layer_summary(turns, agents):
 
 def build_layers(t, nodes, turns_by_id):
     """The four cost layers the report tree groups by: main is the session's own transcript (`t`,
-    same list `totals` sums -- count is always 1); main_explore/worker/worker_explore partition
-    `nodes` by their resolved `layer`. Invariant (asserted in tests, not just here): main +
+    same list `totals` sums -- count is always 1); main_explore/worker/worker_explore/tester/
+    proofread partition `nodes` by their resolved `layer`. Invariant (asserted in tests, not just here): main +
     main_explore + worker + worker_explore == totals + subagent, field by field -- main equals
     totals by construction, and every node's turns land in exactly one of the other three layers,
     so their union reproduces `sub` (the attributed agents' own responses) exactly."""
@@ -358,7 +378,7 @@ def build_layers(t, nodes, turns_by_id):
         **sums(t), "models": main_models, "efforts": main_efforts, "count": 1,
         "by_model": bucket(t, model_key),
     }}
-    for layer_name in ("main_explore", "worker", "worker_explore"):
+    for layer_name in ("main_explore", "worker", "worker_explore", "tester", "proofread"):
         agents = [n for n in nodes if n["layer"] == layer_name]
         turns = [it for n in agents for it in turns_by_id[n["id"]]]
         layers[layer_name] = _layer_summary(turns, agents)
@@ -432,6 +452,8 @@ def build_record(tf, since, kind, phase, batch, repo, upper="", subagents_dir=""
         "from": jqor(first_ts, ""),
         "until": jqor(last_ts, ""),
         "wallclock_s": (ts(last_ts) - ts(first_ts)) if raw else 0,
+        "active_s": active_seconds([it.get("timestamp") for it in raw]
+                                   + [it.get("timestamp") for it in sub]),
         "totals": sums(t),
         "by_model": bucket(t, model_key),
         "by_effort": bucket(t, lambda it: jqor(it.get("effort"), "?")),
@@ -501,7 +523,7 @@ def _phase_count(dir_):
         return 0
 
 
-def cmd_record_phase_or_planning(dir_, kind, phase, depth=""):
+def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
     tf, sid = session_identity()
     if not tf or not os.path.isfile(tf):
         print(f"{PROG}: no transcript found — skipped", file=sys.stderr)
@@ -519,6 +541,8 @@ def cmd_record_phase_or_planning(dir_, kind, phase, depth=""):
     if kind == "planning":
         rec["interview_depth"] = depth
         rec["phase_count"] = _phase_count(dir_)
+        if preflight:
+            rec["preflight"] = preflight
     if rec["totals"]["turns"] == 0:
         print(f"{PROG}: record for '{phase or 'planning'}' has 0 turns — transcript {tf} holds nothing in this window",
               file=sys.stderr)
@@ -580,8 +604,15 @@ def cmd_record(rest):
             errors.die(USAGE)
         depth = args[i + 1]
         del args[i:i + 2]
+    preflight = ""
+    if "--preflight" in args:
+        i = args.index("--preflight")
+        if i + 1 >= len(args) or args[i + 1] not in ("injected", "fallback"):
+            errors.die(USAGE)
+        preflight = args[i + 1]
+        del args[i:i + 2]
     phase = args[0] if args else ""
-    cmd_record_phase_or_planning(dir_, kind, phase, depth)
+    cmd_record_phase_or_planning(dir_, kind, phase, depth, preflight)
 
 
 def _record_objects(data):
@@ -754,7 +785,7 @@ def cmd_sync(rest):
         print(f"telemetry sync: +{added} written to {target_file}, git step failed (non-fatal)", file=sys.stderr)
 
 
-LAYER_NAMES = ("main", "main_explore", "worker", "worker_explore")
+LAYER_NAMES = ("main", "main_explore", "worker", "worker_explore", "tester", "proofread")
 
 
 def _record_layers(r):
@@ -764,7 +795,7 @@ def _record_layers(r):
     Reads `layers` when present (schema 2). An older schema-1 record derives them: `main` =
     `totals`, `worker` = `subagent_worker` (falling back to the legacy collapsed `subagent` only
     when `subagent_worker` is entirely absent), `main_explore` = `subagent_explore`,
-    `worker_explore` = empty (no such split existed before schema 2)."""
+    `worker_explore`, `tester` and `proofread` = empty (no such split existed before schema 2)."""
     r = r if isinstance(r, dict) else {}
     layers = r.get("layers")
     if isinstance(layers, dict):
@@ -777,6 +808,8 @@ def _record_layers(r):
         "main_explore": r.get("subagent_explore") if isinstance(r.get("subagent_explore"), dict) else {},
         "worker": worker if isinstance(worker, dict) else {},
         "worker_explore": {},
+        "tester": {},
+        "proofread": {},
     }
 
 

@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+# Usage: cfq_tester.py brief <batch-dir>
+#        cfq_tester.py report <batch-dir> <report-json-file|->
+#        cfq_tester.py verdict <batch-dir>
+"""The deterministic spine of the tester check: what the checker is asked (`brief`), how its result
+is stored (`report`) and what follows from it (`verdict`). It runs on a phase the worker handed over
+staged, i.e. while `<batch-dir>/.worker-commit.json` exists.
+
+`brief` prints `{"status": "TESTER_OFF"}` and writes nothing while `testerModel` is `off`.
+Otherwise it reads `.worker-brief.json` and `.worker-commit.json` (`NO_HANDOVER` when either cannot
+be read), writes `<batch-dir>/.tester-brief.json` -- the staged `tree`, `diffCommand`, the `round`,
+one `{command, expected}` per fenced block of the phase's `## Verification` (`expected` from the
+`Expected:` line after the block, else `""`), one `{step, lead}` per step of `## Changes` and the
+`testerReport` command -- removes an earlier `.tester-report.json` and prints `status`,
+`briefFile`, `prompt`, `model`, `effort` and `round`.
+
+`<batch-dir>/.tester-state.json` is `{"rounds", "testerFailures", "verdict": null|"pass"|"fail"|
+"unavailable", "workerModel"}`; `worker commit` copies it into the ledger entry. Another worker
+model resets `rounds`, so that worker gets its own fix round; another phase starts a fresh state.
+
+`report` stores the checker's JSON object (`-` is standard input) as `.tester-report.json` and adds
+`treeChanged`, true when the staged tree no longer equals the handed-over one. It refuses with
+`MALFORMED_REPORT`, writing nothing, an object without `phase`, `verdict` (`pass`|`fail`),
+`checks` (`{command, expected, observed, ok}`) and `steps` (`{step, found, evidence}`), and a
+`pass` holding a failed check or a missing step.
+
+`verdict` reads and removes the stored report (`NO_HANDOVER` without a briefing and state) and
+returns `COMMIT` on a pass; on a fail `FIX` once, then `ESCALATE`, both with `findings`. No report,
+an unreadable one or a changed tree is a tester failure: `RETRY` once, then `ASK` with a
+`question`. Every result carries one `Tester` entry in `statusLines`.
+"""
+
+import argparse
+import json
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from cfq_brief import _section_lines, changes_steps  # noqa: E402
+from cfq_lib import errors, render, text as cfq_text  # noqa: E402
+from cfq_lib.proc import cfq_run  # noqa: E402
+from cfq_lib.proc import git as proc_git  # noqa: E402
+
+PROG = "cfq_tester.py"
+
+BRIEF_FILE = ".tester-brief.json"
+REPORT_FILE = ".tester-report.json"
+STATE_FILE = ".tester-state.json"
+WORKER_BRIEF = ".worker-brief.json"
+WORKER_COMMIT = ".worker-commit.json"
+
+PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+VERDICTS = ("pass", "fail")
+CHECK_FIELDS = {"command": str, "expected": str, "observed": str, "ok": bool}
+STEP_FIELDS = {"step": int, "found": bool, "evidence": str}
+
+
+def repo_root_of(batch_dir):
+    proc = proc_git(batch_dir, "rev-parse", "--show-toplevel")
+    return proc.stdout.strip() if proc.returncode == 0 else str(batch_dir.parents[3])
+
+
+def staged_tree(repo_root):
+    """`git write-tree` of the index, or None when git cannot answer."""
+    proc = proc_git(repo_root, "write-tree")
+    return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+
+def read_object(path, *keys):
+    """The JSON object in `path` holding `keys`; fails `NO_HANDOVER` when there is none."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        errors.fail("NO_HANDOVER", detail=f"cannot read {path}: {e}")
+    if not isinstance(data, dict) or any(key not in data for key in keys):
+        errors.fail("NO_HANDOVER", detail=f"{path} lacks one of: {', '.join(keys)}")
+    return data
+
+
+def verifications(phase_text):
+    """`[{"command", "expected"}]`, one per fenced block of `## Verification`."""
+    out = []
+    block = None
+    awaiting = None
+    for line in _section_lines(phase_text, "Verification"):
+        if line.lstrip().startswith("```"):
+            if block is None:
+                block, awaiting = [], None
+            else:
+                awaiting = {"command": "\n".join(block).strip(), "expected": ""}
+                out.append(awaiting)
+                block = None
+        elif block is not None:
+            block.append(line)
+        elif awaiting is not None and line.strip().startswith("Expected:"):
+            awaiting["expected"] = line.strip()[len("Expected:"):].strip()
+            awaiting = None
+    return out
+
+
+def cmd_brief(args):
+    batch_dir = pathlib.Path(args.batch_dir).resolve()
+    if not batch_dir.is_dir():
+        errors.fail("NO_BATCH", detail=f"not a batch directory: {batch_dir}")
+    repo_root = repo_root_of(batch_dir)
+    settings = json.loads(cfq_run("settings", "list", "--repo", repo_root).stdout)
+    model = settings.get("testerModel")
+    if model == "off":
+        print(render.dump_json({"status": "TESTER_OFF"}))
+        return
+
+    worker = read_object(batch_dir / WORKER_BRIEF, "phaseFile", "model")
+    handover = read_object(batch_dir / WORKER_COMMIT, "tree")
+    phase_file = pathlib.Path(worker["phaseFile"])
+    try:
+        phase_text = phase_file.read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        errors.fail("NO_HANDOVER", detail=f"cannot read the phase file {phase_file}: {e}")
+    phase = phase_file.stem
+    brief_file = batch_dir / BRIEF_FILE
+
+    # A state left behind by a phase that was never committed belongs to that phase only.
+    try:
+        same_phase = json.loads(brief_file.read_text()).get("phase") == phase
+        state = json.loads((batch_dir / STATE_FILE).read_text()) if same_phase else None
+    except (OSError, ValueError):
+        state = None
+    if state is None:
+        state = {"rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": worker["model"]}
+    elif state.get("workerModel") != worker["model"]:
+        state.update(rounds=0, workerModel=worker["model"])
+    render.write_json(batch_dir / STATE_FILE, state)
+
+    round_ = state["rounds"] + 1
+    (batch_dir / REPORT_FILE).unlink(missing_ok=True)
+    render.write_json(brief_file, {
+        "status": "OK",
+        "batchDir": str(batch_dir),
+        "phase": phase,
+        "phaseFile": str(phase_file),
+        "tree": handover["tree"],
+        "baseCommit": worker.get("baseCommit"),
+        "diffCommand": "git diff --cached",
+        "round": round_,
+        "verifications": verifications(phase_text),
+        "steps": [
+            {"step": i + 1, "lead": s["lead"]} for i, s in enumerate(changes_steps(phase_text))
+        ],
+        "commands": {
+            "testerReport": f"{PLUGIN_ROOT}/bin/cfq tester report {batch_dir} <report-json-file>",
+        },
+    })
+    print(render.dump_json({
+        "status": "OK",
+        "briefFile": str(brief_file),
+        "prompt": f"Read your briefing at {brief_file} first, then check that phase.",
+        "model": model,
+        "effort": settings.get("testerEffort"),
+        "round": round_,
+    }))
+
+
+def _entries_match(entries, fields):
+    # `type() is`, not isinstance: a bool is not a step number.
+    return isinstance(entries, list) and all(
+        isinstance(e, dict) and all(type(e.get(key)) is kind for key, kind in fields.items())
+        for e in entries
+    )
+
+
+def report_error(report):
+    """What is wrong with a tester report's shape, or None."""
+    if not isinstance(report, dict):
+        return "the report must be a JSON object"
+    if not isinstance(report.get("phase"), str) or not report["phase"].strip():
+        return "phase must be a non-empty string"
+    if report.get("verdict") not in VERDICTS:
+        return f"verdict must be one of {VERDICTS}, got {report.get('verdict')!r}"
+    if not _entries_match(report.get("checks"), CHECK_FIELDS):
+        return "checks must be a list of {command, expected, observed: string, ok: bool}"
+    if not _entries_match(report.get("steps"), STEP_FIELDS):
+        return "steps must be a list of {step: int, found: bool, evidence: string}"
+    if report["verdict"] == "pass" and not (
+        all(c["ok"] for c in report["checks"]) and all(s["found"] for s in report["steps"])
+    ):
+        return "pass with a failed check or a missing step"
+    return None
+
+
+def cmd_report(args):
+    batch_dir = pathlib.Path(args.batch_dir).resolve()
+    try:
+        raw = sys.stdin.read() if args.report_file == "-" else pathlib.Path(args.report_file).read_text()
+        report = json.loads(raw)
+    except (OSError, ValueError) as e:
+        errors.fail("MALFORMED_REPORT", detail=f"cannot read JSON from {args.report_file}: {e}")
+    problem = report_error(report)
+    if problem:
+        errors.fail("MALFORMED_REPORT", detail=problem)
+    handover = read_object(batch_dir / WORKER_COMMIT, "tree")
+    report["treeChanged"] = staged_tree(repo_root_of(batch_dir)) != handover["tree"]
+    report_file = batch_dir / REPORT_FILE
+    render.write_json(report_file, report)
+    print(render.dump_json({
+        "status": "OK", "reportFile": str(report_file), "treeChanged": report["treeChanged"],
+    }))
+
+
+def take_report(report_file):
+    """`(report, None)` for a usable stored report, else `(None, reason)`; removes the file."""
+    try:
+        report = json.loads(report_file.read_text())
+    except FileNotFoundError:
+        return None, "no report"
+    except (OSError, ValueError):
+        report = None
+    report_file.unlink(missing_ok=True)
+    if report_error(report):
+        return None, "unreadable report"
+    if report.get("treeChanged"):
+        return None, "the staged tree changed"
+    return report, None
+
+
+def findings_of(report):
+    return [
+        f"check failed: {c['command']} — expected {c['expected']}, observed {c['observed']}"
+        for c in report["checks"] if not c["ok"]
+    ] + [
+        f"step {s['step']} not found: {s['evidence']}" for s in report["steps"] if not s["found"]
+    ]
+
+
+def cmd_verdict(args):
+    batch_dir = pathlib.Path(args.batch_dir).resolve()
+    state = read_object(batch_dir / STATE_FILE, "rounds", "testerFailures")
+    phase = read_object(batch_dir / BRIEF_FILE, "phase")["phase"]
+    report, reason = take_report(batch_dir / REPORT_FILE)
+    extra = {}
+    if report is None:
+        if state["testerFailures"] == 0:
+            state["testerFailures"] = 1
+            verdict, icon, detail = "RETRY", "warn", "unavailable · retrying"
+        else:
+            state["verdict"] = "unavailable"
+            verdict, icon, detail = "ASK", "fail", "unavailable twice"
+            extra["question"] = (
+                f"The tester failed twice on phase {phase} ({reason}). "
+                "Commit without a check, or stop the batch?"
+            )
+    elif report["verdict"] == "pass":
+        state["verdict"] = "pass"
+        verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"
+    else:
+        extra["findings"] = findings_of(report)
+        count = len(extra["findings"])
+        if state["rounds"] == 0:
+            state["rounds"] = 1
+            verdict, icon, detail = "FIX", "warn", f"{count} findings · fix round"
+        else:
+            state["verdict"] = "fail"
+            verdict, icon, detail = "ESCALATE", "warn", f"{count} findings again"
+    render.write_json(batch_dir / STATE_FILE, state)
+    print(render.dump_json({
+        "status": "OK", "verdict": verdict, **extra,
+        "statusLines": [cfq_text.status_entry("Tester", icon, detail)],
+    }))
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog=PROG, add_help=True)
+    sub = parser.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("brief")
+    p.add_argument("batch_dir")
+    p.set_defaults(func=cmd_brief)
+
+    p = sub.add_parser("report")
+    p.add_argument("batch_dir")
+    p.add_argument("report_file")
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("verdict")
+    p.add_argument("batch_dir")
+    p.set_defaults(func=cmd_verdict)
+
+    return parser
+
+
+def main(argv):
+    args = build_parser().parse_args(argv)
+    func = getattr(args, "func", None)
+    if func is None:
+        errors.die(f"usage: {PROG} brief <batch-dir> | report <batch-dir> <file|-> | verdict <batch-dir>")
+    try:
+        func(args)
+    except OSError as e:
+        errors.die(f"{PROG}: {e}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

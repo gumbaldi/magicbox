@@ -22,6 +22,10 @@ M
 
 1. <Tests first when the phase touches logic, then the change itself, copy-ready.>
 
+## Out of Scope
+
+- <What this phase deliberately leaves untouched, and which phase does it instead.>
+
 ## Reuse
 
 - <Existing code or text the phase builds on; mark logic carried over unchanged with (verbatim).>

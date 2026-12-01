@@ -5,7 +5,8 @@ in `.batch-context.md`, Portal data files) -- no I/O, stdlib only, zero model to
 constants, not settings.
 
 A flag is `{"level": "warn"|"info", "code", "text", "phase"}`; `phase` is a phase slug or `None`
-for a batch-level flag.
+for a batch-level flag. A cost outlier is an `info` note, compared with the rolling baseline of the
+last `BASELINE_WINDOW` finished phases of its size.
 """
 
 import os
@@ -13,7 +14,9 @@ import statistics
 
 OUTLIER_FACTOR = 2.0
 BASELINE_MIN_SAMPLES = 5
+BASELINE_WINDOW = 50
 UNDECLARED_SHOWN = 5
+ATTENTION_CAP = 20
 
 
 def _latest(phase):
@@ -34,8 +37,14 @@ def _phase_usage(phase):
     return (sum(_total(a, "turns") for a in attempts), sum(_total(a, "output") for a in attempts))
 
 
+def _point_key(pt):
+    return (pt.get("finished") or "", pt["batch"], pt["phase"])
+
+
 def size_points(batches):
-    """One point per finished, costed, sized phase: `{batch, phase, size, turns, output}`."""
+    """One point per finished, costed, sized phase: `{batch, phase, size, turns, output, finished}`,
+    oldest finish first (`finished` is the latest attempt's `time.until`, `""` when missing), so a
+    legacy-named batch never sorts after a newer numbered one."""
     points = []
     for b in batches:
         for p in b.get("phases") or []:
@@ -46,26 +55,112 @@ def size_points(batches):
             ):
                 continue
             turns, output = _phase_usage(p)
+            time = latest.get("time")
             points.append({
                 "batch": b.get("name", ""), "phase": p.get("slug", ""), "size": p["size"],
                 "turns": turns, "output": output,
+                "finished": (time.get("until") if isinstance(time, dict) else "") or "",
             })
-    return sorted(points, key=lambda pt: (pt["batch"], pt["phase"]))
+    return sorted(points, key=_point_key)
 
 
 def baselines(points):
-    """`{size: {n, turnsMedian, outputMedian}}` for every size that has points."""
+    """`{size: {n, nAll, turnsMedian, outputMedian, allTimeTurnsMedian, allTimeOutputMedian}}` for
+    every size that has points. `n` and the plain medians cover the last `BASELINE_WINDOW` points of
+    the size by finish time; the `allTime...` fields cover all of them."""
     by_size = {}
-    for pt in points:
+    for pt in sorted(points, key=_point_key):
         by_size.setdefault(pt["size"], []).append(pt)
-    return {
-        size: {
-            "n": len(pts),
-            "turnsMedian": statistics.median(pt["turns"] for pt in pts),
-            "outputMedian": statistics.median(pt["output"] for pt in pts),
+    result = {}
+    for size, pts in sorted(by_size.items()):
+        recent = pts[-BASELINE_WINDOW:]
+        result[size] = {
+            "n": len(recent),
+            "nAll": len(pts),
+            "turnsMedian": statistics.median(pt["turns"] for pt in recent),
+            "outputMedian": statistics.median(pt["output"] for pt in recent),
+            "allTimeTurnsMedian": statistics.median(pt["turns"] for pt in pts),
+            "allTimeOutputMedian": statistics.median(pt["output"] for pt in pts),
         }
-        for size, pts in sorted(by_size.items())
+    return result
+
+
+WORKER_AGENT = "cfq:cfq-phase-worker"
+MODEL_FAMILIES = ("haiku", "sonnet", "opus", "fable")
+
+
+def _model_family(model):
+    return next((f for f in MODEL_FAMILIES if f in model), "other")
+
+
+def _worker_family(agent):
+    """The family of the model that produced most of one worker agent's output."""
+    by_model = agent.get("byModel") or {}
+    if not by_model:
+        return "other"
+    top = max(by_model, key=lambda m: (by_model[m] or {}).get("output", 0))
+    return _model_family(top)
+
+
+def _worker_run(p):
+    """One phase as `worker_model_comparison` counts it, or `None` when it does not count."""
+    attempts = p.get("attempts") or []
+    if p.get("state") != "done" or not attempts or attempts[-1].get("status") != "green":
+        return None
+    costs = [a.get("cost") or {} for a in attempts]
+    workers = [
+        _worker_family(ag) for c in costs for ag in (c.get("agents") or []) if ag.get("type") == WORKER_AGENT
+    ]
+    if not workers:
+        return None
+    totals = [c.get("total") or {} for c in costs]
+    tester = attempts[-1].get("tester")
+    return {
+        "family": workers[0],
+        "first": len(attempts) == 1 and len(workers) == 1,
+        "escalated": any(f != workers[0] for f in workers[1:]),
+        "turns": sum(t.get("turns", 0) for t in totals),
+        "output": sum(t.get("output", 0) for t in totals),
+        "billable": sum(t.get("input", 0) + t.get("cache_creation", 0) for t in totals),
+        "checked": isinstance(tester, dict),
+        "found": isinstance(tester, dict) and (tester.get("rounds") or 0) > 0,
     }
+
+
+def _group_summary(runs):
+    n = len(runs)
+    checked = [r for r in runs if r["checked"]]
+    return {
+        "phases": n,
+        "firstAttemptGreen": round(sum(r["first"] for r in runs) / n, 2),
+        "escalated": round(sum(r["escalated"] for r in runs) / n, 2),
+        "testerChecked": len(checked),
+        "testerFound": round(sum(r["found"] for r in checked) / len(checked), 2) if checked else None,
+        "turnsMedian": statistics.median(r["turns"] for r in runs),
+        "outputMedian": statistics.median(r["output"] for r in runs),
+        "billableMedian": statistics.median(r["billable"] for r in runs),
+    }
+
+
+def worker_model_comparison(batches):
+    """`{family: {phases, firstAttemptGreen, escalated, testerChecked, testerFound, turnsMedian,
+    outputMedian, billableMedian}}` over the finished phases that ran a phase worker.
+
+    Family: the first of haiku, sonnet, opus, fable contained in the model name, else `other`. A
+    worker agent's model: the `byModel` key with the largest `output`. A phase counts when its state
+    is `done`, its last attempt is `green` and a `cfq:cfq-phase-worker` ran in any attempt; its group
+    is the family of the first worker, the planned model. First-attempt green: one attempt and one
+    worker. Escalated: a later worker of another family. `testerChecked` counts phases whose last
+    attempt has a dict `tester`; `testerFound` is the share of those with `tester.rounds > 0`, `None`
+    when none is checked. Medians run over the per-phase sums of every attempt's `cost.total`:
+    turns, output, and billable = input + cache_creation. Ratios are rounded to two places."""
+    groups = {}
+    for b in batches:
+        for p in b.get("phases") or []:
+            run = _worker_run(p)
+            if run is not None:
+                groups.setdefault(run["family"], []).append(run)
+    return {family: _group_summary(runs) for family, runs in sorted(groups.items())}
 
 
 def _flag(level, code, text, phase):
@@ -107,7 +202,7 @@ def _outlier_text(phase, base):
             parts.append(f"{label} {value / median:.1f}x")
     if not parts:
         return None
-    return f"{', '.join(parts)} the median of {phase['size']} phases"
+    return f"{', '.join(parts)} the {phase['size']} baseline"
 
 
 def phase_flags(phase, base, repo_root):
@@ -148,7 +243,14 @@ def phase_flags(phase, base, repo_root):
     ):
         text = _outlier_text(phase, size_base)
         if text:
-            flags.append(_flag("warn", "cost-outlier", text, slug))
+            flags.append(_flag("info", "cost-outlier", text, slug))
+
+    skipped = sum(
+        1 for c in (latest.get("checks") if isinstance(latest.get("checks"), list) else [])
+        if isinstance(c, dict) and c.get("status") == "skipped"
+    )
+    if skipped:
+        flags.append(_flag("warn", "checks-skipped", f"{skipped} planned {'check' if skipped == 1 else 'checks'} not run", slug))
 
     observations = sum(len(a.get("observations") or []) for a in attempts)
     if observations:
@@ -156,6 +258,9 @@ def phase_flags(phase, base, repo_root):
     parked = sum(len(a.get("parkedPlanEntries") or []) for a in attempts)
     if parked:
         flags.append(_flag("info", "parked-entries", f"{parked} plan {'entry' if parked == 1 else 'entries'} parked", slug))
+    out_of_scope = sum(len(a.get("outOfScope") or []) for a in attempts if isinstance(a.get("outOfScope"), list))
+    if out_of_scope:
+        flags.append(_flag("info", "out-of-scope", f"{out_of_scope} out-of-scope {'finding' if out_of_scope == 1 else 'findings'} parked", slug))
     triggers = sorted({t for a in attempts for t in a.get("triggers") or []})
     if triggers:
         flags.append(_flag("info", "triggers", f"triggers: {', '.join(triggers)}", slug))
@@ -196,3 +301,33 @@ def batch_flags(batch, base, repo_root):
         flags.append(_flag("info", "provisional", "planning telemetry not settled yet", None))
 
     return sort_flags(flags)
+
+
+def attention_items(batches, recent_names, cap=ATTENTION_CAP):
+    """What needs attention on the start page: every `warn` flag of a batch that is not done or is
+    in `recent_names`, plus one item per waiting batch (unknown dependency,
+    post-write audit running). A batch is `{name, status, flags, unknownDeps, audit}`. Items are
+    `{level, code, batch, phase, text}`, `warn` before `plan`, then batch name descending, then
+    phase. A `cap` cuts the list and appends one `{code: "more", text}` item; `None` keeps all."""
+    recent = set(recent_names or [])
+    items = []
+    for b in batches:
+        name = b.get("name", "")
+        if b.get("status") != "done" or name in recent:
+            for f in b.get("flags") or []:
+                if f.get("level") == "warn":
+                    items.append({"level": "warn", "code": f["code"], "batch": name,
+                                  "phase": f.get("phase"), "text": f["text"]})
+        if b.get("unknownDeps"):
+            items.append({"level": "warn", "code": "unknown-dependency", "batch": name, "phase": None,
+                          "text": "unknown dependency: " + ", ".join(b["unknownDeps"])})
+        if b.get("audit"):
+            items.append({"level": "plan", "code": "audit-running", "batch": name, "phase": None,
+                          "text": "post-write audit still running"})
+    items.sort(key=lambda i: (i["phase"] or "", i["code"]))
+    items.sort(key=lambda i: i["batch"], reverse=True)
+    items.sort(key=lambda i: i["level"] != "warn")
+    if cap is not None and len(items) > cap:
+        more = len(items) - cap
+        items = items[:cap] + [{"code": "more", "text": f"{more} more"}]
+    return items

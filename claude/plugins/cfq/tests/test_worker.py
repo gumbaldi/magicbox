@@ -123,7 +123,43 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertTrue(out["announcement"].startswith("PHASE 02 · "), out)
         self.assertEqual(
             {"status", "batch", "batchDir", "phase", "briefFile", "prompt", "announcement",
-             "model", "escalation"},
+             "model", "effort", "escalation"},
+            set(out),
+        )
+
+    def _git(self, *args):
+        return subprocess.run(
+            ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def test_base_commit_is_the_parent_of_the_oldest_phase_commit(self):
+        (self.repo / "start.txt").write_text("start\n")
+        self._git("add", "start.txt")
+        self._git("commit", "-q", "-m", "Start cfq/workerbatch batch in the changelog")
+        start = self._git("rev-parse", "HEAD")
+        (self.repo / "a.txt").write_text("a\n")
+        self._git("add", "a.txt")
+        self._git("commit", "-q", "-m", "Phase one\n\nCFQ-Batch: 2026-01-01-workerbatch\nCFQ-Phase: 01-a")
+        (self.repo / "b.txt").write_text("b\n")
+        self._git("add", "b.txt")
+        self._git("commit", "-q", "-m", "Phase two\n\nCFQ-Batch: 2026-01-01-workerbatch\nCFQ-Phase: 02-b")
+        self.assertEqual(self._brief_file()["baseCommit"], start)
+
+    def test_base_commit_is_head_without_a_phase_commit(self):
+        self.assertEqual(self._brief_file()["baseCommit"], self._git("rev-parse", "HEAD"))
+
+    def test_base_commit_is_null_outside_a_repository(self):
+        import tempfile
+        import cfq_worker
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(cfq_worker.base_commit(d, "2026-01-01-workerbatch"))
+
+    def test_brief_printed_keys_ignore_the_base_commit(self):
+        out = self.json_out(self._brief("02"))
+        self.assertNotIn("baseCommit", out)
+        self.assertEqual(
+            {"status", "batch", "batchDir", "phase", "briefFile", "prompt", "announcement",
+             "model", "effort", "escalation"},
             set(out),
         )
 
@@ -200,6 +236,28 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertNotIn(
             "--framework", note_plan, msg="notePlan itself must stay unchanged"
         )
+
+    def test_brief_removes_a_stale_worker_report(self):
+        stale = self.batch_dir / ".worker-report.json"
+        stale.write_text('{"phase": "01-x", "status": "green"}')
+        self._brief_file()
+        self.assertFalse(stale.exists())
+
+    def test_commands_offer_phase_reopen_and_the_report_store(self):
+        commands = self._brief_file()["commands"]
+        batch = self.batch_dir.resolve()
+        self.assertTrue(
+            commands["phaseReopen"].endswith(f"/bin/cfq phase reopen {batch} 02-something"), commands
+        )
+        self.assertTrue(
+            commands["workerReport"].endswith(f"/bin/cfq worker report {batch} <report-json-file>"), commands
+        )
+
+    def test_strict_off_offers_no_report_store(self):
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "strictWorkerReport", "false", check=True)
+        commands = self._brief_file()["commands"]
+        self.assertNotIn("workerReport", commands)
+        self.assertIn("phaseReopen", commands)
 
     def test_no_batch_context_is_null_not_an_error(self):
         (self.batch_dir / ".batch-context.md").unlink()
@@ -293,7 +351,7 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         ]
         for phase_model, settings, failed, model, source in rows:
             with self.subTest(phase_model=phase_model, settings=settings, failed=failed):
-                body = self._resolved(phase_model, settings, failed)
+                body = self._resolved(phase_model, dict(settings, workerModels=[]), failed)
                 self.assertEqual(body["status"], "OK", body)
                 self.assertEqual((body["model"], body["modelSource"]), (model, source), body)
                 self.assertIsNone(body["handover"])
@@ -311,15 +369,62 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         ]
         for phase_model, settings, expected in rows:
             with self.subTest(phase_model=phase_model, settings=settings):
-                body = self._resolved(phase_model, settings)
+                body = self._resolved(phase_model, dict(settings, workerModels=[]))
                 self.assertEqual(body["model"], phase_model, body)
                 self.assertEqual(body["escalation"], {"next": expected}, body)
 
     def test_default_model_counts_as_escalation_target(self):
-        body = self._resolved("haiku", {"implModels": ["haiku"], "orchestratorModels": ["sonnet"]})
+        body = self._resolved("haiku", {
+            "implModels": ["haiku"], "orchestratorModels": ["sonnet"], "workerModels": [],
+        })
         self.assertEqual((body["model"], body["escalation"]["next"]), ("haiku", "sonnet"), body)
-        body = self._resolved(None, {"implModels": ["sonnet", "haiku"], "orchestratorModels": ["opus"]})
+        body = self._resolved(None, {
+            "implModels": ["sonnet", "haiku"], "orchestratorModels": ["opus"], "workerModels": [],
+        })
         self.assertEqual((body["model"], body["escalation"]["next"]), ("opus", None), body)
+
+    def test_worker_models_drive_default_allowed_and_escalation(self):
+        both = ["sonnet", "haiku"]
+        rows = [
+            (both, None, "sonnet", "default", None),
+            (both, "haiku", "haiku", "phase", "sonnet"),
+            (both, "opus", "sonnet", "default-not-allowed", None),
+            (["haiku", "sonnet"], None, "haiku", "default", "sonnet"),
+            ([], None, "sonnet", "default", None),
+        ]
+        for workers, phase_model, model, source, escalate_to in rows:
+            with self.subTest(workers=workers, phase_model=phase_model):
+                body = self._resolved(
+                    phase_model, {"workerModels": workers, "orchestratorModels": ["sonnet"]},
+                )
+                self.assertEqual(
+                    (body["model"], body["modelSource"], body["escalation"]["next"]),
+                    (model, source, escalate_to), body,
+                )
+        self._phase("haiku")
+        self._settings(workerModels=both, implModels=["opus"])
+        proc = self._brief("--model-override", "opus")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MODEL_OVERRIDE_NOT_ALLOWED")
+        body = self._read(self._brief("--model-override", "sonnet"))
+        self.assertEqual((body["model"], body["modelSource"]), ("sonnet", "escalated"), body)
+
+    def test_effort_from_setting_or_phase(self):
+        rows = [
+            ("haiku", {}, (), "high"),
+            ("haiku\nEffort: medium", {}, (), "medium"),
+            ("haiku\nEffort: bogus", {}, (), "high"),
+            ("haiku", {"workerEffort": "xhigh"}, (), "xhigh"),
+            ("haiku\nEffort: medium", {}, ("--model-override", "sonnet"), "high"),
+        ]
+        for model_block, settings, extra, effort in rows:
+            with self.subTest(model_block=model_block, settings=settings, extra=extra):
+                self._phase(model_block)
+                self._settings(**settings)
+                out = self.json_out(self._brief(*extra))
+                body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+                self.assertEqual((body["effort"], out["effort"]), (effort, effort), body)
+                self.assertEqual(body["exploreEfforts"], {"locate": "medium", "judge": "high"})
 
     def test_override_with_handover(self):
         self._phase("haiku")
@@ -353,6 +458,17 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertEqual(json.loads(proc.stderr)["status"], "HANDOVER_UNREADABLE")
+
+
+# Skipped check entries that lack the attempted command or the reason, or carry a blank one.
+_SKIP = {"check": "browser check", "status": "skipped", "result": ""}
+UNPROVEN_SKIPS = (
+    dict(_SKIP, reason="no environment was started"),
+    dict(_SKIP, attempted="npx playwright test"),
+    dict(_SKIP, attempted="  ", reason="no environment was started"),
+    dict(_SKIP, attempted="npx playwright test", reason=""),
+    dict(_SKIP, attempted=["npx"], reason="no environment was started"),
+)
 
 
 class WorkerVerdictTest(CfqTestCase):
@@ -480,6 +596,161 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(body["statusLines"][0]["icon"], "warn")
         self.assertEqual(body["verdict"], "CONTINUE")
 
+    # --- outOfScope parking, strictWorkerReport and commit normalization (batch 061 phase 06) ---
+
+    def _repo_batch(self):
+        repo = self.make_repo("oos-repo")
+        batch = repo / ".claude" / "cfq" / "impl" / "001-2026-01-01-x"
+        batch.mkdir(parents=True)
+        return repo, str(batch)
+
+    def _plan_files(self, repo):
+        d = repo / ".claude" / "cfq" / "plan"
+        return sorted(d.glob("*.md")) if d.is_dir() else []
+
+    def _oos(self, *titles):
+        return [{"title": t, "body": f"## Finding\n\n{t} body\n\n## Why Not Here\n\nA decision is still open."}
+                for t in titles]
+
+    def test_out_of_scope_entries_are_parked_by_the_verdict(self):
+        repo, batch = self._repo_batch()
+        proc = self._verdict({
+            "phase": "02-x", "status": "green",
+            "outOfScope": self._oos("Stale lock helper", "Wrong default in settings"),
+        }, batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "CONTINUE")
+        files = self._plan_files(repo)
+        self.assertEqual(len(files), 2)
+        self.assertEqual(sorted(body["parkedPlanEntries"]), sorted(str(f) for f in files))
+        text = "\n".join(f.read_text() for f in files)
+        self.assertIn("# Stale lock helper", text)
+        self.assertIn("Wrong default in settings body", text)
+
+    def test_strict_off_parks_nothing(self):
+        repo, batch = self._repo_batch()
+        self.run_cfq("settings", "set", "--repo", str(repo), "strictWorkerReport", "false", check=True)
+        for oos in (self._oos("A finding"), "not a list"):
+            proc = self._verdict({"phase": "02-x", "status": "green", "outOfScope": oos}, batch_dir=batch)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            body = json.loads(proc.stdout)
+            self.assertEqual(body["verdict"], "CONTINUE")
+            self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual(self._plan_files(repo), [])
+
+    def test_malformed_out_of_scope_is_rejected_when_strict(self):
+        repo, batch = self._repo_batch()
+        for bad in ("text", [{"title": "t"}], [{"title": "t", "body": 3}], ["t"],
+                    [{"title": "", "body": "b"}]):
+            proc = self._verdict({"phase": "02-x", "status": "green", "outOfScope": bad}, batch_dir=batch)
+            self.assertNotEqual(proc.returncode, 0, bad)
+            self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+        self.assertEqual(self._plan_files(repo), [])
+
+    def test_commit_object_is_normalized_to_the_sha(self):
+        for commit, want in (({"sha": "abc", "pushed": True, "branch": "b"}, "abc"),
+                             ("def", "def"), (None, None), ({"pushed": True}, None)):
+            body = json.loads(self._verdict({"phase": "02-x", "status": "green", "commit": commit}).stdout)
+            self.assertEqual(body["commit"], want, commit)
+            self.assertEqual(body["parkedPlanEntries"], [])
+
+    def test_same_title_gets_distinct_slugs(self):
+        repo, batch = self._repo_batch()
+        proc = self._verdict({
+            "phase": "02-x", "status": "green", "outOfScope": self._oos("Same title", "Same title"),
+        }, batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(len(set(body["parkedPlanEntries"])), 2)
+        self.assertEqual(len(self._plan_files(repo)), 2)
+
+    # --- planned checks (batch 061 phase 07) ---
+
+    def _checks(self, *skipped):
+        out = [{"check": "pytest tests", "status": "ran", "result": "12 passed"}]
+        for name in skipped:
+            out.append({"check": name, "status": "skipped", "result": "",
+                        "attempted": "npx playwright test", "reason": "Playwright not started"})
+        return out
+
+    def test_checks_all_ran_continues(self):
+        body = json.loads(self._verdict({"phase": "02-x", "status": "green", "checks": self._checks()}).stdout)
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertNotIn("skippedCheck", body["triggers"])
+        self.assertEqual(body["skippedChecks"], [])
+
+    def test_skipped_check_asks_and_names_check_and_reason(self):
+        _, batch = self._repo_batch()
+        proc = self._verdict({"phase": "02-x", "status": "green", "checks": self._checks("browser check")},
+                             batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        self.assertIn("skippedCheck", body["triggers"])
+        self.assertEqual(body["skippedChecks"], [{
+            "check": "browser check", "attempted": "npx playwright test", "reason": "Playwright not started",
+        }])
+
+    def test_skipped_check_is_accepted_when_strict_is_off(self):
+        repo, batch = self._repo_batch()
+        self.run_cfq("settings", "set", "--repo", str(repo), "strictWorkerReport", "false", check=True)
+        body = json.loads(self._verdict({"phase": "02-x", "status": "green", "checks": self._checks("browser check")},
+                                        batch_dir=batch).stdout)
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertNotIn("skippedCheck", body["triggers"])
+
+    def test_skipped_check_without_evidence_is_rejected_and_parks_nothing(self):
+        repo, batch = self._repo_batch()
+        for entry in UNPROVEN_SKIPS:
+            proc = self._verdict({"phase": "02-x", "status": "green", "checks": [entry],
+                                  "outOfScope": self._oos("A finding")}, batch_dir=batch)
+            self.assertNotEqual(proc.returncode, 0, entry)
+            self.assertEqual(proc.stdout, "", entry)
+            err = json.loads(proc.stderr)
+            self.assertEqual(err["status"], "MALFORMED_REPORT", entry)
+            for word in ("browser check", "attempted", "reason"):
+                self.assertIn(word, err["detail"], entry)
+        self.assertEqual(self._plan_files(repo), [])
+
+    def test_unproven_skipped_check_is_accepted_when_strict_is_off(self):
+        repo, batch = self._repo_batch()
+        self.run_cfq("settings", "set", "--repo", str(repo), "strictWorkerReport", "false", check=True)
+        for entry in UNPROVEN_SKIPS:
+            proc = self._verdict({"phase": "02-x", "status": "green", "checks": [entry]}, batch_dir=batch)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["verdict"], "CONTINUE")
+
+    def test_unproven_skipped_check_is_accepted_in_a_red_report(self):
+        proc = self._verdict({"phase": "02-x", "status": "red", "errors": ["boom"],
+                              "checks": [UNPROVEN_SKIPS[0]]})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["verdict"], "STOP")
+
+    def test_green_without_checks_continues(self):
+        body = json.loads(self._verdict({"phase": "02-x", "status": "green"}).stdout)
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["skippedChecks"], [])
+
+    def test_malformed_checks_are_rejected(self):
+        for bad in ("pytest ran", [{"check": "x"}], [{"check": "x", "status": "maybe"}],
+                    ["x"], [{"status": "ran"}]):
+            proc = self._verdict({"phase": "02-x", "status": "green", "checks": bad})
+            self.assertNotEqual(proc.returncode, 0, bad)
+            self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+
+    def test_skipped_check_and_omitted_trigger_give_both_triggers(self):
+        body = json.loads(self._verdict({"phase": "02-x", "status": "green", "triggers": ["omitted"],
+                                         "checks": self._checks("browser check")}).stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        self.assertEqual(sorted(body["triggers"]), ["omitted", "skippedCheck"])
+
+    def test_worker_written_skipped_check_trigger_is_not_trusted(self):
+        body = json.loads(self._verdict({"phase": "02-x", "status": "green", "triggers": ["skippedCheck"],
+                                         "checks": self._checks()}).stdout)
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["triggers"], [])
+
     def test_malformed_json_fails_loudly_never_silent_continue(self):
         run_env = self._base_env()
         run_env["HOME"] = str(self.home)
@@ -492,6 +763,359 @@ class WorkerVerdictTest(CfqTestCase):
         err = json.loads(proc.stderr)
         self.assertIn("status", err)
         self.assertNotEqual(err["status"], "OK")
+
+
+class WorkerReportFileTest(CfqTestCase):
+    """`worker report` stores a report in the batch directory; `worker verdict --from-file` reads
+    and consumes it."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo("reportrepo")
+        self.batch_dir = self.repo / ".claude/cfq/impl/001-2026-01-01-x"
+        self.batch_dir.mkdir(parents=True)
+        self.report_file = self.batch_dir / ".worker-report.json"
+        self.source = self._repos_dir / "report-in.json"
+
+    def _cfq(self, *args, stdin=""):
+        run_env = self._base_env()
+        run_env["HOME"] = str(self.home)
+        return subprocess.run(
+            [str(CFQ_BIN), "worker", *args], input=stdin, capture_output=True, text=True, env=run_env,
+        )
+
+    def _store(self, report_obj):
+        self.source.write_text(json.dumps(report_obj))
+        return self._cfq("report", str(self.batch_dir), str(self.source))
+
+    def _from_file(self):
+        return self._cfq("verdict", str(self.batch_dir), "--from-file")
+
+    REPORTS = (
+        {"phase": "02-x", "status": "green", "triggers": ["omitted"],
+         "checks": [{"check": "unit tests", "status": "ran", "result": "3 passed"}]},
+        {"phase": "02-x", "status": "red", "errors": ["boom"]},
+        {"phase": "02-x", "status": "question", "question": "Which one?"},
+        {"phase": "02-x", "status": "escalate", "handover": {"done": "nothing"}},
+    )
+
+    def test_report_stores_the_object(self):
+        report = self.REPORTS[0]
+        proc = self._store(report)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["status"], "OK")
+        self.assertEqual(body["reportFile"], str(self.report_file.resolve()))
+        self.assertEqual(json.loads(self.report_file.read_text()), report)
+
+    def test_report_reads_standard_input_for_a_dash(self):
+        report = self.REPORTS[1]
+        proc = self._cfq("report", str(self.batch_dir), "-", stdin=json.dumps(report))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(self.report_file.read_text()), report)
+
+    def test_report_refuses_malformed_input_and_writes_nothing(self):
+        bad = (
+            "{not json",
+            '["green"]',
+            json.dumps({"phase": "02-x", "status": "yellow"}),
+            json.dumps({"status": "green"}),
+            json.dumps({"phase": "  ", "status": "green"}),
+            json.dumps({"phase": 2, "status": "red"}),
+            json.dumps({"phase": "02-x", "status": "escalate"}),
+            json.dumps({"phase": "02-x", "status": "green", "checks": [{"check": "x"}]}),
+            json.dumps({"phase": "02-x", "status": "green", "outOfScope": "text"}),
+        )
+        for previous in (None, '{"kept": true}\n'):
+            if previous is not None:
+                self.report_file.write_text(previous)
+            for raw in bad:
+                proc = self._cfq("report", str(self.batch_dir), "-", stdin=raw)
+                self.assertNotEqual(proc.returncode, 0, raw)
+                self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT", raw)
+                if previous is None:
+                    self.assertFalse(self.report_file.exists(), raw)
+                else:
+                    self.assertEqual(self.report_file.read_text(), previous, raw)
+
+    def test_report_and_from_file_refuse_a_skipped_check_without_evidence(self):
+        for entry in UNPROVEN_SKIPS:
+            report = {"phase": "02-x", "status": "green", "checks": [entry]}
+            stored = self._store(report)
+            self.assertFalse(self.report_file.exists(), entry)
+            self.report_file.write_text(json.dumps(report))
+            consumed = self._from_file()
+            self.assertTrue(self.report_file.exists(), entry)
+            self.report_file.unlink()
+            for proc in (stored, consumed):
+                self.assertNotEqual(proc.returncode, 0, entry)
+                err = json.loads(proc.stderr)
+                self.assertEqual(err["status"], "MALFORMED_REPORT", entry)
+                for word in ("browser check", "attempted", "reason"):
+                    self.assertIn(word, err["detail"], entry)
+
+    def test_skipped_check_with_evidence_is_stored_and_asks(self):
+        check = dict(_SKIP, attempted="npx playwright test", reason="browser is not installed")
+        report = {"phase": "02-x", "status": "green", "checks": [check]}
+        self.assertEqual(self._store(report).returncode, 0)
+        self.assertEqual(json.loads(self.report_file.read_text()), report)
+        body = json.loads(self._from_file().stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        self.assertEqual(body["triggers"], ["skippedCheck"])
+        self.assertEqual(body["skippedChecks"], [{
+            "check": "browser check", "attempted": "npx playwright test", "reason": "browser is not installed",
+        }])
+
+    def test_report_stores_an_unproven_skip_when_strict_is_off_or_red(self):
+        red = {"phase": "02-x", "status": "red", "errors": ["boom"], "checks": [UNPROVEN_SKIPS[0]]}
+        self.assertEqual(self._store(red).returncode, 0)
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "strictWorkerReport", "false", check=True)
+        proc = self._store(dict(red, status="green"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_report_with_unreadable_source_is_malformed(self):
+        proc = self._cfq("report", str(self.batch_dir), str(self._repos_dir / "nope.json"))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+
+    def test_report_for_a_missing_batch_directory_is_no_batch(self):
+        proc = self._cfq("report", str(self.batch_dir) + "-missing", "-", stdin=json.dumps(self.REPORTS[1]))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "NO_BATCH")
+
+    def test_from_file_matches_the_stdin_verdict_and_consumes_the_file(self):
+        for report, verdict in zip(self.REPORTS, ("ASK", "STOP", "ASK", "ESCALATE")):
+            piped = self._cfq("verdict", str(self.batch_dir), stdin=json.dumps(report))
+            self.assertEqual(piped.returncode, 0, piped.stderr)
+            expected = json.loads(piped.stdout)
+            self.assertEqual(expected["verdict"], verdict)
+            self.assertNotIn("report", expected)
+            self.assertEqual(self._store(report).returncode, 0)
+            proc = self._from_file()
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), dict(expected, report=report))
+            self.assertFalse(self.report_file.exists(), report["status"])
+
+    def test_stdin_verdict_leaves_a_stored_report_alone(self):
+        self._store(self.REPORTS[0])
+        self._cfq("verdict", str(self.batch_dir), stdin=json.dumps(self.REPORTS[1]))
+        self.assertTrue(self.report_file.exists())
+
+    def test_second_from_file_call_is_no_report(self):
+        self._store(self.REPORTS[1])
+        self.assertEqual(self._from_file().returncode, 0)
+        proc = self._from_file()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(json.loads(proc.stderr)["status"], "NO_REPORT")
+
+    def test_failing_verdict_keeps_the_file(self):
+        self.report_file.write_text(json.dumps(
+            {"phase": "02-x", "status": "green", "outOfScope": [{"title": "t"}]}
+        ))
+        proc = self._from_file()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+        self.assertTrue(self.report_file.exists())
+
+
+class WorkerDeferredCommitTest(CfqTestCase):
+    """`worker brief --defer-commit`: the worker stops at "staged", `worker report --message-file`
+    stores the handover and `worker commit` commits exactly that staged state."""
+
+    MESSAGE = "Implement the phase\n\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\n"
+    HANDOVER_FILES = (".worker-report.json", ".worker-commit.json", ".tester-state.json")
+
+    def setUp(self):
+        super().setUp()
+        self.repo, self.batch_dir = self._git_batch("deferredrepo", "001-2026-01-01-x")
+        (self.batch_dir / "01-a.md").write_text(PHASE)
+        write_status(self.batch_dir)
+        self.report_file = self.batch_dir / ".worker-report.json"
+        self.commit_file = self.batch_dir / ".worker-commit.json"
+        self.message_file = self._repos_dir / "message.txt"
+        self.message_file.write_text(self.MESSAGE)
+
+    # ---- fixtures, as in test_phase.py: a real repo with a bare `origin` -------------------
+
+    def _init_repo(self, name):
+        repo = self._repos_dir / name
+        repo.mkdir(parents=True, exist_ok=True)
+        self.run_clean("git", "init", "-q", "-b", "main", cwd=repo)
+        self.run_clean("git", "config", "user.email", "a@b.c", cwd=repo)
+        self.run_clean("git", "config", "user.name", "a", cwd=repo)
+        self.run_clean("git", "commit", "--allow-empty", "-q", "-m", "init", cwd=repo)
+        return repo
+
+    def _git_batch(self, repo_name, batch_name):
+        repo = self._init_repo(repo_name)
+        remote = self._repos_dir / f"{repo.name}-remote.git"
+        self.run_clean("git", "init", "-q", "--bare", "-b", "main", str(remote))
+        self.run_clean("git", "remote", "add", "origin", str(remote), cwd=repo)
+        self.run_clean("git", "push", "-q", "origin", "main", cwd=repo)
+        batch = repo / ".claude" / "cfq" / "impl" / batch_name
+        batch.mkdir(parents=True)
+        return repo, batch
+
+    def _stage_change(self, filename="feature.txt", content="built\n"):
+        (self.repo / filename).write_text(content)
+        self.run_clean("git", "add", filename, cwd=self.repo)
+
+    def _head_sha(self):
+        return self.run_clean("git", "rev-parse", "HEAD", cwd=self.repo).stdout.strip()
+
+    # ---- calls -----------------------------------------------------------------------------
+
+    def _worker(self, *args):
+        return self.run_cfq("worker", *args, home=self.home)
+
+    def _brief(self, *flags):
+        proc = self._worker("brief", str(self.batch_dir), "--phase", "01", *flags)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads((self.batch_dir / ".worker-brief.json").read_text())
+
+    def _report(self, **fields):
+        report = {"phase": "01-a", "status": "green", **fields}
+        source = self._repos_dir / "report-in.json"
+        source.write_text(json.dumps(report))
+        return self._worker(
+            "report", str(self.batch_dir), str(source), "--message-file", str(self.message_file),
+        )
+
+    def _hand_over(self, **fields):
+        self._stage_change()
+        proc = self._report(**fields)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc
+
+    def _commit(self):
+        return self._worker("commit", str(self.batch_dir))
+
+    # ---- cases -----------------------------------------------------------------------------
+
+    def test_a_deferred_brief_offers_no_phase_commit(self):
+        brief = self._brief("--defer-commit")
+        self.assertEqual(brief["commitMode"], "deferred")
+        self.assertNotIn("phaseCommit", brief["commands"])
+        self.assertTrue(brief["commands"]["workerReport"].endswith("--message-file <message-file>"))
+
+    def test_a_deferred_brief_offers_the_report_call_without_strict_reports(self):
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "strictWorkerReport", "false", check=True)
+        brief = self._brief("--defer-commit")
+        self.assertTrue(brief["commands"]["workerReport"].endswith("--message-file <message-file>"))
+
+    def test_b_plain_brief_lets_the_worker_commit(self):
+        brief = self._brief()
+        self.assertEqual(brief["commitMode"], "worker")
+        self.assertIn("phaseCommit", brief["commands"])
+        self.assertNotIn("--message-file", brief["commands"]["workerReport"])
+
+    def test_brief_removes_an_earlier_handover(self):
+        self._hand_over()
+        self._brief("--defer-commit")
+        self.assertFalse(self.commit_file.exists())
+
+    def test_c_report_stores_the_handover(self):
+        proc = self._hand_over()
+        self.assertEqual(json.loads(proc.stdout)["commitFile"], str(self.commit_file.resolve()))
+        tree = self.run_clean("git", "write-tree", cwd=self.repo).stdout.strip()
+        self.assertEqual(
+            json.loads(self.commit_file.read_text()),
+            {"phase": "01-a", "message": self.MESSAGE, "tree": tree},
+        )
+
+    def test_d_message_file_with_a_red_report_is_malformed(self):
+        proc = self._report(status="red", errors=["boom"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+        self.assertFalse(self.report_file.exists())
+        self.assertFalse(self.commit_file.exists())
+
+    def test_unreadable_message_file_is_malformed(self):
+        self.message_file.unlink()
+        proc = self._report()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
+        self.assertFalse(self.report_file.exists())
+        self.assertFalse(self.commit_file.exists())
+
+    def test_report_without_a_message_file_drops_the_handover(self):
+        self._hand_over()
+        source = self._repos_dir / "question.json"
+        source.write_text(json.dumps({"phase": "01-a", "status": "question", "question": "Which?"}))
+        proc = self._worker("report", str(self.batch_dir), str(source))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(self.commit_file.exists())
+        body = json.loads(self._worker("verdict", str(self.batch_dir), "--from-file").stdout)
+        self.assertEqual(body["verdict"], "ASK")
+
+    def test_e_verdict_is_test_while_the_handover_is_pending(self):
+        for triggers in ([], ["omitted"]):
+            self._stage_change(content=f"{triggers}\n")
+            self.assertEqual(self._report(triggers=triggers).returncode, 0)
+            proc = self._worker("verdict", str(self.batch_dir), "--from-file")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            body = json.loads(proc.stdout)
+            self.assertEqual(body["verdict"], "TEST")
+            self.assertEqual(body["statusLines"], [])
+            self.assertEqual(body["triggers"], triggers)
+            self.assertTrue(self.report_file.exists())
+            self.assertTrue(self.commit_file.exists())
+
+    def test_f_commit_closes_the_phase_and_removes_the_handover(self):
+        self._hand_over(commit=None)
+        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "haiku"}
+        (self.batch_dir / ".tester-state.json").write_text(json.dumps(tester))
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["status"], "OK")
+        self.assertEqual(body["sha"], self._head_sha()[:len(body["sha"])])
+        self.assertTrue(body["sha"])
+        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit", "Cost"])
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["triggers"], [])
+        self.assertEqual(body["report"]["phase"], "01-a")
+        status = json.loads((self.batch_dir / "status.json").read_text())
+        self.assertEqual(status["phases"]["01-a"]["status"], "done")
+        entry = json.loads((self.batch_dir / "report.json").read_text())["phases"][-1]
+        self.assertEqual(entry["tester"], tester)
+        for name in self.HANDOVER_FILES:
+            self.assertFalse((self.batch_dir / name).exists(), name)
+
+    def test_g_commit_refuses_a_changed_tree(self):
+        self._hand_over()
+        self._stage_change("late.txt", "staged afterwards\n")
+        before = self._head_sha()
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "TREE_CHANGED")
+        self.assertEqual(self._head_sha(), before)
+        self.assertTrue(self.report_file.exists())
+        self.assertTrue(self.commit_file.exists())
+
+    def test_h_commit_without_a_handover(self):
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "NO_HANDOVER")
+
+    def test_i_commit_asks_for_the_reports_triggers(self):
+        self._hand_over(triggers=["omitted"], checks=[dict(_SKIP, attempted="x", reason="y")])
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        self.assertEqual(body["triggers"], ["omitted", "skippedCheck"])
+
+    def test_failed_phase_commit_stops_and_keeps_the_handover(self):
+        self.assertEqual(self._report().returncode, 0)  # nothing staged
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["status"], "NOTHING_STAGED")
+        self.assertEqual(body["verdict"], "STOP")
+        self.assertTrue(self.report_file.exists())
+        self.assertTrue(self.commit_file.exists())
 
 
 if __name__ == "__main__":

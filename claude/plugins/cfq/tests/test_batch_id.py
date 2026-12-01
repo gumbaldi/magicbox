@@ -5,12 +5,16 @@ numbered-batch-identity ledger.
 """
 
 import json
+import os
 import re
 import subprocess
 import unittest
 from datetime import datetime
+from unittest import mock
 
 from cfq_testlib import CfqTestCase, PLUGIN_ROOT, CFQ_BIN
+
+import cfq_batch_id
 
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 
@@ -325,24 +329,27 @@ class BatchIdTest(CfqTestCase):
             "alphabetical order after migration != numeric order",
         )
 
-        # second migration invocation is idempotent: nothing left to rename, no double-padding
-        out2 = self.json_out(self.run_cfq("batch", "migrate-width", str(repo19)))
-        self.assertEqual(out2["status"], "OK", "idempotent migrate-width status")
-        self.assertEqual(out2["migrated"], 0, "idempotent migrate-width migrated entries, want 0")
+        # a second allocate is idempotent: nothing left to rename, no double-padding
+        out2 = self.json_out(self._allocate(repo19, "2026-08-19", "another-batch"))
+        self.assertEqual(out2["status"], "OK", "second allocate status")
+        self.assertEqual(out2["batch"], "1001-2026-08-19-another-batch", "second allocate batch")
         self.assertTrue(
-            (done / "0001-2026-08-01-a").is_dir(), "idempotent migrate-width lost batch 1",
+            (done / "0001-2026-08-01-a").is_dir(), "second allocate lost batch 1",
         )
         self.assertFalse(
-            (done / "00001-2026-08-01-a").exists(), "idempotent migrate-width double-padded batch 1",
+            (done / "00001-2026-08-01-a").exists(), "second allocate double-padded batch 1",
         )
 
     def test_generic_width_migration_4_to_5(self):
         repo20 = self._plain_repo("repo20")
         self._reserve(repo20, 9999, "9999-2026-08-01-a")
         (repo20 / ".claude/cfq/impl/done/9999-2026-08-01-a").mkdir(parents=True)
-        out = self.json_out(self.run_cfq("batch", "migrate-width", str(repo20)))
-        self.assertEqual(out["status"], "OK", "4->5 migrate-width status")
-        self.assertEqual(out["width"], 5, "4->5 migrate-width width")
+        out = self.json_out(self._allocate(repo20, "2026-08-19", "next-after-5"))
+        self.assertEqual(out["status"], "OK", "4->5 allocate status")
+        self.assertEqual(out["width"], 5, "4->5 allocate width")
+        self.assertEqual(
+            out["batch"], "10000-2026-08-19-next-after-5", "4->5 allocate after migration",
+        )
         target20 = (repo20 / ".claude/cfq/changelog.yml").read_text()
         self.assertIn(
             "  batch: 09999-2026-08-01-a\n", target20, "4->5 changelog batch was not repadded",
@@ -350,10 +357,6 @@ class BatchIdTest(CfqTestCase):
         self.assertTrue(
             (repo20 / ".claude/cfq/impl/done/09999-2026-08-01-a").is_dir(),
             "4->5 done dir was not renamed",
-        )
-        out2 = self.json_out(self._allocate(repo20, "2026-08-19", "next-after-5"))
-        self.assertEqual(
-            out2["batch"], "10000-2026-08-19-next-after-5", "4->5 allocate after migration",
         )
 
     def test_migration_collision_before_rename(self):
@@ -382,8 +385,11 @@ class BatchIdTest(CfqTestCase):
         done = repo22 / ".claude/cfq/impl/done"
         (done / "0001-2026-08-01-a").mkdir(parents=True)
         (done / "002-2026-08-02-b").mkdir(parents=True)
-        out = self.json_out(self.run_cfq("batch", "migrate-width", str(repo22)))
-        self.assertEqual(out["status"], "OK", "interrupted-recovery migrate-width status")
+        # allocate refuses a mixed-width ledger (BATCH_LEDGER_MISMATCH) before it migrates, so the
+        # recovery path is driven through migrate_width() itself, in-process
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            _result, ok = cfq_batch_id.migrate_width(str(repo22))
+        self.assertTrue(ok, "interrupted-recovery migrate_width failed")
         target22 = (repo22 / ".claude/cfq/changelog.yml").read_text()
         self.assertIn(
             "  batch: 0002-2026-08-02-b\n", target22,
@@ -562,9 +568,9 @@ class BatchIdTest(CfqTestCase):
         self.assertTrue((batch_dir / ".planning").exists())
         self.assertEqual((batch_dir / "status.json").read_text(), "{not json")
 
-    # ---- review (phase 03 of batch 049: `.review` replaces `.planning` at the review gate) ----
+    # ---- ready: legacy `.review` cleanup ----
 
-    def _review_batch(self, name):
+    def _parked_batch(self, name):
         repo = self._plain_repo(name)
         batch_dir = repo / ".claude" / "cfq" / "impl" / "example-batch"
         batch_dir.mkdir(parents=True)
@@ -573,39 +579,8 @@ class BatchIdTest(CfqTestCase):
         (batch_dir / ".batch-context.md").write_text("## Goal\n\nG\n")
         return batch_dir
 
-    def test_review_writes_snapshot_and_removes_planning(self):
-        batch_dir = self._review_batch("repo-rv1")
-        proc = self.run_cfq("batch", "review", str(batch_dir), check=True)
-        self.assertIn("review ", proc.stdout)
-        self.assertFalse((batch_dir / ".planning").exists())
-        marker = json.loads((batch_dir / ".review").read_text())
-        self.assertIn("since", marker)
-        self.assertIn("shown", marker)
-        self.assertEqual(sorted(marker["files"]), [".batch-context.md", "01-a.md"])
-        for digest in marker["files"].values():
-            self.assertRegex(digest, r"^[0-9a-f]{64}$")
-
-    def test_review_second_call_keeps_since_and_updates_changed_hash_only(self):
-        batch_dir = self._review_batch("repo-rv2")
-        self.run_cfq("batch", "review", str(batch_dir), check=True)
-        first = json.loads((batch_dir / ".review").read_text())
-        (batch_dir / "01-a.md").write_text("# A changed\n")
-        self.run_cfq("batch", "review", str(batch_dir), check=True)
-        second = json.loads((batch_dir / ".review").read_text())
-        self.assertEqual(second["since"], first["since"])
-        self.assertNotEqual(second["files"]["01-a.md"], first["files"]["01-a.md"])
-        self.assertEqual(second["files"][".batch-context.md"], first["files"][".batch-context.md"])
-
-    def test_review_refuses_a_started_batch(self):
-        batch_dir = self._review_batch("repo-rv3")
-        (batch_dir / "done").mkdir()
-        (batch_dir / "done" / "00-x.md").write_text("# X\n")
-        proc = self.run_cfq("batch", "review", str(batch_dir))
-        self.assertEqual(proc.returncode, 1)
-        self.assertFalse((batch_dir / ".review").exists())
-
-    def test_ready_removes_review_marker(self):
-        batch_dir = self._review_batch("repo-rv4")
+    def test_ready_clears_a_leftover_review_marker(self):
+        batch_dir = self._parked_batch("repo-rv4")
         (batch_dir / ".planning").unlink()
         (batch_dir / ".review").write_text("{}\n")
         proc = self.run_cfq("batch", "ready", str(batch_dir), check=True)
@@ -614,7 +589,7 @@ class BatchIdTest(CfqTestCase):
         self.assertNotIn("already ready", proc.stdout)
 
     def test_ready_removes_both_markers(self):
-        batch_dir = self._review_batch("repo-rv5")
+        batch_dir = self._parked_batch("repo-rv5")
         (batch_dir / ".review").write_text("{}\n")
         proc = self.run_cfq("batch", "ready", str(batch_dir), check=True)
         self.assertFalse((batch_dir / ".review").exists())
@@ -622,10 +597,82 @@ class BatchIdTest(CfqTestCase):
         self.assertEqual(proc.stdout.count("removed"), 2, proc.stdout)
 
     def test_ready_with_neither_marker_says_already_ready(self):
-        batch_dir = self._review_batch("repo-rv6")
+        batch_dir = self._parked_batch("repo-rv6")
         (batch_dir / ".planning").unlink()
         proc = self.run_cfq("batch", "ready", str(batch_dir), check=True)
         self.assertIn("already ready", proc.stdout)
+
+    def test_review_verb_is_gone(self):
+        batch_dir = self._parked_batch("repo-rv7")
+        proc = self.run_cfq("batch", "review", str(batch_dir))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertTrue((batch_dir / ".planning").exists())
+        self.assertFalse((batch_dir / ".review").exists())
+
+
+class AuditBarrierTest(CfqTestCase):
+    """`batch audit start|done` -- the `.audit` marker that holds `batch ready` while the
+    post-write audit runs, and `auditBarrier`, the setting that switches it off."""
+
+    def _batch(self, name):
+        repo = self._repos_dir / name
+        batch_dir = repo / ".claude" / "cfq" / "impl" / "example-batch"
+        batch_dir.mkdir(parents=True)
+        (batch_dir / ".planning").write_text("2026-08-19T10:00:00+02:00\n")
+        (batch_dir / "01-a.md").write_text("# A\n")
+        (batch_dir / ".batch-context.md").write_text("## Goal\n\nG\n")
+        return batch_dir
+
+    def test_start_writes_marker_and_counts_runs(self):
+        batch_dir = self._batch("repo-au1")
+        proc = self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        self.assertIn("audit started", proc.stdout)
+        first = json.loads((batch_dir / ".audit").read_text())
+        self.assertEqual(first["runs"], 1)
+        self.assertIn("started", first)
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        second = json.loads((batch_dir / ".audit").read_text())
+        self.assertEqual(second["runs"], 2)
+        self.assertEqual(second["started"], first["started"])
+
+    def test_ready_refuses_while_audit_runs(self):
+        batch_dir = self._batch("repo-au3")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        proc = self.run_cfq("batch", "ready", str(batch_dir))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertTrue((batch_dir / ".planning").exists())
+        self.assertTrue((batch_dir / ".audit").exists())
+
+    def test_done_removes_marker_records_the_run_and_unblocks_ready(self):
+        batch_dir = self._batch("repo-au4")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        started = json.loads((batch_dir / ".audit").read_text())["started"]
+        proc = self.run_cfq("batch", "audit", str(batch_dir), "done", "--findings", "2", check=True)
+        self.assertIn("audit done 2 findings", proc.stdout)
+        self.assertFalse((batch_dir / ".audit").exists())
+        report = json.loads((batch_dir / "report.json").read_text())
+        self.assertEqual(len(report["audit"]), 1)
+        entry = report["audit"][0]
+        self.assertEqual(set(entry), {"started", "finished", "findings"})
+        self.assertEqual(entry["started"], started)
+        self.assertEqual(entry["findings"], 2)
+        self.run_cfq("batch", "ready", str(batch_dir), check=True)
+        self.assertFalse((batch_dir / ".planning").exists())
+
+    def test_done_without_marker_is_idempotent(self):
+        batch_dir = self._batch("repo-au5")
+        proc = self.run_cfq("batch", "audit", str(batch_dir), "done", check=True)
+        self.assertIn("no audit running", proc.stdout)
+        self.assertFalse((batch_dir / "report.json").exists())
+
+    def test_switch_off_writes_no_marker_and_ignores_an_existing_one(self):
+        batch_dir = self._batch("repo-au6")
+        off = {"CFQ_AUDIT_BARRIER": "0"}
+        self.run_cfq("batch", "audit", str(batch_dir), "start", env=off, check=True)
+        self.assertFalse((batch_dir / ".audit").exists())
+        (batch_dir / ".audit").write_text('{"started": "x", "runs": 1}\n')
+        self.run_cfq("batch", "ready", str(batch_dir), env=off, check=True)
+        self.assertFalse((batch_dir / ".planning").exists())
 
 
 if __name__ == "__main__":

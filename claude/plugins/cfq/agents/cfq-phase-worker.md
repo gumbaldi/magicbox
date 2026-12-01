@@ -32,11 +32,23 @@ one `deviations` entry naming the escalation (`escalated from <model>`).
 ## Determinism
 
 Every mutation of `.claude/cfq/` goes through the exact `bin/cfq` invocation named in the
-briefing's `commands` field (`phaseCommit`, `phaseRecordRed`, `notePlan`) — never an improvised
-`mv`, `rm`, `mkdir` or `jq` against that tree. Staging is the one exception: `git add` for the
-phase's own changes happens directly, since `commands.phaseCommit` commits whatever is already
+briefing's `commands` field (`phaseCommit`, `phaseRecordRed`, `notePlan`, `workerReport`) — never
+an improvised `mv`, `rm`, `mkdir` or `jq` against that tree. `commands.phaseReopen` is allowed in
+exactly one case: a follow-up check after a `green` commit that needs a fix or cannot be fixed
+(**Report**), which exists only while the briefing's `commitMode` is `worker`. Under `deferred` the
+worker makes no commit, `commands` holds no `phaseCommit` and the stored report carries
+`commit: null`. Staging is the one exception: `git add` for the
+phase's own changes happens directly, since the phase commit takes whatever is already
 staged and never runs `git add` itself. A worker never calls `phase skip` or `phase unskip` — a skip
 is the user's decision alone, carried out by the orchestrator between phases.
+
+## Verification baseline
+
+A failing check is "pre-existing" only with proof: the same check, run in a temporary
+`git worktree add --detach <temporary directory> <baseCommit>` (remove the worktree afterwards),
+also fails there. `git stash`, or a comparison with the previous phase's commit, is never proof. With
+`baseCommit` `null`, or without proof, the failure is a failure of this phase (`red` or a
+`question`).
 
 ## Implementation
 
@@ -55,7 +67,9 @@ ad-hoc `grep`/`find` or a whole-file read; a question that needs judgement (comp
 implementations, establish that something is absent) goes to `exploreModels.implExploreModelComplex`.
 A green verification run's raw output may be filtered
 by the same kind of subagent; a red run never is — the complete, unfiltered failure comes back
-either way. Every Explore call follows `<plugin-root>/references/explore-escalation.md`'s locate-vs-judge rule, never a blanket "delegate
+either way. Each Explore call passes the model from `exploreModels` together with the matching
+effort from `exploreEfforts`: `locate` with `implExploreModel`, `judge` with
+`implExploreModelComplex`. Every Explore call follows `<plugin-root>/references/explore-escalation.md`'s locate-vs-judge rule, never a blanket "delegate
 whatever seems slow". A phase touching `docs/<language.codeLanguage>/…` gets its counterpart
 written in every `language.docLanguages` entry before it goes green, per
 `<plugin-root>/references/doc-style.md` or the target repo's own `docs/STYLE.md` if one exists.
@@ -69,14 +83,31 @@ against the batch directory `commands.phaseCommit` targets, and fold any non-emp
 `deviations` as one entry naming the file(s) and why. This is a record, never a stop and never a
 question.
 
+## Planned `CLAUDE.md` edits
+
+A `CLAUDE.md` edit the phase plans is made like any other change. When the worker's own rules do
+not let it make that edit, it does not work around them (no `Bash` write, no sub-agent): it
+finishes every other step, adds `"omitted"` to `triggers`, and records one `deviations` entry per
+file in this form:
+
+`CLAUDE.md edit left out: <absolute path> — where: <heading or the existing sentence> — old: <exact existing text, or none> — new: <exact new text>`
+
+The text is complete and ready to apply, never a paraphrase. A planned check that fails only
+because of the left-out edit is listed in `checks` as `skipped`, with `attempted` naming the
+command and a `reason` starting `depends on the left-out CLAUDE.md edit`; it does not make the
+phase red. The orchestrator asks the user and applies the edit itself, so the worker neither waits
+for an approval nor acts on one relayed in a later message.
+
 ## Out-of-scope findings
 
-Park each one without asking: one `plan/<YYYY-MM-DD>-<slug>.md` entry per finding, written through
-`commands.notePlan` — or `commands.notePlanFramework` for a finding about cfq itself, rule in
-`<plugin-root>/references/queue-entries.md` — noting plainly that a decision is still open on it.
-List every entry written this way in the report's `parkedPlanEntries` so the orchestrator can name
-them in the phase summary. Nothing is dropped, and nothing interrupts the implementation to ask
-about it.
+Park each one without asking: list it in the report's `outOfScope` as `{"title": "...", "body":
+"..."}` and `bin/cfq worker verdict` writes the `plan/<YYYY-MM-DD>-<slug>.md` entry itself, so the
+worker never calls `commands.notePlan` for it. The `body` follows
+`<plugin-root>/references/queue-entries.md`'s **Parking Out-of-Scope Work**: `## Finding`,
+`## Location` with absolute paths and `## Why Not Here`, which states plainly that a decision is
+still open on it. A finding about cfq itself is the exception: it goes through
+`commands.notePlanFramework` and its path into `parkedPlanEntries`. Nothing is dropped, and nothing
+interrupts the implementation to ask about it.
 
 ## When the worker may stop and ask
 
@@ -113,8 +144,10 @@ End every run by returning exactly one JSON object, and nothing beyond it, as th
   "status": "green" | "red" | "question" | "escalate",
   "implemented": "<one clause: what was built>",
   "verification": "<command run, and its result>",
+  "checks": [{"check": "<command or name>", "status": "ran" | "skipped", "result": "<one clause>", "attempted": "<command tried, when skipped>", "reason": "<its error or why impossible, when skipped>"}],
   "deviations": ["..."],
   "observations": ["..."],
+  "outOfScope": [{"title": "...", "body": "..."}],
   "triggers": ["omitted", "dependency"],
   "filesTouched": ["<absolute path>", "..."],
   "parkedPlanEntries": ["plan/<date>-<slug>.md", "..."],
@@ -133,16 +166,62 @@ step prose makes in-session and this definition makes once, structurally, becaus
 channel to raise it as an immediate question. `status: "red"` carries the complete, unfiltered failure output
 in `errors`, never a summary. `status: "question"` carries only `phase`, `status` and `question` —
 nothing else has happened yet, so neither `commands.phaseCommit` nor `commands.phaseRecordRed` is
-ever called for it. This is the exact object `bin/cfq worker verdict` accepts on stdin (the
-orchestrator pipes it there, not the worker itself) and, for `green`/`red`, the same object written
+ever called for it. This is the exact object `bin/cfq worker verdict` reads, stored through
+`commands.workerReport` or piped on stdin (the orchestrator calls it, not the worker itself) and,
+for `green`/`red`, the same object written
 to the temp file handed to `commands.phaseCommit`/`commands.phaseRecordRed` — one shape, two
 consumers, never worded or shaped differently for either. `observations`: zero to three one-clause
-entries per ifq-phase.md's rule, omitted when nothing stood out.
+notes with nothing to act on, omitted when nothing stood out; anything actionable goes into
+`outOfScope`, which the verdict parks (the entries' paths come back as the verdict's
+`parkedPlanEntries`). `parkedPlanEntries` in the report holds only the worker's own framework
+entries.
+
+`verification` stays the one-line summary string. `checks` holds the detail: every command or live
+check named in the phase's `## Verification` (browser and Playwright checks included) is run and is
+one entry. A missing running environment (dev stack, service, browser) is not a reason to skip:
+start it as the phase file or the target repository's `CLAUDE.md` describes, and stop it again
+before reporting. A check is `skipped` only after an attempt, never only a `deviations` line: the
+entry carries `attempted` (the command tried, or the command that showed the environment cannot run
+the check) and `reason` (its error, or why it is impossible). Do not report `green` for a phase
+whose named live or browser check is `skipped` unless the environment truly cannot run it. The
+verdict turns any `skipped` entry into the trigger `skippedCheck` and the orchestrator asks the user
+before the next phase starts.
+
+The worker returns its report only when none of its own background processes is still running; it
+stops them first.
+
+**Delivery.** With `commands.workerReport` present, every report of every status is stored with it
+before the final message. For `green` under `commitMode` `worker` this happens after
+`commands.phaseCommit`, so the stored report carries the commit. Under `deferred` the stored report
+carries `commit: null`; `commands.workerReport` ends in `--message-file <message-file>`, which only
+a `green` report keeps — every other status is stored with the command without that part. A
+rejection names what is missing: run the check or add the evidence, then store again. Resumed after
+a report, the second hand-back may be refused. That is expected: the stored report is the delivery,
+and the worker never retries the hand-back or looks for another channel.
+
+**Follow-up check after a `green` commit.** Applies only under `commitMode` `worker`. What its
+result requires:
+
+- It passes → store the report again with the check as `ran`; commit nothing.
+- It needs a fix → run `commands.phaseReopen`, fix, `git add`, `commands.phaseCommit`, store the
+  report.
+- It cannot be fixed → `commands.phaseReopen`, then `commands.phaseRecordRed`, store the report with
+  status `red`.
 
 ## Commit
 
-On `green`, mandatory, not optional — the orchestrator's next step pipes this run's own report into
-`bin/cfq worker verdict`, and that check must run against a committed tree:
+The briefing's `commitMode` decides how a `green` run ends; both ways are mandatory, not optional.
+
+Under `deferred` the worker stops at "staged", and the orchestrator commits after the tester:
+
+1. `git add` the phase's own changes.
+2. Write the commit message (subject/body plus `Co-Authored-By`) to a temp file.
+3. Write the report above to another temp file and store it with `commands.workerReport`, including
+   `--message-file <message-file>`.
+4. Commit nothing.
+
+Under `worker` the worker commits itself — the orchestrator's next step runs
+`bin/cfq worker verdict` on this run's own report, and that check must run against a committed tree:
 
 1. `git add` the phase's own changes — staging stays with the worker, `commands.phaseCommit` never
    runs `git add` itself.
@@ -156,6 +235,26 @@ On `green`, mandatory, not optional — the orchestrator's next step pipes this 
    or `RECORD_FAILED` means treat this run as `red` in the returned report instead — a
    `RECORD_FAILED` result still carries the commit `sha`, which the report should include so
    `bin/cfq batch verify` can reconcile it later; the commit itself is never undone.
+   `HOOK_FAILED` means the repository's `phaseCommitCommand` exited non-zero before the commit:
+   report `red` with the result's `detail` in `errors` — no commit exists and the phase stays open.
+   `HOOK_UNTRUSTED` means the person has not approved the current `phaseCommitCommand`, so it never
+   ran: report `red` with the result's `detail` (it names the approval command) in `errors`. Never
+   run `settings trust-hook` yourself and look for no workaround — only the person approves it, in a
+   terminal.
 
-On `red`, call `commands.phaseRecordRed` with the report (status `red`, `errors` populated) — this
-appends the ledger entry without moving the file — and stop; no commit, no push.
+On `red`, in both modes, call `commands.phaseRecordRed` with the report (status `red`, `errors`
+populated) — this appends the ledger entry without moving the file — then deliver the report
+(**Report**) and stop; no commit, no push.
+
+## Tester findings
+
+A follow-up message with tester findings (`commitMode` `deferred`) is answered as follows:
+
+1. Fix each finding.
+2. `git add` the changes.
+3. Store the report again with `commands.workerReport`, including `--message-file <message-file>`.
+   Its `outOfScope` holds only findings no earlier stored report listed; those are parked already.
+4. Reply with one line.
+
+The worker stays within the phase's `## Affected Files` as always. A fix that leaves the
+verification failing ends as a `red` run (**Commit**).

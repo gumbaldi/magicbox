@@ -1,3 +1,328 @@
+- batchNumber: 71
+  batch: 071-2026-12-01-readable-plans-and-report-layout
+  branch: cfq/071-2026-12-01-readable-plans-and-report-layout
+  base: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
+  started: 2026-12-01
+  status: done
+  finished: 2026-12-01
+  phases:
+    - phase: "01-render-code-and-loose-lists-in-markdown-lists"
+      status: "green"
+      summary: "md_min() renders indented fences inside their list item, keeps lists open across blank lines and emits ol start numbers"
+    - phase: "02-portal-payload-structured-phase-plan"
+      status: "green"
+      summary: "added phase_plan() so each portal phase payload carries a structured plan (summary, model, dependencies, files, sections) next to the unchanged planHtml"
+    - phase: "03-viewer-overview-tab-compact-plan-wider-page"
+      status: "green"
+      summary: "added the batch Overview tab (default when background or approach exist), the structured phase plan view, the Plan context filter and the 100rem page width with 90ch running text"
+    - phase: "04-pfq-writes-background-and-approach"
+      status: "green"
+      summary: "mandatory Background and Approach (with phase roadmap) in the batch context format, plus warn-only context-overview and context-roadmap lint checks"
+    - phase: "05-docs-and-release-0-52-0"
+      status: "green"
+      summary: "documented the batch overview, the Overview tab, the compact phase plan view and the renderer changes in README, usage guide, design notes and the plugin CLAUDE.md, and set the version to 0.52.0"
+- batchNumber: 70
+  batch: 070-2026-11-30-tester-agent-worker-models-and-effort-per-role
+  branch: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
+  base: cfq/069-2026-11-30-inbox-claude-md-path-pytest-gate-and-skill-budget
+  started: 2026-11-30
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-settings-worker-tester-explore-proofread"
+      status: "green"
+      summary: "Seven settings (workerModels, workerEffort, testerModel, testerEffort, exploreEffort, exploreEffortComplex, planProofRead) added to SCHEMA, the models/planning menu groups, the settings reference table, and test_05k_worker_tester_explore_settings."
+    - phase: "02-preflights-carry-new-settings"
+      status: "green"
+      summary: "Carried workerModels, exploreEffort, exploreEffortComplex and planProofRead into planningPolicy, and workerModels, workerEffort, testerModel, testerEffort, exploreEffort and exploreEffortComplex into the ifq policy with the orchestratorModels fallback; added two tests and updated the docs key lists."
+    - phase: "03-worker-model-and-effort-from-worker-models"
+      status: "green"
+      summary: "worker brief resolves default, allowed and escalation models from workerModels (falling back to implModels) and passes effort and exploreEfforts, with parse_phase_body returning effort and reason"
+    - phase: "04-lint-model-section-and-plan-hygiene"
+      status: "green"
+      summary: "cfq_lint reads workerModels (implModels fallback) and checks the Model reason and effort; warn-only haiku-size, placeholder and out-of-scope-missing checks; phase template gains ## Out of Scope; tests for each new check"
+    - phase: "05-phase-rules-sonnet-default-haiku-where-it-fits"
+      status: "green"
+      summary: "rewrote phase-quality.md rule 8, added rules 11 and 12 with matching frame text, and pointed plan-for-queue at planningPolicy.workerModels"
+    - phase: "06-pass-model-and-effort-on-every-spawn"
+      status: "green"
+      summary: "every sub-agent spawn instruction (Explore, phase worker, audit agent) names its model and the configured effort"
+    - phase: "07-proofread-cheaper-model-phases"
+      status: "green"
+      summary: "a cfq-plan-proofreader agent that the post-write audit spawns next to the audit agent for phases below the default worker, with a Proof-Read status line"
+    - phase: "08-worker-hands-over-staged-phase"
+      status: "green"
+      summary: "deferred commit mode in cfq_worker.py: brief --defer-commit, report --message-file handover, verdict TEST while it is pending, and the new worker commit verb that commits only an unchanged staged tree"
+    - phase: "09-tester-brief-report-verdict"
+      status: "green"
+      summary: "scripts/cfq_tester.py with the brief, report and verdict verbs, its tests and the bin/cfq tester noun"
+    - phase: "10-run-tester-before-orchestrator-commit"
+      status: "green"
+      summary: "new cfq-phase-tester agent, deferred commit mode and a tester-findings section in the phase worker, and section 3a Tester in the orchestrator reference"
+    - phase: "11-tester-and-proofread-cost-layers"
+      status: "green"
+      summary: "tester and proofread become their own telemetry layers in cfq_telemetry.py and cfq_report.py (layer names, resolver, build_layers loop, schema-1 shims, summary output order with tester) and the layer tests in test_telemetry.py, test_report.py and test_portal.py cover them, including a new tester/proofread scenario and test"
+    - phase: "12-portal-data-compare-by-worker-model"
+      status: "green"
+      summary: "worker_model_comparison() in cfq_lib/flags.py, its workerModels key in queue.js written by sync(), and the attempt tester carry-through in attempt_payload(), with tests and viewer fixtures"
+    - phase: "13-viewer-worker-model-panel-and-layer-labels"
+      status: "green"
+      summary: "A Worker models panel (renderModels, registered as the models panel at order 30) on the Trends tab with a legend and a numbers table per worker model family; tester and proof-reader layer labels in the batch-cost.js label tables and output-bar parts, with their tints in style.css; tests extended for the panel, its empty state and the new labels"
+    - phase: "14-docs-and-release-0-51-0"
+      status: "green"
+      summary: "documented the tester step, worker-model and effort settings, proof-reading and six cost layers in the user docs and design notes and set version 0.51.0, with the CLAUDE.md edit left for the user"
+- batchNumber: 69
+  batch: 069-2026-11-30-inbox-claude-md-path-pytest-gate-and-skill-budget
+  branch: cfq/069-2026-11-30-inbox-claude-md-path-pytest-gate-and-skill-budget
+  base: cfq/068-2026-11-30-session-tool-probe-and-file-based-worker-reports
+  started: 2026-11-30
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-drop-the-pytest-requirement"
+      status: "green"
+      summary: "Removed the requiredTools key (py:pytest) from the repository settings via cfq settings unset, and replaced the pytest paragraph in claude/plugins/cfq/CLAUDE.md with a note that the suite is stdlib unittest and CI installs pytest."
+    - phase: "02-document-the-left-out-claude-md-path"
+      status: "green"
+      summary: "documented the path for a left-out CLAUDE.md edit in the worker definition, the orchestrator reference, the README and the design notes"
+    - phase: "03-slim-the-planning-skill"
+      status: "green"
+      summary: "moved the rare-path instructions of the planning skill into reference files, bringing SKILL.md to 14393 characters as loaded"
+    - phase: "04-add-the-worker-row-and-release-0-50-0"
+      status: "green"
+      summary: "Added the `worker` row to the README command reference table after the `trash` row and bumped cfq's plugin version from 0.49.0 to 0.50.0."
+- batchNumber: 68
+  batch: 068-2026-11-30-session-tool-probe-and-file-based-worker-reports
+  branch: cfq/068-2026-11-30-session-tool-probe-and-file-based-worker-reports
+  base: cfq/067-2026-11-24-remove-dead-code-and-one-time-migrations
+  started: 2026-11-30
+  status: done
+  finished: 2026-11-30
+  phases:
+    - phase: "01-probe-required-python-modules-in-the-session-shell"
+      status: "green"
+      summary: "a probe command, returned by both preflights for lists with a py: entry, that checks requiredTools with the session shell's python3 and names the interpreter"
+    - phase: "02-deliver-the-worker-report-through-a-file"
+      status: "green"
+      summary: "added `worker report`, `worker verdict --from-file`, the commands `workerReport` and `phaseReopen`, and removal of a stale stored report by `worker brief`"
+    - phase: "03-require-evidence-for-skipped-checks"
+      status: "green"
+      summary: "strict green reports are refused when a skipped check lacks attempted or reason, skippedChecks lists check, attempted and reason, and report summary counts planned and skipped checks"
+    - phase: "04-teach-worker-and-orchestrator-the-new-report-rules"
+      status: "green"
+      summary: "worker, orchestrator, planner and batch-end texts describe the run-first check rule, skip evidence, the stored report, follow-up reopening and the Checks closing field"
+    - phase: "05-document-the-changes-and-release-0-49-0"
+      status: "green"
+      summary: "documented the session-shell tool check and the file-based worker report in README, configuration, design notes and setting descriptions, and set version 0.49.0 (the plugin CLAUDE.md edit is left out)"
+- batchNumber: 67
+  batch: 067-2026-11-24-remove-dead-code-and-one-time-migrations
+  branch: cfq/067-2026-11-24-remove-dead-code-and-one-time-migrations
+  base: cfq/066-2026-11-24-hook-gate-fail-closed-trust-prompt-escaping-and-ifq-load-time-preflight
+  started: 2026-11-25
+  status: done
+  finished: 2026-11-25
+  phases:
+    - phase: "01-remove-batch-migrate-width-verb"
+      status: "green"
+      summary: "Removed the batch migrate-width CLI verb (cmd_migrate_width, subparser, usage text, comment) and moved its three tests onto batch allocate / an in-process migrate_width call"
+    - phase: "02-drop-size-argument-from-the-context-gate"
+      status: "green"
+      summary: "Dropped the unused SIZE argument and SIZE= output from ctx_usage.py gate, the preflight's gate call/regex/contextGate.size, tests and docs"
+    - phase: "03-delete-unused-hook-trust-is-trusted"
+      status: "green"
+      summary: "Deleted hook_trust.is_trusted() and rewrote its eight test call sites to hook_trust.status(...) comparisons; renamed test_trust_then_is_trusted to test_trust_then_status_reads_trusted."
+    - phase: "04-remove-legacy-env-block-support"
+      status: "green"
+      summary: "Removed the env:repo-legacy source, settings migrate verb, (legacy env) note and the reminder notes in dashboard.md, setup-wizard.md and the code-for-queue SKILL.md; legacy env block values now report env:process"
+    - phase: "05-remove-legacy-portal-html-cleanup"
+      status: "green"
+      summary: "removed portal rebuild --migrate, migrate(), remove_legacy_html(), LEGACY_BATCH_HTML_RE and the automatic legacy-HTML cleanup in install_shell(); tests replaced by two new ones"
+    - phase: "06-document-the-removals-and-release-0-48-0"
+      status: "green"
+      summary: "Removed legacy env block, migrate and --migrate docs from README, CLAUDE.md and configuration.md, added the design-notes section and bumped cfq to 0.48.0"
+- batchNumber: 66
+  batch: 066-2026-11-24-hook-gate-fail-closed-trust-prompt-escaping-and-ifq-load-time-preflight
+  branch: cfq/066-2026-11-24-hook-gate-fail-closed-trust-prompt-escaping-and-ifq-load-time-preflight
+  base: cfq/065-2026-11-24-trusted-commit-hook-load-time-preflight-and-inbox-cleanup
+  started: 2026-11-24
+  status: done
+  finished: 2026-11-24
+  phases:
+    - phase: "01-harden-commit-hook-gate-and-trust-prompt"
+      status: "green"
+      summary: "fail-closed commit hook gate (runs only on trusted), hook_trust.control_characters helper, trust-hook refuses control characters and prints the command with repr"
+    - phase: "02-inject-the-ifq-preflight-at-load-time"
+      status: "green"
+      summary: "--injected mode for cfq_ifq_preflight.py, load-time preflight line in commands/ifq.md, injected/fallback rule in the skill's Step 3, updated preflightInjection description, seven test_injected_* tests"
+    - phase: "03-record-the-preflight-path-per-phase"
+      status: "green"
+      summary: "Optional preflight field (injected|fallback) validated in phase record and phase commit before any change, documented in ifq-phase.md and the skill's Step 3"
+    - phase: "04-document-and-release-0-47-0"
+      status: "green"
+      summary: "Documented the hardened trust prompt, the fail-closed gate, the /ifq load-time preflight and the preflight ledger metric in six files; released plugin 0.47.0"
+- batchNumber: 65
+  batch: 065-2026-11-24-trusted-commit-hook-load-time-preflight-and-inbox-cleanup
+  branch: cfq/065-2026-11-24-trusted-commit-hook-load-time-preflight-and-inbox-cleanup
+  base: cfq/064-2026-11-23-planning-cost-turn-cuts-and-gate-removal
+  started: 2026-11-24
+  status: done
+  finished: 2026-11-24
+  phases:
+    - phase: "01-hook-trust-store"
+      status: "green"
+      summary: "hook_trust.py trust store (store_path, command_hash, status, is_trusted, trust, revoke) and the settings trust-hook verb with terminal-only approval"
+    - phase: "02-gate-phase-commit-hook"
+      status: "green"
+      summary: "phase commit refuses an unapproved phaseCommitCommand with HOOK_UNTRUSTED before running it or committing; tests and worker/orchestrator prose updated"
+    - phase: "03-warn-untrusted-hook-at-ifq-start"
+      status: "green"
+      summary: "Commit Hook status line in the ifq preflight (done/warn, none when unset), SKILL.md paragraph and output-format entry"
+    - phase: "04-pfq-injected-preflight"
+      status: "green"
+      summary: "preflight-plan --injected (read-only, switch preflightInjection, INJECTION_OFF/PREFLIGHT_ERROR fallbacks), the injected block in commands/pfq.md, and the skill's injected/fallback and pendingImport handling"
+    - phase: "05-record-preflight-path-in-telemetry"
+      status: "green"
+      summary: "optional --preflight injected|fallback on planning close and telemetry record planning, stored as preflight on the planning record and report.json planning; Step 13 of the skill passes it"
+    - phase: "06-close-covered-inbox-entries-at-park"
+      status: "green"
+      summary: "The closing question lists covered and possibly covered inbox entries, and Park passes every covered, non-struck entry as one --from-plan argument"
+    - phase: "07-document-and-release-0-46-0"
+      status: "green"
+      summary: "Documented the commit hook approval, the load-time /pfq preflight, the preflight telemetry field and the inbox cleanup in configuration, usage, README, CLAUDE.md and design notes; bumped the plugin to 0.46.0"
+- batchNumber: 64
+  batch: 064-2026-11-23-planning-cost-turn-cuts-and-gate-removal
+  branch: cfq/064-2026-11-23-planning-cost-turn-cuts-and-gate-removal
+  base: cfq/063-2026-11-22-portal-redesign-cost-split-and-audit-barrier
+  started: 2026-11-23
+  status: done
+  finished: 2026-11-24
+  phases:
+    - phase: "01-planning-open-and-close-commands"
+      status: "green"
+      summary: "bin/cfq planning open and planning close bundle commands (scripts/cfq_planning.py) with the noun registered in bin/cfq and 13 tests"
+    - phase: "02-drop-review-marker-from-pfq-readers"
+      status: "green"
+      summary: "Removed the review marker from cfq_scan, the attention items and the pfq preflight (awaitingReview became awaitingAudit, Review status line dropped), with tests and docs updated"
+    - phase: "03-drop-review-marker-from-ifq-readers"
+      status: "green"
+      summary: "Removed the review parameter, review_set branch and review keys from the ifq preflight, dropped the awaiting-review wording from ifq-batch-start.md, added an audit-held planning-row test"
+    - phase: "04-remove-brief-review-flags"
+      status: "green"
+      summary: "Removed the --review, --phases, --gate and --changed modes and their renderers from cfq_brief.py, the BriefReviewTest class and the plan-for-queue half of reference check 9"
+    - phase: "05-remove-batch-review-verb-and-marker-helpers"
+      status: "green"
+      summary: "Removed the batch review verb, review_snapshot/read_review and the park .review branch; ready keeps the legacy .review cleanup; auditBarrier text now says batch ready refuses"
+    - phase: "06-remove-awaiting-review-from-the-portal"
+      status: "green"
+      summary: "Removed the awaiting_review state from the portal payload builder, viewer, styles and tests; the viewer renders stale awaiting_review payloads as planning via core.normalizeStatus"
+    - phase: "07-plan-flow-without-the-review-gate"
+      status: "green"
+      summary: "plan-for-queue ends without a release question: Security and Park run through planning open, Close and Report through planning close with the portal link; plan-review.md removed and the references, interaction policy and phase-quality text updated"
+    - phase: "08-parallel-reads-and-batched-edits"
+      status: "green"
+      summary: "Reading groups A and B in the pfq skill, one-response rules for phase writes and corrections, and a structural test for the groups"
+    - phase: "09-document-the-changes-and-release-0-45-0"
+      status: "green"
+      summary: "Documented the shorter planning flow in design notes, usage, README and CLAUDE.md, and bumped the plugin version to 0.45.0."
+- batchNumber: 63
+  batch: 063-2026-11-22-portal-redesign-cost-split-and-audit-barrier
+  branch: cfq/063-2026-11-22-portal-redesign-cost-split-and-audit-barrier
+  base: cfq/062-2026-11-22-portal-folder-links-and-report-timestamps
+  started: 2026-11-23
+  status: done
+  finished: 2026-11-23
+  phases:
+    - phase: "01-hold-the-review-gate-while-the-audit-runs"
+      status: "green"
+      summary: "batch audit start|done with a .audit marker, review/ready refusals, auditBarrier setting, scan and preflight awareness of .audit"
+    - phase: "02-wait-for-the-audit-in-plan-for-queue"
+      status: "green"
+      summary: "Post-Write Audit four-step wait procedure with the hourglass Phase Audit line, Re-check and Resuming a Review routing, run icon in ICONS and output-format, with tests"
+    - phase: "03-anchor-phase-sizes-on-affected-files"
+      status: "green"
+      summary: "Rule 5 of phase-quality.md now defines S/M/L by affected-file counts with a step up for real-browser checks"
+    - phase: "04-measure-active-time-in-telemetry"
+      status: "green"
+      summary: "Added ACTIVE_GAP_S, active_seconds() and the active_s field in build_record(), with unit and record-level tests and the whitelist entry"
+    - phase: "05-split-planning-and-implementation-in-portal-data"
+      status: "green"
+      summary: "time_of active_s, implementation_part, planning interviewDepth/phaseCount/audit, queue row cost.planning/implementation and time, recent_summary with RECENT_BATCHES, extended JS fixtures"
+    - phase: "06-rolling-baselines-cost-notes-and-attention-lists"
+      status: "green"
+      summary: "Rolling 50-phase size baselines ordered by finish time, cost outliers demoted to info notes, attention_items() and now_items() wired into queue.js as attention, attentionCounts and now"
+    - phase: "07-new-visual-system-and-top-bar"
+      status: "green"
+      summary: "New token-based portal stylesheet, top bar with repo switcher, breadcrumbs and shared search (/ handler moved to app.js), family-based model colours, fmtSpan and fmtActive"
+    - phase: "08-overview-now-attention-and-trends"
+      status: "green"
+      summary: "Overview rebuilt as Now, Needs attention, Last 10 batches (planning | implementation part cards and share bar), then tabs Batches (new Planning/Implementation columns), Trends (cost chart with planning/implementation grouping switch, calibration with baseline table), Todos, Plan inbox, Archive; KPI strip removed"
+    - phase: "09-batch-page-result-band-and-timeline"
+      status: "green"
+      summary: "Batch page header with result line, planning and implementation part cards, collapsed info notices and a new phase table (Time, Active, Notes); timeline with a local-time axis, date caption and plan/impl bar colours"
+    - phase: "10-cost-tab-split-by-planning-and-implementation"
+      status: "green"
+      summary: "The batch cost tab now opens with an output-by-part bar, shows planning and implementation tables side by side, then implementation by phase against the size baseline and agents grouped by part; sync() attaches phase.baseline"
+    - phase: "11-cross-repo-index-with-now-summaries"
+      status: "green"
+      summary: "repo_counts() gained now, attention and lastActivity; repos.js renders one Now/attention row per repo sorted by last activity, with styles and tests"
+    - phase: "12-document-check-in-browser-and-bump-version"
+      status: "green"
+      summary: "Documented the redesign (CLAUDE.md, README.md, usage.md, five new design-notes sections plus the price-table sentence), removed three unused CSS rules, replaced the info flag glyph, raised the plugin version to 0.44.0 and ran the real-browser check"
+- batchNumber: 62
+  batch: 062-2026-11-22-portal-folder-links-and-report-timestamps
+  branch: cfq/062-2026-11-22-portal-folder-links-and-report-timestamps
+  base: cfq/061-2026-11-22-question-visibility-review-gate-chain-tip-base-hooks-and-worker-contract
+  started: 2026-11-23
+  status: done
+  finished: 2026-11-23
+  phases:
+    - phase: "01-write-folder-targets-into-the-portal-payloads"
+      status: "green"
+      summary: "Portal phase, entry and batch payloads now carry folder targets (dir_target/file_target); file-level editor URLs removed, batch context keeps only its path"
+    - phase: "02-show-open-folder-and-copy-path-in-the-portal"
+      status: "green"
+      summary: "Portal renders 'Open folder' (edit.dir.url) and 'Copy path' for phases and entries via the new fileEditControls; batch header keeps folder pair and context is copy-only; editControls removed; fixtures and tests updated"
+    - phase: "03-take-report-timestamps-from-the-shared-helper"
+      status: "green"
+      summary: "ensure_report() and cmd_security() take their timestamps from render.now_iso() instead of starting `date -Iseconds`; new test test_timestamps_do_not_start_date guards the call and checks both stored timestamps against the ISO pattern."
+    - phase: "04-document-the-folder-links-and-raise-the-plugin-version"
+      status: "green"
+      summary: "Documented the folder links and copy-path control in design notes, README, configuration, usage and CLAUDE.md, and raised the cfq plugin version 0.42.0 to 0.43.0"
+- batchNumber: 61
+  batch: 061-2026-11-22-question-visibility-review-gate-chain-tip-base-hooks-and-worker-contract
+  branch: cfq/061-2026-11-22-question-visibility-review-gate-chain-tip-base-hooks-and-worker-contract
+  base: cfq/060-2026-10-27-portal-editor-links-host-paths-and-sync-freshness
+  started: 2026-11-23
+  status: done
+  finished: 2026-11-23
+  phases:
+    - phase: "01-show-question-context-inside-the-dialog"
+      status: "green"
+      summary: "Decision question context moved into the AskUserQuestion payload across the policy, grilling, orchestrator, ifq-phase and plan-for-queue prose, guarded by a new structural check"
+    - phase: "02-print-a-compact-review-gate"
+      status: "green"
+      summary: "Added brief --review --gate [--changed] (render_review_gate), six tests, and rewrote plan-review.md, plan-park.md and plan-for-queue SKILL.md Step 15 to put the compact gate into the release question text"
+    - phase: "03-recommend-the-chain-tip-as-base-branch"
+      status: "green"
+      summary: "chainTip base-branch recommendation by ancestry, diverged flag, baseBranchStrategy setting (chainTip|newest) with docs, tests and ifq-branch.md update"
+    - phase: "04-accept-drive-letter-paths-in-path-settings"
+      status: "green"
+      summary: "One shared ABS_PATH_PATTERN accepting empty, /abs, C:\\ and C:/ paths for reportDir, telemetrySyncRepo and frameworkRepo, with descriptions, docs and a table-driven test"
+    - phase: "05-run-a-repo-command-before-every-phase-commit"
+      status: "green"
+      summary: "phaseCommitCommand setting (repo-only) and its execution in phase commit before git commit, HOOK_FAILED status, docs and worker/reference prose"
+    - phase: "06-park-out-of-scope-findings-in-the-worker-verdict"
+      status: "green"
+      summary: "The worker verdict parks structured outOfScope findings as plan entries, normalizes commit to a sha string, and the strictWorkerReport setting (default true) switches it off; flags count the parked findings"
+    - phase: "07-ask-when-a-planned-check-was-not-run"
+      status: "green"
+      summary: "Worker report gains a checks list; verdict derives the skippedCheck trigger and skippedChecks, flags warn on skipped checks, docs for worker, orchestrator and stop rule"
+    - phase: "08-prove-pre-existing-failures-at-the-batch-base"
+      status: "green"
+      summary: "The briefing carries baseCommit (parent of the oldest CFQ-Batch phase commit, HEAD without one, null on failure); the worker agent gets a Verification baseline section and a background-process rule; phase-quality.md gets rule 10"
+    - phase: "09-document-the-batch-and-bump-the-plugin-version"
+      status: "green"
+      summary: "Seven design-note sections, configuration/usage/CLAUDE.md updates for the compact gate, phase commit hook, verdict parking and baseCommit, and plugin version 0.42.0"
 - batchNumber: 60
   batch: 060-2026-10-27-portal-editor-links-host-paths-and-sync-freshness
   branch: cfq/060-2026-10-27-portal-editor-links-host-paths-and-sync-freshness

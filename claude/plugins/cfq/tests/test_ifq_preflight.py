@@ -6,16 +6,19 @@ Python in batch `017` phase 09 (see batch `014` phase 02 for the shadowing patte
 """
 
 import json
+import os
+import shlex
 import shutil
 import sys
 import time
 import unittest
+from unittest import mock
 
 from cfq_testlib import CfqTestCase, PLUGIN_ROOT, SCRIPTS_DIR, write_status
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from cfq_lib import text  # noqa: E402
+from cfq_lib import hook_trust, text  # noqa: E402
 
 
 class IfqPreflightTest(CfqTestCase):
@@ -74,6 +77,96 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assertEqual(out["status"], "NO_REPO", msg=f"non-git status = {out}")
         self.assertNotIn("inbox", out, msg=f"NO_REPO result should carry no inbox key: {out}")
 
+    # ---- --injected (load-time variant of commands/ifq.md) -----------------------------------
+
+    def _cfq_set(self, *args):
+        self.run_clean(str(self._repos_dir / "bin" / "cfq"), "settings", "set", *args,
+                       env={"HOME": str(self.home)})
+
+    def _tree_snapshot(self, root):
+        return sorted((str(p.relative_to(root)), p.stat().st_mtime_ns) for p in root.rglob("*"))
+
+    def test_injected_matches_plain_result_and_marks_it(self):
+        repo = self._setup_repo("inj-fields")
+        batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
+        batch.mkdir(parents=True)
+        (batch / "01-a.md").write_text("# T\n\n## Size\n\nS\n")
+        self.run_clean("git", "-C", str(repo), "branch", "cfq/2026-01-01-solo")
+
+        plain = self.json_out(self._run_pf(str(repo)))
+        injected = self.json_out(self._run_pf(str(repo), "--injected"))
+        self.assertNotIn("injected", plain)
+        self.assertIs(injected["injected"], True)
+        self.assertEqual(plain["status"], "OK")
+        for key, value in plain.items():
+            self.assertEqual(injected[key], value, msg=f"{key} differs")
+
+    def test_injected_with_no_batch_keeps_the_ordinary_status(self):
+        repo = self._setup_repo("inj-empty")
+        proc = self._run_pf(str(repo), "--injected")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        out = self.json_out(proc)
+        self.assertEqual(out["status"], "NO_BATCH")
+        self.assertIs(out["injected"], True)
+
+    def test_injected_switch_off_reports_injection_off(self):
+        repo = self._setup_repo("inj-off")
+        self._cfq_set("--repo", str(repo), "preflightInjection", "false")
+        proc = self._run_pf(str(repo), "--injected")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertEqual(self.json_out(proc), {"status": "INJECTION_OFF", "injected": True})
+
+        other = self._setup_repo("inj-off-env")
+        proc = self._run_pf(str(other), "--injected", env={"CFQ_PREFLIGHT_INJECTION": "0"})
+        self.assertEqual(self.json_out(proc), {"status": "INJECTION_OFF", "injected": True})
+
+    def test_injected_internal_failure_reports_preflight_error(self):
+        import contextlib
+        import io
+
+        import cfq_ifq_preflight
+
+        repo = self._setup_repo("inj-fail")
+        for effect, detail in (
+            (RuntimeError("boom\nlast line"), "last line"),
+            (SystemExit(1), "preflight exited early"),
+        ):
+            buf = io.StringIO()
+            with mock.patch.object(cfq_ifq_preflight, "cmd_preflight", side_effect=effect):
+                with contextlib.redirect_stdout(buf):
+                    cfq_ifq_preflight.main([str(repo), "--injected"])
+            self.assertEqual(
+                json.loads(buf.getvalue()),
+                {"status": "PREFLIGHT_ERROR", "injected": True, "detail": detail},
+            )
+
+    def test_injected_outside_git_repo_reports_no_repo(self):
+        proc = self._run_pf(str(self._repos_dir / "does-not-exist"), "--injected")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        out = self.json_out(proc)
+        self.assertEqual(out["status"], "NO_REPO")
+        self.assertIs(out["injected"], True)
+
+    def test_injected_rejects_select_and_intent(self):
+        repo = self._setup_repo("inj-args")
+        for extra in (("--select", "x"), ("--intent", "resume")):
+            proc = self._run_pf(str(repo), "--injected", *extra)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            out = self.json_out(proc)
+            self.assertEqual(out["status"], "INVALID_ARGS", msg=f"{extra}: {out}")
+            self.assertIs(out["injected"], True)
+
+    def test_injected_is_read_only(self):
+        repo = self._setup_repo("inj-readonly")
+        batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
+        batch.mkdir(parents=True)
+        (batch / "01-a.md").write_text("# T\n\n## Size\n\nS\n")
+        write_status(batch)
+        root = repo / ".claude" / "cfq"
+        before = self._tree_snapshot(root)
+        self.assertEqual(self.json_out(self._run_pf(str(repo), "--injected"))["status"], "OK")
+        self.assertEqual(self._tree_snapshot(root), before)
+
     # ---- inbox.overview (batch 037 phase 03) --------------------------------------------------
 
     def test_inbox_overview_matches_real_note_list_call(self):
@@ -130,6 +223,25 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
             msg=f"missing reporting object: {out}",
         )
 
+    def test_policy_carries_worker_tester_and_effort_keys(self):
+        repo = self._setup_repo("worker-policy")
+        batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
+        batch.mkdir(parents=True)
+        (batch / "01-a.md").write_text("# T\n\n## Size\n\nS\n")
+
+        out = self.json_out(self._run_pf(str(repo)))
+        policy = out["policy"]
+        self.assertEqual(policy["workerModels"], ["sonnet", "haiku"], msg=f"policy = {policy}")
+        self.assertEqual(policy["workerEffort"], "high", msg=f"policy = {policy}")
+        self.assertEqual(policy["testerModel"], "haiku", msg=f"policy = {policy}")
+        self.assertEqual(policy["testerEffort"], "high", msg=f"policy = {policy}")
+        self.assertEqual(policy["exploreEffort"], "medium", msg=f"policy = {policy}")
+        self.assertEqual(policy["exploreEffortComplex"], "high", msg=f"policy = {policy}")
+
+        self._cfq_set("--repo", str(repo), "testerModel", "off")
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["testerModel"], "off", msg=f"policy = {out['policy']}")
+
     def test_use_ponytail_audit_not_in_policy(self):
         repo = self._setup_repo("ponytail-policy")
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
@@ -178,35 +290,104 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
     def test_required_tools_unset_gives_no_line_and_empty_lists(self):
         repo = self._tools_repo("tools-unset")
         out = self.json_out(self._run_pf(str(repo)))
-        self.assertEqual(out["requiredTools"], {"entries": [], "missing": []})
+        unset = {"entries": [], "missing": [], "probe": None}
+        self.assertEqual(out["requiredTools"], unset)
         self.assertNotIn("Required Tools", [e["label"] for e in out["statusLines"]])
 
         empty = self.json_out(self._run_pf(str(self._setup_repo("tools-unset-empty"))))
         self.assertEqual(empty["status"], "NO_BATCH")
-        self.assertEqual(empty["requiredTools"], {"entries": [], "missing": []})
+        self.assertEqual(empty["requiredTools"], unset)
+
+    HOOK = "echo checked"
+
+    def _hook_repo(self, name, with_batch=True):
+        repo = self._tools_repo(name) if with_batch else self._setup_repo(name)
+        self.run_cfq("settings", "set", "--repo", str(repo), "phaseCommitCommand", self.HOOK,
+                     check=True)
+        return repo
+
+    @staticmethod
+    def _hook_entries(out):
+        return [e for e in out["statusLines"] if e["label"] == "Commit Hook"]
+
+    def test_commit_hook_unset_gives_no_line(self):
+        out = self.json_out(self._run_pf(str(self._tools_repo("hook-unset"))))
+        self.assertEqual(self._hook_entries(out), [])
+
+    def test_commit_hook_not_approved_gives_warn_line_with_trust_command(self):
+        repo = self._hook_repo("hook-untrusted")
+        out = self.json_out(self._run_pf(str(repo)))
+        entries = self._hook_entries(out)
+        self.assertEqual(len(entries), 1, msg=f"statusLines = {out['statusLines']}")
+        self.assertEqual(entries[0]["icon"], "warn")
+        self.assertIn("phaseCommitCommand not approved", entries[0]["detail"])
+        self.assertIn(f"{self._repos_dir / 'bin' / 'cfq'} settings trust-hook --repo {repo}",
+                      entries[0]["detail"])
+        labels = [e["label"] for e in out["statusLines"]]
+        self.assertEqual(labels.index("Commit Hook"), labels.index("Plugin Boundaries") + 1)
+
+    def test_commit_hook_approved_gives_done_line(self):
+        repo = self._hook_repo("hook-trusted")
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            hook_trust.trust(repo, self.HOOK)
+        out = self.json_out(self._run_pf(str(repo)))
+        entries = self._hook_entries(out)
+        self.assertEqual(len(entries), 1, msg=f"statusLines = {out['statusLines']}")
+        self.assertEqual((entries[0]["icon"], entries[0]["detail"]),
+                         ("done", "phaseCommitCommand approved"))
+
+    def test_commit_hook_line_is_on_the_empty_result_with_required_tools(self):
+        repo = self._hook_repo("hook-empty", with_batch=False)
+        env = {"CFQ_REQUIRED_TOOLS": "sh"}
+        out = self.json_out(self._run_pf(str(repo), env=env))
+        self.assertEqual(out["status"], "NO_BATCH")
+        labels = [e["label"] for e in out["statusLines"]]
+        self.assertEqual(labels.count("Commit Hook"), 1, msg=f"labels = {labels}")
+        self.assertIn("Required Tools", labels)
+
+    def test_commit_hook_line_does_not_change_status_or_exit_code(self):
+        plain = self._tools_repo("hook-plain")
+        hooked = self._hook_repo("hook-hooked")
+        a, b = self._run_pf(str(plain)), self._run_pf(str(hooked))
+        self.assertEqual(a.returncode, b.returncode)
+        self.assertEqual(self.json_out(a)["status"], self.json_out(b)["status"])
 
     def test_required_tools_present_gives_done_line_after_plugin_boundaries(self):
         repo = self._tools_repo("tools-present")
-        out = self.json_out(self._run_pf(str(repo), env={"CFQ_REQUIRED_TOOLS": "py:json"}))
+        out = self.json_out(self._run_pf(str(repo), env={"CFQ_REQUIRED_TOOLS": "sh"}))
         labels = [e["label"] for e in out["statusLines"]]
         self.assertEqual(labels.index("Required Tools"), labels.index("Plugin Boundaries") + 1)
         entry = out["statusLines"][labels.index("Required Tools")]
         self.assertEqual((entry["icon"], entry["detail"]), ("done", "1 present"))
-        self.assertEqual(out["requiredTools"], {"entries": ["py:json"], "missing": []})
+        self.assertEqual(out["requiredTools"], {"entries": ["sh"], "missing": [], "probe": None})
 
     def test_required_tools_missing_gives_fail_line_on_every_path(self):
-        env = {"CFQ_REQUIRED_TOOLS": "py:json,py:cfq_no_such_module"}
+        env = {"CFQ_REQUIRED_TOOLS": "sh,cfq-no-such-tool"}
         for out in (
             self.json_out(self._run_pf(str(self._tools_repo("tools-missing")), env=env)),
             self.json_out(self._run_pf(str(self._setup_repo("tools-missing-empty")), env=env)),
         ):
-            self.assertEqual(out["requiredTools"]["missing"], ["py:cfq_no_such_module"])
+            self.assertEqual(out["requiredTools"]["missing"], ["cfq-no-such-tool"])
+            self.assertIsNone(out["requiredTools"]["probe"])
             entry = next(e for e in out["statusLines"] if e["label"] == "Required Tools")
             self.assertEqual(entry["icon"], "fail")
             self.assertEqual(
                 entry["detail"],
-                "missing: py:cfq_no_such_module · install them, then re-run /ifq",
+                "missing: cfq-no-such-tool · install them, then re-run /ifq",
             )
+
+    def test_required_tools_with_python_entry_hands_over_a_probe_on_every_path(self):
+        env = {"CFQ_REQUIRED_TOOLS": "py:json,py:cfq_no_such_module"}
+        for repo in (self._tools_repo("tools-probe"), self._setup_repo("tools-probe-empty")):
+            out = self.json_out(self._run_pf(str(repo), env=env))
+            required = out["requiredTools"]
+            self.assertEqual(required["entries"], ["py:json", "py:cfq_no_such_module"])
+            self.assertEqual(required["missing"], [])
+            self.assertEqual(
+                shlex.split(required["probe"]),
+                ["python3", str(self.scripts_copy / "cfq_lib" / "tools.py"), "ifq", str(repo)],
+            )
+            self.assertNotIn("Required Tools", [e["label"] for e in out["statusLines"]])
 
     def test_orchestrator_policy_present_and_true_by_default(self):
         repo = self._setup_repo("orch-default")
@@ -686,9 +867,10 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text("# T\n")
         out = self.json_out(self._run_pf(str(repo9)))
-        self.assertEqual(out["contextGate"]["size"], "M", msg=f"missing ## Size should default to M: {out}")
+        self.assertEqual(out["nextPhase"]["size"], "M", msg=f"missing ## Size should default to M: {out}")
+        self.assertNotIn("size", out["contextGate"], msg=f"contextGate carries no size: {out}")
         direct_gate = self.run_clean(
-            "python3", str(self.scripts_copy / "ctx_usage.py"), "gate", "M", "--repo", str(repo9),
+            "python3", str(self.scripts_copy / "ctx_usage.py"), "gate", "--repo", str(repo9),
             env={"HOME": str(self.home)},
         ).stdout
         # The original Bash test only ever looked for START/HANDOFF here, silently missing WARN
@@ -734,6 +916,31 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
 
     # ---- selection.queueText (batch 035 phase 03) --------------------------------------------
 
+    def test_audit_held_batch_shows_planning_and_is_not_selectable(self):
+        repo = self._setup_repo("queue-audit")
+        qdir = repo / ".claude" / "cfq" / "impl"
+        (qdir / "040-2026-09-22-ready-one").mkdir(parents=True)
+        (qdir / "040-2026-09-22-ready-one" / "01-a.md").touch()
+        (qdir / "041-2026-09-23-audited").mkdir(parents=True)
+        (qdir / "041-2026-09-23-audited" / "01-b.md").touch()
+        (qdir / "041-2026-09-23-audited" / ".audit").touch()
+
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["status"], "OK", msg=f"status = {out}")
+        selection = out["selection"]
+        self.assertEqual(selection["planning"], ["041-2026-09-23-audited"], msg=f"planning = {out}")
+        self.assertNotIn(
+            "041-2026-09-23-audited", [b["name"] for b in selection["selectable"]],
+            msg=f"audit-held batch is selectable: {selection}",
+        )
+        self.assertEqual(out["batch"]["name"], "040-2026-09-22-ready-one", msg=f"batch = {out}")
+        self.assertIn(
+            "planning", selection["queueText"].splitlines()[-1],
+            msg=f"queueText = {selection['queueText']!r}",
+        )
+        self.assertNotIn("awaiting review", selection["queueText"])
+        self.assertNotIn("review", selection, msg=f"selection keys = {sorted(selection)}")
+
     def test_queue_text_three_open_batches(self):
         repo = self._setup_repo("queue-three")
         qdir = repo / ".claude" / "cfq" / "impl"
@@ -767,52 +974,6 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
             out["selection"]["queueText"], expected,
             msg=f"queueText = {out['selection']['queueText']!r}",
         )
-
-    def test_queue_text_awaiting_review_row(self):
-        repo = self._setup_repo("queue-review")
-        qdir = repo / ".claude" / "cfq" / "impl"
-        (qdir / "035-2026-09-22-ifq-batch-gate").mkdir(parents=True)
-        (qdir / "035-2026-09-22-ifq-batch-gate" / "01-a.md").touch()
-        (qdir / "037-2026-09-23-cleanup-pass").mkdir(parents=True)
-        (qdir / "037-2026-09-23-cleanup-pass" / "01-c.md").touch()
-        (qdir / "037-2026-09-23-cleanup-pass" / ".planning").touch()
-        (qdir / "037-2026-09-23-cleanup-pass" / ".review").write_text("{}")
-
-        out = self.json_out(self._run_pf(str(repo)))
-        self.assertEqual(out["status"], "OK", msg=f"status = {out}")
-        rows = [
-            ["035", "2026-09-22", "ifq-batch-gate", "ready · selected"],
-            ["037", "2026-09-23", "cleanup-pass", "awaiting review"],
-        ]
-        expected = "QUEUE · 2 open\n" + "\n".join(
-            text.table(rows, headers=["#", "Date", "Topic", "Status"])
-        )
-        self.assertEqual(out["selection"]["queueText"], expected, msg=f"queueText = {out['selection']}")
-        self.assertEqual(
-            out["selection"]["review"], ["037-2026-09-23-cleanup-pass"], msg=f"review = {out['selection']}"
-        )
-        self.assertIn(
-            "037-2026-09-23-cleanup-pass", out["selection"]["planning"],
-            msg=f"planning = {out['selection']}",
-        )
-
-    def test_only_review_batch_is_unselectable(self):
-        repo = self._setup_repo("queue-review-only")
-        qdir = repo / ".claude" / "cfq" / "impl"
-        name = "037-2026-09-23-cleanup-pass"
-        (qdir / name).mkdir(parents=True)
-        (qdir / name / "01-c.md").touch()
-        (qdir / name / ".planning").touch()
-        (qdir / name / ".review").write_text("{}")
-
-        out = self.json_out(self._run_pf(str(repo)))
-        self.assertEqual(out["status"], "NO_BATCH", msg=f"status = {out}")
-        self.assertEqual(out["selection"]["review"], [name], msg=f"review = {out['selection']}")
-        self.assertIn("awaiting review", out["selection"]["queueText"], msg=f"selection = {out['selection']}")
-
-        out = self.json_out(self._run_pf(str(repo), "--select", name))
-        self.assertEqual(out["status"], "SELECT_UNAVAILABLE", msg=f"--select review = {out}")
-        self.assertEqual(out["selection"]["review"], [name], msg=f"review = {out['selection']}")
 
     def test_queue_text_unknown_dependency_shown_in_same_cell(self):
         repo = self._setup_repo("queue-unknown-dep")
@@ -1249,7 +1410,12 @@ x
 1. x
 ## Verification
 `bash tests/foo.sh` must exit 0
-"""
+""" + "\n## Out of Scope\n\n- Nothing else.\n"
+
+    OVERVIEW_CONTEXT = (
+        "# Batch Context\n\n## Goal\nDoes a thing.\n"
+        "## Background\nA reason.\n\n## Approach\nA way.\n\n- 01 — x\n"
+    )
 
     def test_lint_clean_batch_routine(self):
         repo = self._setup_repo("lint-clean")
@@ -1258,7 +1424,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
 
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(out["status"], "OK", msg=f"status = {out}")
@@ -1284,7 +1450,7 @@ x
 ## Changes
 1. x
 """)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
 
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(
@@ -1306,7 +1472,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\n")
 
         out = self.json_out(self._run_pf(str(repo)))
@@ -1333,7 +1499,7 @@ x
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
         batch.mkdir(parents=True)
         (batch / "01-a.md").write_text(self._clean_phase_body(target))
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\nalso-missing\n")
 
         out = self.json_out(self._run_pf(str(repo)))
@@ -1364,8 +1530,11 @@ x
 - `{target}` (ändern)
 ## Changes
 1. x
+## Out of Scope
+
+- Nothing else.
 """)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        (batch / ".batch-context.md").write_text(self.OVERVIEW_CONTEXT)
         (batch / ".dependsOn").write_text("does-not-exist\n")
 
         out = self.json_out(self._run_pf(str(repo)))

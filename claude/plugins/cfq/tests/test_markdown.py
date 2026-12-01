@@ -129,9 +129,48 @@ class MarkdownNestedListTest(unittest.TestCase):
         out = md_min("- a\n  - b\n    wraps here\n")
         self.assertEqual(out, "<ul><li>a<ul><li>b wraps here</li></ul></li></ul>")
 
-    def test_blank_line_ends_the_list(self):
+    def test_blank_line_between_items_keeps_one_list(self):
         out = md_min("- a\n\n- b\n")
-        self.assertEqual(out, "<ul><li>a</li></ul><ul><li>b</li></ul>")
+        self.assertEqual(out, "<ul><li>a</li><li>b</li></ul>")
+
+
+class MarkdownListBlocksTest(unittest.TestCase):
+    def test_fence_inside_a_list_item(self):
+        out = md_min(
+            "1. Step one.\n   - Add the helper:\n     ```python\n     def f():\n"
+            "         return 1\n     ```\n2. Step two."
+        )
+        self.assertEqual(out.count("<ol"), 1)
+        self.assertIn("<li>Add the helper:<pre><code>def f():\n    return 1</code></pre></li>", out)
+        self.assertIn("<li>Step two.</li>", out)
+        self.assertNotIn("`", out)
+
+    def test_list_fence_content_is_escaped_not_formatted(self):
+        out = md_min("- x\n  ```\n  a **b** <c>\n  ```")
+        self.assertIn("<pre><code>a **b** &lt;c&gt;</code></pre>", out)
+
+    def test_blank_line_between_numbered_items(self):
+        out = md_min("1. a\n\n2. b\n\n3. c")
+        self.assertEqual(out, "<ol><li>a</li><li>b</li><li>c</li></ol>")
+
+    def test_indented_paragraph_after_blank_stays_in_its_item(self):
+        out = md_min("1. a\n\n   more text\n   still more\n2. b")
+        self.assertEqual(out, "<ol><li>a<p>more text still more</p></li><li>b</li></ol>")
+
+    def test_column_zero_text_after_blank_closes_the_list(self):
+        out = md_min("- a\n\nafter")
+        self.assertEqual(out, "<ul><li>a</li></ul><p>after</p>")
+
+    def test_start_number_is_kept(self):
+        out = md_min("3. c\n4. d")
+        self.assertEqual(out, '<ol start="3"><li>c</li><li>d</li></ol>')
+
+    def test_unterminated_fence_inside_a_list(self):
+        out = md_min("- a\n  ```\n  code")
+        self.assertIn("<li>a<pre><code>code</code></pre></li>", out)
+
+    def test_top_level_fence_unchanged(self):
+        self.assertEqual(md_min("```\nx\n```"), "<pre><code>x</code></pre>")
 
 
 class MarkdownTableTest(unittest.TestCase):

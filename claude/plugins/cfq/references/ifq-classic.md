@@ -31,7 +31,7 @@ way.
 ## Size Gate
 
 `contextGate` — deterministic projection, already computed by the
-preflight from the phase's `## Size` heading, never prose arithmetic. `contextGate.verdict`, three
+preflight from the context reading and the stop settings, never prose arithmetic. `contextGate.verdict`, three
 branches:
 
 - `START` → **Phase Announcement**, then **Implementation**.
@@ -55,7 +55,7 @@ exception — reappears every phase by design, never a repetition bug — one `A
 ## Implementation
 
 Read `nextPhase`'s plan file (path from the preflight) in full. Code search is always delegated to an
-`implExploreModel` subagent before the first edit, and this session reads only the returned line ranges
+`implExploreModel` subagent (`effort: policy.exploreEffort`) before the first edit, and this session reads only the returned line ranges
 (`Read` with `offset`/`limit`), per `<plugin-root>/references/ifq-phase.md`'s **Research and Verification
 Delegation**; implementation itself never runs on one.
 Implement it completely, run the plan's verification with output filtered — a green run may

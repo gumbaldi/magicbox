@@ -196,6 +196,8 @@ class SettingsTest(CfqTestCase):
             "planModels": "opus,fable",
             "implModels": "sonnet,haiku",
             "orchestratorMode": "true",
+            "strictWorkerReport": "true",
+            "baseBranchStrategy": "chainTip",
             "orchestratorModels": "sonnet",
             "planExploreModel": "haiku",
             "implExploreModel": "haiku",
@@ -222,6 +224,61 @@ class SettingsTest(CfqTestCase):
                 self.assertEqual(
                     got, expected, msg=f"regression default {key} = '{got}', want '{expected}'"
                 )
+
+    # 5g-bis. baseBranchStrategy: default, repo round-trip, env, set rejects an unknown value
+    def test_05g_base_branch_strategy(self):
+        got = self.run_clean(
+            str(CFQ_BIN), "settings", "get", "baseBranchStrategy"
+        ).stdout.strip()
+        self.assertEqual(got, "chainTip", msg=f"default baseBranchStrategy = '{got}'")
+
+        with tempfile.TemporaryDirectory() as fixture_s:
+            fixture = pathlib.Path(fixture_s)
+            self.run_cfq(
+                "settings", "set", "--repo", str(fixture), "baseBranchStrategy", "newest",
+                home=self.home, check=True,
+            )
+            got = self.run_cfq(
+                "settings", "get", "--repo", str(fixture), "baseBranchStrategy", home=self.home
+            ).stdout.strip()
+            self.assertEqual(got, "newest", msg=f"repo set baseBranchStrategy -> got '{got}'")
+
+            got = self.run_cfq(
+                "settings", "get", "--repo", str(fixture), "baseBranchStrategy", home=self.home,
+                env={"CFQ_BASE_BRANCH_STRATEGY": "chainTip"},
+            ).stdout.strip()
+            self.assertEqual(got, "chainTip", msg=f"env override -> got '{got}'")
+
+            bad = self.run_cfq(
+                "settings", "set", "--repo", str(fixture), "baseBranchStrategy", "bogus",
+                home=self.home,
+            )
+            self.assertNotEqual(bad.returncode, 0, msg="set baseBranchStrategy bogus should fail")
+
+    # 5h. phaseCommitCommand: empty default, repo round-trip, no env override, global write refused
+    def test_05h_phase_commit_command(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "phaseCommitCommand").stdout.strip()
+        self.assertEqual(got, "", msg=f"default phaseCommitCommand = '{got}'")
+
+        with tempfile.TemporaryDirectory() as fixture_s:
+            fixture = pathlib.Path(fixture_s)
+            self.run_cfq(
+                "settings", "set", "--repo", str(fixture), "phaseCommitCommand",
+                "npm run bump-buildversion", home=self.home, check=True,
+            )
+            got = self.run_cfq(
+                "settings", "get", "--repo", str(fixture), "phaseCommitCommand", home=self.home,
+                env={"CFQ_PHASE_COMMIT_COMMAND": "evil"},
+            ).stdout.strip()
+            self.assertEqual(got, "npm run bump-buildversion", msg=f"repo round-trip -> '{got}'")
+
+            bad = self.run_cfq("settings", "set", "phaseCommitCommand", "x", home=self.home)
+            self.assertNotEqual(bad.returncode, 0, msg="a global write of a repo-only key must fail")
+            self.assertIn("repo-only", bad.stderr)
+            got = self.run_cfq(
+                "settings", "get", "--global", "phaseCommitCommand", home=self.home
+            ).stdout.strip()
+            self.assertEqual(got, "", msg="the refused write must leave the global tier empty")
 
     # 5g. orchestratorMode: default, round-trip through global and repo, env, set rejects
     def test_05g_orchestrator_mode(self):
@@ -264,6 +321,44 @@ class SettingsTest(CfqTestCase):
 
         proc = self.run_cfq("settings", "set", "orchestratorMode", "yes", home=self.home)
         self.assertNotEqual(proc.returncode, 0, msg="set orchestratorMode yes should fail")
+
+    def test_05g1_preflight_injection(self):
+        listed = json.loads(self.run_cfq("settings", "list", home=self.home, check=True).stdout)
+        self.assertIn("preflightInjection", listed, msg="settings list lacks preflightInjection")
+        got = self.run_cfq("settings", "get", "preflightInjection", home=self.home).stdout.strip()
+        self.assertEqual(got, "true", msg=f"default preflightInjection = '{got}', want true")
+
+        with tempfile.TemporaryDirectory() as fixture_s:
+            self.run_cfq(
+                "settings", "set", "--repo", fixture_s, "preflightInjection", "false",
+                home=self.home, check=True,
+            )
+            got = self.run_cfq(
+                "settings", "get", "--repo", fixture_s, "preflightInjection", home=self.home
+            ).stdout.strip()
+            self.assertEqual(got, "false", msg=f"repo set preflightInjection -> got '{got}'")
+
+        got = self.run_cfq(
+            "settings", "get", "preflightInjection", home=self.home,
+            env={"CFQ_PREFLIGHT_INJECTION": "0"},
+        ).stdout.strip()
+        self.assertEqual(got, "false", msg=f"CFQ_PREFLIGHT_INJECTION=0 -> got '{got}', want false")
+
+    # 5g2. strictWorkerReport: default true, round-trip through global and repo, env
+    def test_05g2_strict_worker_report(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "strictWorkerReport").stdout.strip()
+        self.assertEqual(got, "true")
+        with tempfile.TemporaryDirectory() as fixture_s:
+            self.run_cfq("settings", "set", "strictWorkerReport", "false", home=self.home, check=True)
+            self.assertEqual(self.run_cfq("settings", "get", "strictWorkerReport", home=self.home).stdout.strip(), "false")
+            self.run_cfq("settings", "set", "--repo", fixture_s, "strictWorkerReport", "true", home=self.home, check=True)
+            self.assertEqual(self.run_cfq(
+                "settings", "get", "--repo", fixture_s, "strictWorkerReport", home=self.home).stdout.strip(), "true")
+            got = self.run_cfq("settings", "get", "strictWorkerReport", home=self.home,
+                               env={"CFQ_STRICT_WORKER_REPORT": "1"}).stdout.strip()
+            self.assertEqual(got, "true")
+        proc = self.run_cfq("settings", "set", "strictWorkerReport", "yes", home=self.home)
+        self.assertNotEqual(proc.returncode, 0)
 
     # 5i. batchReview / batchReviewFindings: default, every allowed value (global and repo),
     # rejection outside the enum, env override
@@ -315,6 +410,42 @@ class SettingsTest(CfqTestCase):
                     self.assertEqual(got, value, msg=f"set {key} {value} -> got '{got}'")
                 proc = self.run_cfq("settings", "set", key, "ultra", home=self.home)
                 self.assertNotEqual(proc.returncode, 0, msg=f"set {key} ultra should fail")
+
+    # 5k. workerModels / workerEffort / testerModel / testerEffort / explore efforts / planProofRead
+    def test_05k_worker_tester_explore_settings(self):
+        listed = self.json_out(self.run_cfq("settings", "list", home=self.home))
+        self.assertEqual(listed["workerModels"], ["sonnet", "haiku"])
+        self.assertEqual(listed["workerEffort"], "high")
+        self.assertEqual(listed["testerModel"], "haiku")
+        self.assertEqual(listed["testerEffort"], "high")
+        self.assertEqual(listed["exploreEffort"], "medium")
+        self.assertEqual(listed["exploreEffortComplex"], "high")
+        self.assertIs(listed["planProofRead"], True)
+
+        efforts = ["low", "medium", "high", "xhigh", "max"]
+        for key in ("workerEffort", "testerEffort", "exploreEffort", "exploreEffortComplex"):
+            with self.subTest(key=key):
+                for value in efforts:
+                    self.run_cfq("settings", "set", key, value, home=self.home, check=True)
+                    got = self.run_cfq("settings", "get", key, home=self.home).stdout.strip()
+                    self.assertEqual(got, value, msg=f"set {key} {value} -> got '{got}'")
+                for value in ("off", "ultra"):
+                    proc = self.run_cfq("settings", "set", key, value, home=self.home)
+                    self.assertNotEqual(proc.returncode, 0, msg=f"set {key} {value} should fail")
+
+        self.run_cfq("settings", "set", "testerModel", "off", home=self.home, check=True)
+        got = self.run_cfq("settings", "get", "testerModel", home=self.home).stdout.strip()
+        self.assertEqual(got, "off", msg=f"set testerModel off -> got '{got}'")
+        proc = self.run_cfq("settings", "set", "testerModel", "Haiku 5", home=self.home)
+        self.assertNotEqual(proc.returncode, 0, msg="testerModel 'Haiku 5' should fail")
+
+        listed = self.json_out(
+            self.run_cfq(
+                "settings", "list", home=self.home,
+                env={"CFQ_WORKER_MODELS": "haiku,sonnet"},
+            )
+        )
+        self.assertEqual(listed["workerModels"], ["haiku", "sonnet"])
 
     # 5h. orchestratorModels: default, round-trip, env comma split, repo overrides global
     def test_05h_orchestrator_models(self):
@@ -578,9 +709,9 @@ class SettingsTest(CfqTestCase):
                 msg=f"untouched key after unrelated get -> got '{got}', want source default",
             )
 
-    # 10. Repo-scoped settings: precedence chain, scope rejection, unset fall-through, legacy
-    # detection, migrate. Fresh HOME and a throwaway fixture repo -- never the real repo.
-    def test_10_repo_scoped_settings_precedence_and_migrate(self):
+    # 10. Repo-scoped settings: precedence chain, scope rejection, unset fall-through, the
+    # plain env block. Fresh HOME and a throwaway fixture repo -- never the real repo.
+    def test_10_repo_scoped_settings_precedence(self):
         with tempfile.TemporaryDirectory() as repo_home, tempfile.TemporaryDirectory() as fixture_s:
             fixture = pathlib.Path(fixture_s)
 
@@ -660,8 +791,8 @@ class SettingsTest(CfqTestCase):
                 got, '{"value":20,"source":"global"}', msg=f"unset --repo fall-through -> got '{got}'"
             )
 
-            # Legacy detection: a repo's own .claude/settings.json "env" block is
-            # read-only/informational
+            # A repo's own .claude/settings.json "env" block is no longer special: a value
+            # that differs from the tiered result is plain process env.
             (fixture / ".claude").mkdir(parents=True, exist_ok=True)
             (fixture / ".claude" / "settings.json").write_text(
                 '{"env":{"CFQ_DOC_LEVEL":"standard"}}'
@@ -680,24 +811,13 @@ class SettingsTest(CfqTestCase):
             got_source = out["docLevel"]
             self.assertEqual(
                 got_source,
-                {"value": "standard", "source": "env:repo-legacy"},
-                msg=f"legacy detection -> got '{got_source}'",
+                {"value": "standard", "source": "env:process"},
+                msg=f"env block no longer detected -> got '{got_source}'",
             )
 
-            # migrate writes the equivalent key into <fixture>/.claude/cfq/settings.json via
-            # `set --repo` and never touches the original .claude/settings.json
-            legacy_before = (fixture / ".claude" / "settings.json").read_text()
-            self.run_cfq("settings", "migrate", str(fixture), home=repo_home, check=True)
-            got = json.loads(
-                (fixture / ".claude" / "cfq" / "settings.json").read_text()
-            )["docLevel"]
-            self.assertEqual(got, "standard", msg=f"migrate docLevel -> got '{got}'")
-            legacy_after = (fixture / ".claude" / "settings.json").read_text()
-            self.assertEqual(
-                legacy_before,
-                legacy_after,
-                msg="migrate modified the original .claude/settings.json",
-            )
+            # The one-time conversion verb is gone: the settings script rejects it.
+            proc = self.run_cfq("settings", "migrate", str(fixture), home=repo_home)
+            self.assertNotEqual(proc.returncode, 0, msg="the removed verb must fail")
 
     # 11. describe: well-formed JSON with type/default/scope/env/description, single key and all keys
     def test_11_describe(self):
@@ -1015,6 +1135,37 @@ class SettingsTest(CfqTestCase):
             )
 
 
+    # 19a. the three absolute-path settings accept a Windows drive path, never a relative or UNC one
+    def test_absolute_path_settings_accept_drive_letters(self):
+        good = ["/abs/dir", "C:\\Users\\me\\x", "C:/Users/me/x", "d:\\x", ""]
+        bad = ["relative/dir", "C:", "C:rel", "\\\\server\\share"]
+        cases = [
+            ("reportDir", "global"),
+            ("reportDir", "repo"),
+            ("telemetrySyncRepo", "global"),
+            ("telemetrySyncRepo", "repo"),
+            ("frameworkRepo", "global"),
+        ]
+        with tempfile.TemporaryDirectory() as repo_s:
+            for key, scope in cases:
+                scope_args = ["--repo", repo_s] if scope == "repo" else []
+                for val in good:
+                    with self.subTest(key=key, scope=scope, value=val):
+                        self.run_cfq(
+                            "settings", "set", *scope_args, key, val, home=self.home, check=True
+                        )
+                        got = self.run_cfq(
+                            "settings", "get", *scope_args, key, home=self.home
+                        ).stdout.strip()
+                        self.assertEqual(got, val)
+                for val in bad:
+                    with self.subTest(key=key, scope=scope, rejected=val):
+                        proc = self.run_cfq(
+                            "settings", "set", *scope_args, key, val, home=self.home
+                        )
+                        self.assertNotEqual(proc.returncode, 0)
+                        self.assertIn("does not match the required pattern", proc.stderr)
+
     # 19b. editor: default, valid set, rejected values, repo scope allowed
     def test_19b_editor(self):
         got = self.run_cfq("settings", "get", "editor", home=self.home).stdout.strip()
@@ -1081,10 +1232,14 @@ class SettingsTest(CfqTestCase):
                 "planModels", "implModels", "orchestratorModels", "allowAnyModel",
                 "planExploreModel", "planExploreModelComplex", "implExploreModel",
                 "implExploreModelComplex", "planSessionEffort", "implSessionEffort",
+                "workerModels", "workerEffort", "testerModel", "testerEffort",
+                "exploreEffort", "exploreEffortComplex",
             },
-            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins"},
+            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead"},
             "implementation": {
-                "orchestratorMode", "onePhasePerSession", "branchPerBatch", "implBlockedPlugins",
+                "orchestratorMode", "strictWorkerReport", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
+                "implBlockedPlugins",
+                "phaseCommitCommand",
                 "batchReview", "batchReviewFindings", "requiredTools",
             },
             "limits": {
@@ -1221,23 +1376,6 @@ class SettingsTest(CfqTestCase):
         self.assertTrue(
             maint_line.strip().startswith("[E]"), msg=f"env-shadowed key not marked E: {maint_line!r}"
         )
-
-    # 22c. settings menu --group: the legacy `env` block source gets marker E plus a trailing
-    # "(legacy env)" note.
-    def test_22c_menu_group_legacy_env_note(self):
-        with tempfile.TemporaryDirectory() as fixture_s:
-            fixture = pathlib.Path(fixture_s)
-            (fixture / ".claude").mkdir(parents=True, exist_ok=True)
-            (fixture / ".claude" / "settings.json").write_text(
-                '{"env":{"CFQ_DOC_LEVEL":"standard"}}'
-            )
-            out = self.run_cfq(
-                "settings", "menu", "--repo", str(fixture), "--group", "language",
-                home=self.home, env={"CFQ_DOC_LEVEL": "standard"},
-            ).stdout
-            doc_level_line = next(l for l in out.splitlines() if "docLevel" in l)
-            self.assertTrue(doc_level_line.strip().startswith("[E]"))
-            self.assertIn("(legacy env)", doc_level_line)
 
     # 23. settings menu --group nope: UNKNOWN_GROUP, non-zero exit.
     def test_23_menu_unknown_group(self):

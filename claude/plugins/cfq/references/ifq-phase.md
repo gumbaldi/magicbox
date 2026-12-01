@@ -68,7 +68,8 @@ The steps are the opening sentence of each numbered `## Changes` step, at most 1
 two lines (`… +N more steps` closes a longer list); a phase file without numbered steps prints no
 `Steps` label.
 
-Then one `AskUserQuestion`, three options: **Go** — "proceed, implement this phase now", its
+Then one `AskUserQuestion`, whose question text repeats the phase number and title and the budget
+note, so the question does not depend on the announcement block above it. Three options: **Go** — "proceed, implement this phase now", its
 description naming the budget state so the user sees what they are accepting — and **must not**
 claim the attempt will fail. **Handoff** — "end the session cleanly instead of implementing",
 reusing `<plugin-root>/references/ifq-classic.md`'s **Context Check After Every Phase** `STOP` sequence (telemetry sync, lock release, the `HANDOFF ·
@@ -99,7 +100,7 @@ one-phase-per-session on, the session ends after a phase either way, and the bud
 nothing. `onePhasePerSession` has no effect on the orchestrator loop, in either `stopUsed` state —
 see `<plugin-root>/references/orchestrator.md` step 1.
 
-Print the `Size Gate` status line as `USED=<contextGate.used|?> SIZE=<contextGate.size>
+Print the `Size Gate` status line as `USED=<contextGate.used|?>
 LIMIT=<contextGate.limit> <contextGate.verdict> <contextGate.reason> (<contextGate.note>)`, icon
 `✅` for `START`, `⚠️` for `WARN`, `❌` for `HANDOFF` — `contextGate.reason` names which threshold
 fired structurally, the report repeats that token rather than a paraphrase of the note.
@@ -146,8 +147,14 @@ Deviation** section below runs before every green phase closes and its result fe
 an empty array is fine only when that comparison came back empty, a glossed-over deviation is not;
 `errors` carries the actual failure output, trimmed to what identifies it. `observations`
 (optional): zero to three one-clause entries for what a reader should know that is neither a
-deviation nor an error — a flaky test, a pre-existing defect left untouched, a plan assumption that
-proved false without changing the work. Nothing stood out → leave the field out; never pad it.
+deviation nor an error and needs no action — a flaky test, a plan assumption that proved false
+without changing the work. Nothing stood out → leave the field out; never pad it. A finding to act
+on later, such as a pre-existing defect left untouched, is not an observation: it goes into
+`outOfScope` (`{"title", "body"}` entries) and `bin/cfq worker verdict` parks it as a plan entry.
+`preflight` (optional): `injected` when the session used the preflight object the command loaded,
+`fallback` when it made its own preflight call; the field is absent in orchestrator mode, where the
+worker composes the object and does not know the path. Any other value is refused by `phase record`
+and `phase commit` before anything changes.
 
 ## File-Scope Deviation
 
@@ -186,9 +193,12 @@ open phase in the same session. Exactly three triggers, nothing else:
 - (c) a new dependency or a new script was introduced that the plan does not name
 
 Any of the three firing → do not auto-advance; state which trigger fired and ask once
-(`AskUserQuestion`) whether to continue anyway. None firing → continue, no question.
+(`AskUserQuestion`) whether to continue anyway; the question text names the trigger that fired.
+None firing → continue, no question.
 Everything that is not one of the three is a note in the report, never a stop — do not add a fourth
 trigger by interpretation.
+In orchestrator mode "(a) not run" arrives as the verdict trigger `skippedCheck` (a `checks` entry
+the worker reported as `skipped`) and red as status `red`; no fourth trigger is added.
 
 ## Skipping a Phase
 
@@ -226,6 +236,12 @@ drive what happens next, beyond just printing the line: `status: "NOTHING_STAGED
 phase's changes and retry the same call once; `status: "COMMIT_FAILED"` or `"RECORD_FAILED"` →
 treat as a red phase, don't move on — a `RECORD_FAILED` result still carries the commit `sha` for
 `bin/cfq batch verify` to reconcile later, since the commit itself succeeded and is never undone.
+`status: "HOOK_FAILED"` → treat as a red phase too: the repository's `phaseCommitCommand` exited
+non-zero before the commit, so no commit exists and the phase stays open; its `detail` (the last
+20 output lines) names the cause. `status: "HOOK_UNTRUSTED"` → also a red phase: the person has not
+approved the current `phaseCommitCommand`, so it never ran, no commit exists and the phase stays
+open; the report names the approval command from `detail` (`settings trust-hook`, which needs a
+terminal). The session never approves the hook itself and looks for no workaround.
 
 ## Phase Commit Trailers
 
@@ -256,19 +272,21 @@ not a mood — cheap model to locate, expensive to judge; read
 `bin/cfq settings get` call here:
 
 - **Code search, always delegated.** The implementing session never searches files itself.
-  Before the first edit, one Explore subagent on `implExploreModel` returns, for each step of the
-  phase's `## Changes`, the absolute file path and line range to edit, plus any callers or
-  existing patterns a step asks for. Format: one line per hit, `<path>:<start>-<end> — <what is
-  there>`, at most one quoted source line per hit, no file dumps. The implementing session then
+  Before the first edit, one Explore subagent on `implExploreModel` (`effort: policy.exploreEffort`)
+  returns, for each step of the phase's `## Changes`, the absolute file path and line range to edit,
+  plus any callers or existing patterns a step asks for. Format: one line per hit,
+  `<path>:<start>-<end> — <what is there>`, at most one quoted source line per hit, no file dumps.
+  The implementing session then
   reads the phase file and only those ranges (`Read` with `offset`/`limit`), never whole files to
   orient itself. The one search it may run itself: a single `grep -n` for an anchor the phase file
   names literally, when the phase touches one file apart from its tests. A question that comes up
   later goes to another Explore call, not to ad-hoc `grep`/`find` or a whole-file read; a question
   that needs judgement (compare two implementations, establish that something is absent) goes to
-  `implExploreModelComplex`, per `explore-escalation.md`. Implementation, tests and documentation
-  are never delegated.
+  `implExploreModelComplex` (`effort: policy.exploreEffortComplex`), per `explore-escalation.md`.
+  Implementation, tests and documentation are never delegated.
 - **Verification output filtering, green case only.** Running the phase's verification command
-  (tests, build, lint) can itself be delegated to an `implExploreModel` subagent when the raw output
+  (tests, build, lint) can itself be delegated to an `implExploreModel` subagent
+  (`effort: policy.exploreEffort`) when the raw output
   would be long — it runs the command and reports back pass/fail plus which command ran, nothing
   more. This is a locate-shaped task (pass/fail, which command), so it always stays on the cheap
   model even where the pre-implementation research above escalated.

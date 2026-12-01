@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Usage: cfq_portal.py sync <repo-root> [--batch <name>]...
-#        cfq_portal.py rebuild <repo-root> [--migrate]
+#        cfq_portal.py rebuild <repo-root>
 """Writes both halves of `<repo>/.claude/cfq/reports/index.html`: the fixed viewer shell
 (`index.html` plus `assets/*`, copied in from the plugin's own `portal/` source by
 `install_shell()` whenever `reports/.portal-version` differs from the running plugin's own
@@ -10,7 +10,8 @@ version) and the data layer it reads, under `reports/data/`:
     queue.js           the repo overview: totals, one row per batch, one row per entry
     batch/<name>.js    one file per batch (also one without a report.json): context, planning,
                        phases with their attempts, cost, notes, closing result, security
-    entry/<id>.js      one file per todo card / plan-inbox entry, open and closed (the archive)
+                       (each phase's plan file as `planHtml`, and split into parts as `plan`)
+    entry/<id>.js     one file per todo card / plan-inbox entry, open and closed (the archive)
 
 Every data file registers a JSON payload on `window.CFQ_DATA` rather than being fetched, since
 browsers block `fetch()` of a local JSON file under `file://` but a `<script src>` tag still works:
@@ -25,13 +26,12 @@ cache creation) split by model, never a price.
 Deterministic, at zero model-token cost: no timestamp is ever written beyond one already present
 in the source data (`report.json`, a queue-entry filename), and every payload's object keys are
 sorted, so a re-sync that changes nothing writes nothing. `sync <repo-root> [--batch <name>]...`
-recomputes the shell (when its version stamp moved on -- which also deletes the legacy flat
-`reports/<batch>.html` files), `queue.js`, `site.js`, the named batches' own files (every batch
+recomputes the shell (when its version stamp moved on -- which also deletes the files in
+`assets/` that `portal/` no longer ships), `queue.js`, `site.js`, the named batches' own files (every batch
 when `--batch` is omitted) and every entry file; it also deletes a `batch/*.js`/`entry/*.js` file
 whose source batch or entry no longer exists (this is what retires the old
 `batch/<name>.plan.js`/`.impl.js` pair). `rebuild <repo-root>` is `sync` with no `--batch`
-filter, kept as its own verb for manual repair and, with `--migrate`, the one-time removal of the
-legacy HTML in this repo's own `reportDir` mirror too. Flags (`cfq_lib/flags.py`) and the per-size
+filter, kept as its own verb for a full manual rewrite. Flags (`cfq_lib/flags.py`) and the per-size
 baselines/calibration points in `queue.js` are derived from every batch's payload: a batch outside
 the `--batch` filter is read back from its existing data file, its `flags` recomputed against the
 current baselines and the file rewritten only if they changed. Both print one JSON object: `{"status",
@@ -65,11 +65,13 @@ repo-local files written exactly as if `reportDir` were unset.
 
 import argparse
 import copy
+import datetime
 import hashlib
 import json
 import os
 import pathlib
 import re
+import statistics
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -93,6 +95,9 @@ PROG = "cfq_portal.py"
 ENTRY_KINDS = ("plan", "todo")
 ENTRY_FILENAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
 CHECK_RE = re.compile(r"^check:\s*(.+)$")
+
+# how many finished batches the repo overview's planning-versus-implementation summary covers
+RECENT_BATCHES = 10
 
 
 # ---- layout ------------------------------------------------------------------------------------
@@ -195,8 +200,7 @@ def install_shell(out_dir, removed=None):
     `reportDir` root for the global mirror) whenever the installed stamp
     (`<out_dir>/.portal-version`) differs from the running plugin's own version -- an unchanged
     version copies nothing and removes nothing, so a sync never rewrites the tree on every call.
-    A version change also deletes the files in `assets/` that `portal/` no longer has and the
-    legacy flat `<batch>.html` files directly under `out_dir` (`remove_legacy_html`); their paths
+    A version change also deletes the files in `assets/` that `portal/` no longer has; their paths
     are appended to the `removed` list when one is passed.
     Returns the list of paths (relative to `out_dir`) actually written."""
     stamp_path = out_dir / ".portal-version"
@@ -227,10 +231,8 @@ def install_shell(out_dir, removed=None):
                 f.unlink()
                 stale.append(str(f))
     write_if_changed(stamp_path, version)
-    legacy = remove_legacy_html(out_dir)
     if removed is not None:
         removed.extend(stale)
-        removed.extend(legacy)
     return written
 
 
@@ -290,15 +292,40 @@ def resolve_mirror_name(existing_repos, repo_root):
     return f"{base}-{digest}"
 
 
+def last_activity(queue_payload):
+    """The newest `finished`/`started` of every batch row and `started` of every `now` entry's
+    batch, as the ISO string it was recorded with, or `""` when none parses."""
+    rows = queue_payload.get("batches") or []
+    started = {r.get("name"): r.get("started") for r in rows}
+    candidates = []
+    for r in rows:
+        candidates += [r.get("finished"), r.get("started")]
+    for item in queue_payload.get("now") or []:
+        candidates.append(started.get(item.get("batch")))
+    best, best_ts = "", None
+    for value in candidates:
+        ts = _parse_ts(value) if value else None
+        if ts is not None and (best_ts is None or ts > best_ts):
+            best, best_ts = value, ts
+    return best
+
+
 def repo_counts(queue_payload):
-    """`{"batches": {"inProgress", "planned", "done"}, "todos", "planEntries"}` -- read straight off
-    the queue payload's `totals`, so the cross-repo index can render a repo's card without loading
-    and grouping that repo's full `queue.js` itself."""
+    """`{"batches": {"inProgress", "planned", "done"}, "todos", "planEntries", "now",
+    "attention": {"warn", "plan"}, "lastActivity"}` -- read straight off the queue payload, so the
+    cross-repo index can render a repo's row without loading and grouping that repo's full
+    `queue.js` itself. `now` is the first `queue.now` entry (or `None`), `attention` the uncapped
+    `attentionCounts`, `lastActivity` an ISO string (or `""`)."""
     totals = queue_payload.get("totals", {})
+    now = (queue_payload.get("now") or [None])[0]
+    counts = queue_payload.get("attentionCounts") or {}
     return {
         "batches": totals.get("batches", {"inProgress": 0, "planned": 0, "done": 0}),
         "todos": totals.get("todos", 0),
         "planEntries": totals.get("planEntries", 0),
+        "now": {k: now.get(k) for k in ("batch", "number", "title", "status", "phases")} if now else None,
+        "attention": {"warn": counts.get("warn", 0), "plan": counts.get("plan", 0)},
+        "lastActivity": last_activity(queue_payload),
     }
 
 
@@ -476,6 +503,49 @@ def batch_cost(data):
     return merge_costs([cost_of(tel) for tel in telemetry_records(data)])
 
 
+def _parse_ts(value):
+    """A timezone-aware datetime from an ISO timestamp (a naive one counts as UTC), else `None`."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=datetime.timezone.utc)
+
+
+def _known_num(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def implementation_part(data):
+    """The batch payload's `implementation` object: the phase attempts' own span, active time and
+    cost (planning excluded); `None` when no attempt carries telemetry. `wallclock_s` is calendar
+    time (pauses between sessions included), `active_s` sums the attempts that have one and is
+    `None` when none does, `activeComplete` is false when any attempt lacks it."""
+    attempts = [p["telemetry"] for p in report_phases(data) if isinstance(p.get("telemetry"), dict)]
+    if not attempts:
+        return None
+    starts = [(ts, tel["from"]) for tel in attempts if (ts := _parse_ts(tel.get("from")))]
+    ends = [(ts, tel["until"]) for tel in attempts if (ts := _parse_ts(tel.get("until")))]
+    if starts and ends:
+        first, last = min(starts, key=lambda x: x[0]), max(ends, key=lambda x: x[0])
+        wallclock = max(0, int((last[0] - first[0]).total_seconds()))
+        begin, end = first[1], last[1]
+    else:
+        begin = end = ""
+        wallclock = sum(_num(tel.get("wallclock_s")) for tel in attempts)
+    actives = [a for a in (_known_num(tel.get("active_s")) for tel in attempts) if a is not None]
+    return {
+        "from": begin,
+        "until": end,
+        "wallclock_s": wallclock,
+        "active_s": sum(actives) if actives else None,
+        "activeComplete": len(actives) == len(attempts),
+        "cost": merge_costs([cost_of(tel) for tel in attempts]),
+    }
+
+
 def count_deviations(data):
     total = 0
     for p in report_phases(data):
@@ -635,10 +705,10 @@ def note_stem(filename):
     return name[:-3] if name.endswith(".md") else name
 
 
-def edit_target(path, host):
-    """`{"path": <OS path>, "url": <editor link>}` for an editable file or directory; `url` is
-    left out when the `editor` setting is `off`. `host` is the `sync()`-wide
-    `{"platform", "distro", "editor"}` dict."""
+def dir_target(path, host):
+    """`{"path": <OS path>, "url": <link that opens the folder>}` for a folder; `url` is left out when the
+    `editor` setting is `off`. `host` is the `sync()`-wide `{"platform", "distro", "editor"}`
+    dict."""
     path = str(path)
     target = {"path": host_paths.os_path(path, host["platform"], host["distro"])}
     url = host_paths.editor_url(path, host["editor"], host["platform"], host["distro"])
@@ -647,8 +717,17 @@ def edit_target(path, host):
     return target
 
 
+def file_target(path, host):
+    """`{"path": <OS path of the file>, "dir": dir_target(<its folder>)}`; VS Code opens a
+    folder from a remote link but not a single file, so a file carries only its path."""
+    return {
+        "path": host_paths.os_path(str(path), host["platform"], host["distro"]),
+        "dir": dir_target(os.path.dirname(str(path)), host),
+    }
+
+
 def read_host(repo_root):
-    """The host dict `edit_target()` needs, from one `settings list --repo` read; any failure
+    """The host dict `dir_target()` needs, from one `settings list --repo` read; any failure
     degrades to the defaults and `host_paths.resolve()`'s own `posix` fallback."""
     try:
         proc = cfq_run("settings", "list", "--repo", str(repo_root))
@@ -701,7 +780,7 @@ def build_entry_payload(kind, path, state, links, host=None):
         "bodyHtml": cfq_lib_markdown.md_min(text, keep_h1=False),
     }
     if host is not None and state == "open":
-        payload["edit"] = edit_target(path, host)
+        payload["edit"] = file_target(path, host)
     return payload
 
 
@@ -725,16 +804,14 @@ def collect_entries(repo_root, links, host=None):
 # ---- batches ---------------------------------------------------------------------------------------
 
 def batch_status(b):
-    """`planning|awaiting_review|planned|blocked|in_progress|done` -- the six values the viewer
-    is contracted to show. Precedence: done (archived) > blocked > awaiting_review (a `.review`
-    marker) > planning > in_progress > planned; an archived batch never carries any of the other
-    flags (`cfq_scan.archived_batch_record`), so checking it first never shadows a real one."""
+    """`planning|planned|blocked|in_progress|done` -- the five values the viewer is contracted
+    to show. Precedence: done (archived) > blocked > planning > in_progress > planned; an
+    archived batch never carries any of the other flags (`cfq_scan.archived_batch_record`), so
+    checking it first never shadows a real one."""
     if b.get("archived"):
         return "done"
     if b.get("blocked"):
         return "blocked"
-    if b.get("review"):
-        return "awaiting_review"
     if b.get("planning"):
         return "planning"
     if b.get("inProgress"):
@@ -766,6 +843,18 @@ def first_paragraph_html(markdown):
     return cfq_lib_markdown.md_inline(cfq_lib_markdown.esc(" ".join(lines))) if lines else ""
 
 
+def brief_cost(cost):
+    return {"total": cost["total"], "byModel": cost["byModel"]} if cost else None
+
+
+def brief_time(part):
+    """`{wallclock_s, active_s}` of a planning record or an implementation part; `None` for none."""
+    if not isinstance(part, dict):
+        return None
+    t = time_of(part)
+    return {"wallclock_s": t["wallclock_s"], "active_s": t["active_s"]}
+
+
 def build_queue_batch_row(b, bd, data, changelog, merge_lookup):
     number, date, title = parse_batch_name(b["name"])
     status = batch_status(b)
@@ -773,6 +862,8 @@ def build_queue_batch_row(b, bd, data, changelog, merge_lookup):
     info = changelog.get(b["name"], {"branch": "", "base": ""})
     records = telemetry_records(data)
     sections = cfq_report.read_batch_context(str(bd))
+    planning = data.get("planning") if isinstance(data.get("planning"), dict) else None
+    implementation = implementation_part(data)
     return {
         "name": b["name"],
         "number": number,
@@ -791,7 +882,16 @@ def build_queue_batch_row(b, bd, data, changelog, merge_lookup):
         "goalHtml": first_paragraph_html(sections.get("goal", "")),
         "started": render.jq_alt(data.get("started"), ""),
         "finished": cfq_report.batch_finished(data) if status == "done" else "",
-        "cost": {"total": cost["total"], "byModel": cost["byModel"]} if cost else None,
+        "cost": {
+            "total": cost["total"],
+            "byModel": cost["byModel"],
+            "planning": brief_cost(cost_of(planning)),
+            "implementation": brief_cost(implementation["cost"]) if implementation else None,
+        } if cost else None,
+        "time": {
+            "planning": brief_time(planning),
+            "implementation": brief_time(implementation),
+        },
         "deviations": count_deviations(data),
         "flags": {"warn": 0, "info": 0},
         "branch": info["branch"],
@@ -801,7 +901,101 @@ def build_queue_batch_row(b, bd, data, changelog, merge_lookup):
     }
 
 
-def build_queue_payload(repo_root, rows, entries, base=None, points=None):
+def _whole(value):
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def _median(values):
+    return _whole(statistics.median(values)) if values else None
+
+
+def _finished_key(row):
+    return _parse_ts(row.get("finished")) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+
+
+def recent_summary(rows, batch_payloads):
+    """The last `RECENT_BATCHES` finished batches with telemetry (newest first, ties by name) and,
+    over them, planning and implementation side by side: tokens, calendar and active time, and the
+    medians the overview compares. `active_s` sums known values only (`None` when none is known)."""
+    finished = [r for r in rows if r.get("status") == "done" and r.get("finished") and r.get("cost")]
+    finished.sort(key=lambda r: r["name"])
+    finished.sort(key=_finished_key, reverse=True)
+    names = [r["name"] for r in finished[:RECENT_BATCHES]]
+
+    p_total, p_models, p_wall, p_active, p_outputs = zero_t5(), {}, 0, [], []
+    i_total, i_models, i_wall, i_active, phase_outputs = zero_t5(), {}, 0, [], []
+    for name in names:
+        payload = batch_payloads.get(name) or {}
+        planning = payload.get("planning") if isinstance(payload.get("planning"), dict) else None
+        if planning:
+            p_wall += _num(planning.get("wallclock_s"))
+            if _known_num(planning.get("active_s")) is not None:
+                p_active.append(planning["active_s"])
+            if planning.get("cost"):
+                p_total = add_t5(p_total, planning["cost"]["total"])
+                merge_models(p_models, planning["cost"]["byModel"])
+                p_outputs.append(planning["cost"]["total"]["output"])
+        impl = payload.get("implementation") if isinstance(payload.get("implementation"), dict) else None
+        if impl:
+            i_wall += _num(impl.get("wallclock_s"))
+            if _known_num(impl.get("active_s")) is not None:
+                i_active.append(impl["active_s"])
+            if impl.get("cost"):
+                i_total = add_t5(i_total, impl["cost"]["total"])
+                merge_models(i_models, impl["cost"]["byModel"])
+        for ph in payload.get("phases") or []:
+            outs = [a["cost"]["total"]["output"] for a in ph.get("attempts") or [] if a.get("cost")]
+            if outs:
+                phase_outputs.append(sum(outs))
+    return {
+        "batches": names,
+        "planning": {
+            "total": p_total, "byModel": p_models, "wallclock_s": p_wall,
+            "active_s": sum(p_active) if p_active else None, "medianOutput": _median(p_outputs),
+        },
+        "implementation": {
+            "total": i_total, "byModel": i_models, "wallclock_s": i_wall,
+            "active_s": sum(i_active) if i_active else None, "phases": len(phase_outputs),
+            "outputPerPhase": _median(phase_outputs),
+        },
+    }
+
+
+NOW_CAP = 5
+NOW_ORDER = ("in_progress", "planning", "blocked")
+
+
+def now_items(rows, batch_payloads):
+    """What is happening now, at most `NOW_CAP` items: batches in progress, in planning
+    and blocked (in that order, by name), then the first planned batch in `/ifq` order
+    (priority `high` first, then name). `current` is the first open phase of an in-progress batch,
+    `waitsOn` the `dependsOn` of a blocked one."""
+    picked = []
+    for status in NOW_ORDER:
+        picked += sorted((r for r in rows if r["status"] == status), key=lambda r: r["name"])
+    planned = sorted(
+        (r for r in rows if r["status"] == "planned"),
+        key=lambda r: (0 if r.get("priority") == "high" else 1, r["name"]),
+    )
+    picked += planned[:1]
+    items = []
+    for r in picked[:NOW_CAP]:
+        current = None
+        if r["status"] == "in_progress":
+            for ph in (batch_payloads.get(r["name"]) or {}).get("phases") or []:
+                if ph.get("state") not in ("done", "skipped"):
+                    current = {"num": ph.get("num"), "title": ph.get("title", "")}
+                    break
+        items.append({
+            "batch": r["name"], "number": r["number"], "title": r["title"], "status": r["status"],
+            "phases": r["phases"], "current": current,
+            "waitsOn": r["dependsOn"] if r["status"] == "blocked" else [],
+        })
+    return items
+
+
+def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloads=None, audits=None,
+                        worker_models=None):
     groups = {"inProgress": 0, "planned": 0, "done": 0}
     for r in rows:
         if r["status"] == "in_progress":
@@ -815,6 +1009,15 @@ def build_queue_payload(repo_root, rows, entries, base=None, points=None):
         if r["cost"]:
             cost = add_t5(cost, r["cost"]["total"])
     open_entries = [e for e in entries if e["state"] == "open"]
+    payloads = payloads or {}
+    recent = recent_summary(rows, payloads)
+    waiting = [
+        {"name": r["name"], "status": r["status"], "unknownDeps": r["unknownDeps"],
+         "audit": (audits or {}).get(r["name"], False),
+         "flags": (payloads.get(r["name"]) or {}).get("flags") or []}
+        for r in rows
+    ]
+    everything = cfq_flags.attention_items(waiting, recent["batches"], cap=None)
     return {
         "repo": repo_root,
         "totals": {
@@ -830,17 +1033,26 @@ def build_queue_payload(repo_root, rows, entries, base=None, points=None):
         },
         "baselines": base or {},
         "sizes": points or [],
+        "workerModels": worker_models or {},
+        "recent": recent,
+        "attention": cfq_flags.attention_items(waiting, recent["batches"]),
+        "attentionCounts": {
+            level: sum(1 for i in everything if i.get("level") == level) for level in ("warn", "plan")
+        },
+        "now": now_items(rows, payloads),
         "batches": sorted(rows, key=lambda r: r["name"]),
         "entries": sorted(entries, key=lambda e: e["id"]),
     }
 
 
 def time_of(tel):
+    """A record's span; `active_s` is `None` for an older record that has none, never `0`."""
     tel = tel if isinstance(tel, dict) else {}
     return {
         "from": render.jq_alt(tel.get("from"), ""),
         "until": render.jq_alt(tel.get("until"), ""),
         "wallclock_s": _num(tel.get("wallclock_s")),
+        "active_s": _known_num(tel.get("active_s")),
     }
 
 
@@ -863,13 +1075,50 @@ def attempt_payload(p):
         "diffstat": p.get("diffstat") if isinstance(p.get("diffstat"), dict) else None,
         "filesTouched": render.jq_alt(p.get("filesTouched"), []),
         "parkedPlanEntries": render.jq_alt(p.get("parkedPlanEntries"), []),
+        "outOfScope": p.get("outOfScope") if isinstance(p.get("outOfScope"), list) else [],
+        "checks": p.get("checks") if isinstance(p.get("checks"), list) else [],
         "time": time_of(tel),
         "settled": is_settled(tel),
         "mode": render.jq_alt(tel_or_empty.get("mode"), ""),
         "cost": cost_of(tel),
         "tools": tools if isinstance(tools, dict) else {},
         "skills": {"used": sorted(k for k in by_skill if k != "-")},
+        "tester": p.get("tester") if isinstance(p.get("tester"), dict) else None,
     }
+
+
+PLAN_SECTION_RE = re.compile(r"^##\s+(.*)$", re.M)
+PLAN_FILE_RE = re.compile(r"^- `([^`]+)`(.*)$")
+PLAN_NOTE_SEPARATOR_RE = re.compile(r"^(?:--|—|-)\s*")
+
+
+def phase_plan(text, fields):
+    """A phase file split into the parts the viewer lays out: `summaryHtml`, `model` (`{name,
+    effort, reason}` from `parse_phase_body`'s `fields`, or `None`), `dependenciesHtml`, `files`
+    (`[{path, note}]`) and `sections` (`[{title, html}]`, every other non-empty `## ` section in
+    file order). The title and `## Size` are left out. `planHtml` stays the whole-file fallback."""
+    parts = PLAN_SECTION_RE.split(text)
+    plan = {"summaryHtml": "", "model": None, "dependenciesHtml": "", "files": [], "sections": []}
+    if fields.get("model") is not None:
+        plan["model"] = {"name": fields["model"], "effort": fields.get("effort"), "reason": fields.get("reason")}
+    for heading, body in zip(parts[1::2], parts[2::2]):
+        title, body = heading.strip(), body.strip("\n")
+        key = title.lower()
+        if key in ("size", "model"):
+            continue
+        if key == "affected files":
+            for m in filter(None, map(PLAN_FILE_RE.match, body.split("\n"))):
+                note = PLAN_NOTE_SEPARATOR_RE.sub("", m.group(2).strip())
+                plan["files"].append({"path": m.group(1), "note": note})
+            continue
+        html = cfq_lib_markdown.md_min(body, keep_h1=False)
+        if key == "summary":
+            plan["summaryHtml"] = html
+        elif key == "dependencies":
+            plan["dependenciesHtml"] = html
+        elif body.strip():
+            plan["sections"].append({"title": title, "html": html})
+    return plan
 
 
 def phase_payloads(bd, data, host=None):
@@ -895,6 +1144,7 @@ def phase_payloads(bd, data, host=None):
             "size": fields.get("size") or "",
             "state": rec["status"],
             "planHtml": cfq_lib_markdown.md_min(text, keep_h1=False) if f else "",
+            "plan": phase_plan(text, fields) if f else None,
             "affectedFiles": extract_affected_files(text) if f else [],
             "attempts": attempts.get(slug, []),
             "flags": [],
@@ -902,7 +1152,7 @@ def phase_payloads(bd, data, host=None):
         if rec["status"] == "skipped":
             phase["skipReason"] = rec["reason"] or ""
         if host is not None and f and rec["status"] != "done":
-            phase["edit"] = edit_target(f, host)
+            phase["edit"] = file_target(f, host)
         phases.append(phase)
     return phases
 
@@ -944,7 +1194,12 @@ def build_batch_payload(b, bd, data, row, entry_states, entry_titles, host=None)
         "context": {key: cfq_lib_markdown.md_min(body, keep_h1=False) for key, body in sections.items()},
         "planning": None if planning is None else {
             **time_of(planning), "settled": is_settled(planning), "cost": cost_of(planning),
+            "interviewDepth": render.jq_alt(planning.get("interview_depth"), ""),
+            "phaseCount": planning.get("phase_count") if isinstance(planning.get("phase_count"), int)
+            and not isinstance(planning.get("phase_count"), bool) else None,
+            "audit": data.get("audit") if isinstance(data.get("audit"), list) else [],
         },
+        "implementation": implementation_part(data),
         "phases": phases,
         "cost": batch_cost(data),
         "notes": note_payloads(data, entry_states),
@@ -957,10 +1212,10 @@ def build_batch_payload(b, bd, data, row, entry_states, entry_titles, host=None)
         "flags": [],
     }
     if host is not None and any(p["state"] != "done" for p in phases):
-        edit = {"dir": edit_target(bd, host)}
+        edit = {"dir": dir_target(bd, host)}
         context_file = pathlib.Path(bd) / ".batch-context.md"
         if context_file.is_file():
-            edit["context"] = edit_target(context_file, host)
+            edit["context"] = {"path": host_paths.os_path(str(context_file), host["platform"], host["distro"])}
         payload["edit"] = edit
     return payload
 
@@ -978,6 +1233,15 @@ def batch_newer_than(batch_dir, data_file):
             if cfq_lib_paths.mtime(os.path.join(root, f)) > data_mtime:
                 return True
     return False
+
+
+def phase_baseline(size, base):
+    """The size's rolling medians for a phase payload (`None` for an unsized phase or a size
+    without a baseline) -- the batch page's cost tab compares a phase's output against it."""
+    entry = (base or {}).get(size) if size else None
+    if not entry:
+        return None
+    return {"size": size, "outputMedian": entry["outputMedian"], "turnsMedian": entry["turnsMedian"]}
 
 
 def sync(repo_root, batch_names=None):
@@ -1030,7 +1294,8 @@ def sync(repo_root, batch_names=None):
         data_file = out_dir / "batch" / f"{name}.js"
         if batch_names is not None and name not in batch_names and not batch_newer_than(dirs[name], data_file):
             payload = read_data_payload(data_file)
-            if not (isinstance(payload, dict) and isinstance(payload.get("phases"), list) and "flags" in payload):
+            if not (isinstance(payload, dict) and isinstance(payload.get("phases"), list) and "flags" in payload
+                    and "implementation" in payload):
                 payload = None
         if payload is None:
             fresh.add(name)
@@ -1042,15 +1307,21 @@ def sync(repo_root, batch_names=None):
     original = {name: copy.deepcopy(p) for name, p in payloads.items() if name not in fresh}
     points = cfq_flags.size_points(payloads.values())
     base = cfq_flags.baselines(points)
+    models = cfq_flags.worker_model_comparison(payloads.values())
     for name, payload in payloads.items():
         for ph in payload["phases"]:
+            ph["baseline"] = phase_baseline(ph.get("size"), base)
             ph["flags"] = cfq_flags.phase_flags(ph, base, repo_root)
         payload["flags"] = cfq_flags.batch_flags(payload, base, repo_root)
         rows[name]["flags"] = {
             level: sum(1 for f in payload["flags"] if f["level"] == level) for level in ("warn", "info")
         }
 
-    queue_payload = build_queue_payload(repo_root, list(rows.values()), entries, base, points)
+    audits = {b["name"]: bool(b.get("audit")) for b in scan["batches"]}
+    queue_payload = build_queue_payload(
+        repo_root, list(rows.values()), entries, base, points, payloads, audits,
+        worker_models=models,
+    )
     write("queue", queue_payload)
 
     for name in sorted(payloads):
@@ -1084,57 +1355,6 @@ def sync(repo_root, batch_names=None):
     return result
 
 
-# ---- migrate: removing the old per-batch HTML report (batch 040 phase 05) ----------------------
-
-# Matches a legacy per-batch HTML file's name (older cfq versions wrote it), whichever
-# batch-naming era it's from: a numbered batch (`038-2026-09-23-topic.html`) or the
-# pre-numbering shape (`2026-09-23-topic.html`) -- never `index.html` itself (neither pattern matches a bare
-# `index.html`), and this is only ever glob-matched against a directory's own top level, so it
-# never reaches into `assets/`/`data/` either.
-LEGACY_BATCH_HTML_RE = re.compile(r"^(\d{3}-.*|\d{4}-\d{2}-\d{2}-.*)\.html$")
-
-
-def remove_legacy_html(base_dir):
-    """Deletes every file directly under `base_dir` (a `reports/` directory, repo-local or a
-    `reportDir` mirror) whose name matches `LEGACY_BATCH_HTML_RE` -- the flat `<batch>.html` files
-    older cfq versions wrote there. Non-recursive on purpose: `assets/` and `data/`
-    are subdirectories, never touched. Returns the removed paths, sorted; `[]` for a directory that
-    doesn't exist."""
-    if not base_dir.is_dir():
-        return []
-    removed = []
-    for f in sorted(base_dir.glob("*.html")):
-        if LEGACY_BATCH_HTML_RE.match(f.name):
-            f.unlink()
-            removed.append(str(f))
-    return removed
-
-
-def migrate(repo_root, result):
-    """The `--migrate` half of `rebuild`: `result` is a just-completed full `sync()`'s own JSON --
-    mutated in place, folding every legacy file this removes into that same `removed` list, so the
-    caller prints one JSON object either way. Removes this repo's own stale `reports/*.html`, and,
-    when `reportDir` is set, the same repo's own mirror directory's stale `*.html` -- resolved via
-    `repos.js`, the one place a repo's mirror directory name is recorded, rather than assumed to be
-    its basename (a collision suffixes it -- `resolve_mirror_name()`)."""
-    removed = set(result["removed"])
-    removed.update(remove_legacy_html(reports_dir(repo_root)))
-
-    report_dir = report_dir_setting(repo_root)
-    if report_dir:
-        existing_repos = read_data_payload(repos_js_path(report_dir))
-        mirror_name = None
-        if isinstance(existing_repos, list):
-            for r in existing_repos:
-                if isinstance(r, dict) and r.get("source") == repo_root:
-                    mirror_name = r.get("mirror")
-                    break
-        if mirror_name:
-            removed.update(remove_legacy_html(pathlib.Path(report_dir) / mirror_name))
-
-    result["removed"] = sorted(removed)
-
-
 def cmd_sync(args):
     print(render.dump_json(sync(args.repo_root, args.batch or None)))
 
@@ -1142,8 +1362,6 @@ def cmd_sync(args):
 def cmd_rebuild(args):
     repo_root = str(pathlib.Path(args.repo_root).resolve())
     result = sync(repo_root, None)
-    if args.migrate and result["status"] == "OK":
-        migrate(repo_root, result)
     print(render.dump_json(result))
 
 
@@ -1158,7 +1376,6 @@ def build_parser():
 
     p = sub.add_parser("rebuild")
     p.add_argument("repo_root")
-    p.add_argument("--migrate", action="store_true")
     p.set_defaults(func=cmd_rebuild)
 
     return parser
@@ -1170,7 +1387,7 @@ def main(argv):
     func = getattr(args, "func", None)
     if func is None:
         print(
-            f"usage: {PROG} sync <repo-root> [--batch <name>]... | rebuild <repo-root> [--migrate]",
+            f"usage: {PROG} sync <repo-root> [--batch <name>]... | rebuild <repo-root>",
             file=sys.stderr,
         )
         sys.exit(1)

@@ -35,9 +35,9 @@ test("loading batch.js registers its tabs and sub-tabs", () => {
   // registered next to batch.js's own.
   const C = CFQ.core;
   assert.deepEqual(C.registered("batchTab").map((t) => [t.id, t.order]),
-    [["phases", 10], ["cost", 20], ["context", 30], ["notes", 40], ["closing", 50]]);
+    [["overview", 5], ["phases", 10], ["cost", 20], ["context", 30], ["notes", 40], ["closing", 50]]);
   assert.deepEqual(C.registered("phaseTab").map((t) => [t.id, t.order]), [["result", 10], ["plan", 20], ["cost", 30], ["files", 40]]);
-  assert.deepEqual(C.registered("batchTab").map((t) => t.label), ["Phases", "Cost", "Plan context", "Notes", "Closing"]);
+  assert.deepEqual(C.registered("batchTab").map((t) => t.label), ["Overview", "Phases", "Cost", "Plan context", "Notes", "Closing"]);
 });
 
 test("phaseRows: one row per phase with sums, latest attempt and status", () => {
@@ -132,10 +132,11 @@ test("header: title, status, priority, dependencies, goal, facts and flags", () 
   assert.ok(collectHtml(root).includes("<p>Demo goal.</p>"));
   assert.match(text, /Phase needed a second attempt/);
   assert.ok(links(root).includes("#/batch/047-2026-10-01-demo/phase/02-second"));
-  assert.match(text, /2 notes/);
+  assert.match(text, /1 a note · 1 b note/);
   assert.doesNotMatch(text, /Note A/); // info flags stay collapsed
+  assert.doesNotMatch(text, /no warnings/); // a warn flag is present
   assert.match(text, /cfq\/047-2026-10-01-demo/);
-  assert.match(text, /2\/2/);
+  assert.match(text, /2 of 2 phases green/);
   assert.deepEqual(crumbs[0].map((c) => c.href), ["#/", null]);
   assert.equal(crumbs[0][1].label, "047-2026-10-01-demo");
 });
@@ -144,8 +145,8 @@ test("tab bar lists exactly the registered tabs; unknown tab falls back to Phase
   const batch = fixtureBatch("done");
   const { root } = draw(batch);
   const nav = byTag(root, "nav")[0];
-  assert.deepEqual(byTag(nav, "a").map((a) => a.textContent), ["Phases (2)", "Cost", "Plan context", "Notes (5)", "Closing"]);
-  assert.deepEqual(links(nav), ["phases", "cost", "context", "notes", "closing"].map((t) => "#/batch/047-2026-10-01-demo/" + t));
+  assert.deepEqual(byTag(nav, "a").map((a) => a.textContent), ["Overview", "Phases (2)", "Cost", "Plan context", "Notes (5)", "Closing"]);
+  assert.deepEqual(links(nav), ["overview", "phases", "cost", "context", "notes", "closing"].map((t) => "#/batch/047-2026-10-01-demo/" + t));
 
   const ctx = draw(batch, { route: { tab: "context" } });
   assert.match(collectText(ctx.root), /Decisions/);
@@ -170,7 +171,7 @@ test("phases table: columns, one row per phase, closed by default", () => {
   const { root } = draw(fixtureBatch("done"));
   const table = byTag(root, "table")[0];
   assert.deepEqual(byTag(table, "th").map((th) => th.textContent),
-    ["#", "Phase", "Size", "Status", "Worked", "Duration", "Turns", "Out", "Dev", "Flags"]);
+    ["#", "Phase", "Size", "Status", "Time", "Active", "Turns", "Out", "Notes"]);
   assert.equal(byClass(table, "phase-row").length, 2);
   const toggles = rowToggles(table);
   assert.equal(toggles.length, 2);
@@ -288,15 +289,105 @@ test("the phase route renders that row open and the others closed", () => {
   const toggles = rowToggles(root);
   assert.deepEqual(toggles.map((b) => b.attrs["aria-expanded"]), ["false", "true"]);
   assert.equal(byClass(root, "phase-detail").length, 1);
-  assert.equal(byTag(root, "nav")[0].children.length, 5);
+  assert.equal(byTag(root, "nav")[0].children.length, 6);
   assert.equal(byClass(root, "active")[0].textContent, "Phases (2)");
+});
+
+const activeTab = (root) => byClass(root, "active")[0].textContent;
+
+test("a batch with a written overview opens on Overview: background, approach and every phase", () => {
+  const batch = fixtureBatch("rich");
+  const { root } = draw(batch);
+  assert.equal(activeTab(root), "Overview");
+  const body = byClass(root, "batch-tab")[0];
+  assert.deepEqual(byTag(body, "h3").map((h) => h.textContent), ["Background", "Approach", "Phases"]);
+  assert.ok(collectHtml(body).includes("<p>Why we do it.</p>"));
+  assert.ok(!collectHtml(body).includes("<p>Demo goal.</p>"));
+  assert.equal(byClass(body, "overview-grid").length, 1);
+  const rows = byClass(body, "overview-row");
+  assert.equal(rows.length, batch.phases.length);
+  batch.phases.forEach((p, i) => assert.match(collectText(rows[i]), new RegExp(p.title)));
+  assert.deepEqual(links(body), batch.phases.map((p) => `#/batch/${batch.name}/phase/${p.slug}`));
+  assert.match(collectText(rows[0]), /S.*Done/);
+  assert.equal(byClass(rows[0], "pill-done").length, 1);
+});
+
+test("without Background and Approach the default stays Phases; Overview then lists the phases only", () => {
+  assert.equal(activeTab(draw(fixtureBatch("done")).root), "Phases (2)");
+  const { root } = draw(fixtureBatch("done"), { route: { tab: "overview" } });
+  const body = byClass(root, "batch-tab")[0];
+  assert.equal(byClass(body, "empty")[0].textContent, "No overview written for this batch.");
+  assert.equal(byClass(body, "overview-grid").length, 0);
+  assert.equal(byClass(body, "overview-row").length, 2);
+});
+
+test("a route tab and a phase route win over the Overview default", () => {
+  assert.equal(activeTab(draw(fixtureBatch("rich"), { route: { tab: "phases" } }).root), "Phases (2)");
+  const phase = draw(fixtureBatch("rich"), { route: { phase: "02-second" } });
+  assert.equal(activeTab(phase.root), "Phases (2)");
+  assert.equal(byClass(phase.root, "phase-detail").length, 1);
+});
+
+test("Plan context drops goal, background and approach", () => {
+  const { root } = draw(fixtureBatch("rich"), { route: { tab: "context" } });
+  const body = byClass(root, "batch-tab")[0];
+  assert.deepEqual(byTag(body, "h3").map((h) => h.textContent), ["Decisions"]);
+  assert.doesNotMatch(collectText(body), /Background|Approach/);
+});
+
+function openPlan(batch) {
+  const { root } = draw(batch, { route: { phase: "01-first" } });
+  fire(buttons(byClass(root, "phase-detail")[0], "Plan")[0], "click");
+  return byClass(root, "detail-body")[0];
+}
+
+test("Plan sub-tab: summary, chips, changes, files, other sections, folded context", () => {
+  const body = openPlan(fixtureBatch("rich"));
+  assert.deepEqual(body.children.map((c) => c.className.split(" ")[0] + (c.tagName === "details" ? ":" + c.tagName : "")),
+    ["plan-summary", "plan-chips", "plan-reason", "plan-part", "plan-part", "plan-aside", "plan-context:details"]);
+  const [summary, chips, reason, changes, files, aside, details] = body.children;
+  assert.equal(summary.innerHTML, "<p>Summary of First.</p>");
+  assert.deepEqual(byClass(chips, "pill").map((c) => c.textContent), ["Size S", "Model haiku · medium"]);
+  assert.equal(byClass(chips, "pill")[1].attrs.title, "small edit");
+  assert.match(collectText(byClass(chips, "plan-deps")[0]), /Depends on/);
+  assert.deepEqual(collectHtml(chips), ["<p>None inside this batch.</p>"]);
+  assert.equal(reason.textContent, "small edit");
+  assert.equal(byTag(changes, "h3")[0].textContent, "Changes");
+  assert.deepEqual(collectHtml(changes), ["<p>Changes of First.</p>"]);
+  assert.equal(byTag(files, "h3")[0].textContent, "Affected files");
+  const code = byTag(files, "code");
+  assert.deepEqual(code.map((c) => c.textContent), ["scripts/a.py", "scripts/b.py"]);
+  assert.equal(code[0].attrs.title, "/home/code/git/demo/scripts/a.py");
+  assert.match(collectText(byTag(files, "li")[1]), /\(new\)/);
+  assert.deepEqual(byTag(aside, "h3").map((h) => h.textContent), ["Out of Scope", "Verification"]);
+  assert.equal(byTag(details, "summary")[0].textContent, "Technical context");
+  assert.deepEqual(collectHtml(details), ["<p>Context of First.</p>"]);
+  assert.equal(byClass(body, "plan-text").length, 0);
+});
+
+test("Plan sub-tab: absent plan parts are left out", () => {
+  const batch = fixtureBatch("rich");
+  batch.phases[0].size = "";
+  batch.phases[0].plan = { summaryHtml: "", model: null, dependenciesHtml: "", files: [], sections: [] };
+  const body = openPlan(batch);
+  assert.deepEqual(body.children.map((c) => c.className), ["plan-chips"]);
+  assert.deepEqual(byClass(body, "pill").map((c) => c.textContent), ["Size M"]);
+  assert.equal(byClass(body, "plan-deps").length, 0);
+});
+
+test("Plan sub-tab: a phase without a structured plan shows planHtml as before", () => {
+  const batch = fixtureBatch("rich");
+  batch.phases[0].plan = null;
+  const body = openPlan(batch);
+  assert.equal(byClass(body, "plan-text")[0].innerHTML, "<p>Plan of First.</p>");
+  assert.equal(byClass(body, "plan-chips").length, 0);
 });
 
 test("Plan context: every section but the goal, or a notice", () => {
   const batch = fixtureBatch("done");
   batch.context = { goal: "<p>G</p>", decisions: "<ul><li>One</li></ul>", "cross-phase contracts": "<p>C</p>" };
   const { root } = draw(batch, { route: { tab: "context" } });
-  assert.deepEqual(byTag(root, "h3").map((h) => h.textContent), ["Decisions", "Cross phase contracts"]);
+  assert.deepEqual(byTag(byClass(root, "batch-tab")[0], "h3").map((h) => h.textContent), ["Decisions", "Cross phase contracts"]);
   const html = collectHtml(byClass(root, "batch-tab")[0]);
   assert.deepEqual(html, ["<ul><li>One</li></ul>", "<p>C</p>"]);
   batch.context = {};
@@ -307,24 +398,151 @@ test("Plan context: every section but the goal, or a notice", () => {
   assert.match(collectText(byClass(goalOnly.root, "batch-tab")[0]), /No batch context recorded\./);
 });
 
-test("the plan-only batch renders and shows dashes for every figure", () => {
+test("the plan-only batch renders without figures: empty cards, dashes in the table", () => {
   const { root } = draw(fixtureBatch("plan_only"));
-  const facts = byClass(root, "facts")[0];
-  const values = Object.fromEntries(byClass(facts, "fact").map((f) => [byClass(f, "fact-label")[0].textContent, collectText(byClass(f, "fact-value")[0] || f.children[1])]));
-  for (const label of ["Started", "Finished", "Elapsed", "Turns", "In", "Out", "Merged"]) {
-    assert.equal(values[label].trim(), "–", label);
-  }
+  assert.match(collectText(byClass(root, "result")[0]), /0 of 2 phases green/);
+  assert.doesNotMatch(collectText(byClass(root, "result")[0]), /merged/);
+  const cards = byClass(root, "part");
+  assert.equal(cards.length, 2);
+  for (const card of cards) assert.match(collectText(card), /No telemetry recorded\./);
   const rows = byClass(root, "phase-row");
   assert.equal(rows.length, 2);
   for (const tr of rows) {
     const cells = byTag(tr, "td");
-    assert.equal(collectText(cells[4]).trim(), "–"); // worked
-    assert.equal(collectText(cells[5]).trim(), "–"); // duration
+    assert.equal(collectText(cells[4]).trim(), "–"); // time
+    assert.equal(collectText(cells[5]).trim(), "–"); // active
     assert.equal(collectText(cells[6]).trim(), "–"); // turns
     assert.equal(collectText(cells[7]).trim(), "–"); // out
-    assert.equal(collectText(cells[8]).trim(), "–"); // dev
   }
   assert.doesNotThrow(() => draw(fixtureBatch("in_progress")));
+});
+
+test("the in-progress batch shows an implementation card and an empty planning card", () => {
+  const { root } = draw(fixtureBatch("in_progress"));
+  const [plan, impl] = byClass(root, "part");
+  assert.match(collectText(plan), /No telemetry recorded\./);
+  assert.match(collectText(impl), /Active ≈ 25m calendar 30m/);
+});
+
+test("headerFacts counts green, skipped and error phases", () => {
+  const f = B.headerFacts(stateBatch());
+  assert.deepEqual([f.green, f.skipped, f.error], [1, 1, 1]);
+  assert.deepEqual(B.headerFacts(fixtureBatch("done")).green, 2);
+});
+
+test("result line: green count, merge state, branch and base", () => {
+  const { root } = draw(fixtureBatch("done"));
+  const line = byClass(root, "result")[0];
+  assert.equal(byClass(line, "result-main")[0].textContent, "2 of 2 phases green");
+  const text = collectText(line);
+  assert.match(text, /✔ merged/);
+  assert.deepEqual(byTag(line, "code").map((c) => c.textContent), ["cfq/047-2026-10-01-demo", "main"]);
+  const open = fixtureBatch("in_progress");
+  open.merged = false;
+  assert.match(collectText(byClass(draw(open).root, "result")[0]), /not merged yet/);
+});
+
+test("part cards: values, share, interview depth, phase count, explorers and audit", () => {
+  const { root } = draw(fixtureBatch("done"));
+  const [plan, impl] = byClass(root, "part");
+  assert.match(plan.className, /part-plan/);
+  assert.match(impl.className, /part-impl/);
+  const planText = collectText(plan);
+  assert.match(planText, /Planning/);
+  assert.match(planText, /50 %/); // equal output on both sides in the fixture
+  assert.match(planText, /Active ≈ 30m/);
+  assert.match(planText, /Output 6\.2k 75 turns/);
+  assert.match(planText, /Input new 4\.4k/);
+  assert.match(planText, /Cache read 38k/);
+  assert.match(planText, /thorough interview/);
+  assert.match(planText, /2 phases planned/);
+  assert.match(planText, /1 explorer\b/);
+  assert.match(planText, /audit 5m · 1 finding\b/);
+  assert.match(planText, /sonnet/);
+  assert.match(planText, /haiku/);
+  // the sub line of the planning Active fact is the calendar range, with the labels on the facts
+  const range = byClass(byClass(plan, "fact")[0], "s")[0].textContent;
+  assert.match(range, /^\d\d\.\d\d\. \d\d:\d\d–(\d\d\.\d\d\. )?\d\d:\d\d$/);
+  const implText = collectText(impl);
+  assert.match(implText, /Active ≈ 40m calendar 2h 40m/);
+  assert.match(implText, /orchestrator/);
+  assert.match(implText, /1 worker · 1 explorer/);
+  // "Input new" and "Cache read" are explained in their tooltips
+  const titles = byClass(plan, "fact").map((f) => f.attrs.title || "");
+  assert.ok(titles.some((t) => /Input plus cache creation/.test(t)));
+  assert.ok(titles.some((t) => /read from the cache/.test(t)));
+});
+
+test("part cards: a part without telemetry says so, the other stays; no audit means no audit line", () => {
+  const batch = fixtureBatch("done");
+  batch.planning.cost = null;
+  const { root } = draw(batch);
+  const [plan, impl] = byClass(root, "part");
+  assert.match(collectText(plan), /No telemetry recorded\./);
+  assert.equal(byClass(plan, "fact").length, 0);
+  assert.equal(byClass(impl, "fact").length, 4);
+  const noAudit = fixtureBatch("done");
+  noAudit.planning.audit = [];
+  assert.doesNotMatch(collectText(byClass(draw(noAudit).root, "part")[0]), /audit/);
+  const running = fixtureBatch("done");
+  running.planning.audit = [{ started: "2026-10-01T07:00:00Z", finished: "", findings: 0 }];
+  assert.match(collectText(byClass(draw(running).root, "part")[0]), /audit running/);
+});
+
+test("notices: with only info flags there are no warn lines and a no-warnings pill with counts by code", () => {
+  const batch = fixtureBatch("done");
+  batch.flags = [
+    { level: "info", code: "cost-outlier", text: "Output 3.5x the S baseline", phase: "01-first" },
+    { level: "info", code: "cost-outlier", text: "Output 2.5x the S baseline", phase: "02-second" },
+    { level: "info", code: "observations", text: "1 observation", phase: "02-second" },
+  ];
+  batch.phases[1].flags = [];
+  const { root } = draw(batch);
+  const head = byTag(root, "header")[0];
+  assert.equal(byClass(head, "flag-warn").length, 0);
+  const box = byClass(head, "notices")[0];
+  assert.match(collectText(byClass(box, "pill")[0]), /no warnings/);
+  const summary = collectText(byClass(box, "disclosure-toggle")[0]);
+  assert.match(summary, /2 phases above their size baseline · 1 phase with observations/);
+  assert.doesNotMatch(collectText(box), /Output 3\.5x/); // the list opens on demand
+  fire(byClass(box, "disclosure-toggle")[0], "click");
+  assert.match(collectText(box), /Output 3\.5x the S baseline/);
+  assert.ok(links(box).includes("#/batch/047-2026-10-01-demo/phase/01-first"));
+  // no flags at all: just the pill
+  const clean = fixtureBatch("done");
+  clean.flags = [];
+  const none = byClass(draw(clean).root, "notices")[0];
+  assert.match(collectText(none), /no warnings/);
+});
+
+test("notices: a warn flag is listed above the collapsed notes and there is no no-warnings pill", () => {
+  const batch = fixtureBatch("done");
+  batch.flags = [
+    { level: "info", code: "cost-outlier", text: "Output 3.5x the S baseline", phase: "01-first" },
+    { level: "warn", code: "red-attempt", text: "Phase is red", phase: "02-second" },
+  ];
+  const head = byTag(draw(batch).root, "header")[0];
+  const warn = byClass(head, "flag-warn")[0];
+  assert.ok(warn);
+  const kids = head.children;
+  const warnList = kids.find((k) => byClass(k, "flag-warn").length && k.tagName === "ul");
+  const notices = byClass(head, "notices")[0];
+  assert.ok(kids.indexOf(warnList) < kids.indexOf(notices));
+  assert.doesNotMatch(collectText(notices), /no warnings/);
+  assert.match(collectText(notices), /1 phase above its size baseline/);
+});
+
+test("phases table: Time is the latest attempt's clock time, Active the active sums; no active_s shows calendar time only", () => {
+  const { root } = draw(fixtureBatch("done"));
+  const [one, two] = byClass(root, "phase-row").map((tr) => byTag(tr, "td"));
+  assert.match(collectText(one[4]), /^\d\d:\d\d$/);
+  assert.equal(collectText(one[5]), "≈ 25m");
+  assert.equal(one[5].attrs.title, "calendar 30m");
+  // the second phase's latest attempt has active_s null: calendar time (20m + 40m) without a tilde
+  assert.equal(collectText(two[5]), "1h 00m");
+  assert.equal(two[5].attrs.title, undefined);
+  assert.equal(B.phaseRows(fixtureBatch("done"))[1].active, null);
+  assert.equal(B.phaseRows(fixtureBatch("done"))[0].active, 1500);
 });
 
 test("a null payload renders Batch not found and a link back", () => {
@@ -389,6 +607,32 @@ test("safety: free text never reaches innerHTML; only planHtml, goal and context
   assert.ok(writes.every((w) => /^<p>(Demo goal|Plan of First|Plan of Second)\.<\/p>$/.test(w)), writes.join("|"));
 });
 
+test("safety: of a structured plan only summary, dependencies and section html reach innerHTML", () => {
+  const evil = "<script>alert(1)</script>";
+  const batch = fixtureBatch("rich");
+  batch.phases.forEach((p) => {
+    p.size = evil;
+    p.plan.model = { name: evil, effort: evil, reason: evil };
+    p.plan.files = [{ path: evil, note: evil }];
+  });
+  const d = fakeDoc();
+  const root = fakeRoot(d);
+  B.render(d, root, ctxFor(batch, { route: { tab: "phases" } }));
+  for (const toggle of rowToggles(root)) fire(toggle, "click");
+  for (const panel of byClass(root, "phase-detail")) fire(buttons(panel, "Plan")[0], "click");
+  assert.equal(byClass(root, "plan-reason").length, 2);
+  assert.equal(byClass(root, "plan-reason")[0].textContent, evil);
+  const files = byClass(root, "plan-files")[0];
+  assert.equal(byTag(files, "code")[0].textContent, evil);
+  assert.match(collectText(files), /<script>alert\(1\)<\/script>.*<script>alert\(1\)<\/script>/);
+  const allowed = [batch.context.goal];
+  batch.phases.forEach((p) => {
+    allowed.push(p.plan.summaryHtml, p.plan.dependenciesHtml, ...p.plan.sections.map((s) => s.html));
+  });
+  const writes = d.innerHtmlWrites.map((w) => w.value);
+  assert.deepEqual([...writes].sort(), allowed.sort());
+});
+
 test("extra slot items appear after the built-in ones and render their own body", () => {
   const C = loadPortal().core;
   const B2 = globalThis.CFQ.batch;
@@ -400,7 +644,7 @@ test("extra slot items appear after the built-in ones and render their own body"
   const d = fakeDoc();
   const root = fakeRoot(d);
   B2.render(d, root, { mode: "repo", repo: site.repo, site, batch, setCrumbs() {}, route: { name: "batch", tab: null, batch: batch.name, phase: null } });
-  assert.deepEqual(byTag(byTag(root, "nav")[0], "a").map((a) => a.textContent), ["Phases (2)", "Cost", "Plan context", "Notes (5)", "Closing", "Extra (3)"]);
+  assert.deepEqual(byTag(byTag(root, "nav")[0], "a").map((a) => a.textContent), ["Overview", "Phases (2)", "Cost", "Plan context", "Notes (5)", "Closing", "Extra (3)"]);
   const body = byClass(root, "batch-tab")[0];
   assert.match(collectText(byClass(body, "top-extra-top")[0]), /timeline above/);
   assert.equal(body.children[body.children.length - 1].className, "tscroll"); // the phase table follows the top slots
@@ -444,7 +688,7 @@ test("phase states: error and skipped render with their own icon and word; the s
   assert.notEqual(byClass(errorPill, "icon")[0].textContent, byClass(skippedPill, "icon")[0].textContent);
   assert.match(collectText(skippedRow), /obsolete/);
   assert.doesNotMatch(collectText(errorRow), /obsolete/);
-  assert.match(collectText(byClass(root, "facts")[0]), /1\/3 · 1 skipped/);
+  assert.match(collectText(byClass(root, "result")[0]), /1 of 3 phases green · 1 skipped · 1 error/);
 });
 
 test("a skip attempt renders as a row labelled skipped", () => {
@@ -466,13 +710,12 @@ test("header: an open batch shows the folder and context controls and the hint",
   assert.equal(rows.length, 1);
   assert.deepEqual(byClass(rows[0], "edit-open").map((a) => [a.textContent, a.attrs.href]), [
     ["Open folder", "vscode://file/home/code/git/demo/.claude/cfq/impl/047-2026-10-01-demo"],
-    ["Open context", "vscode://file/home/code/git/demo/.claude/cfq/impl/047-2026-10-01-demo/.batch-context.md"],
   ]);
   assert.deepEqual(byClass(rows[0], "edit-copy").map((b) => b.textContent), ["Copy folder path", "Copy context path"]);
   assert.equal(byClass(rows[0], "edit-hint").length, 1);
   // after the facts list
   const kids = head.children;
-  assert.ok(kids.indexOf(rows[0]) > kids.indexOf(byClass(head, "facts")[0]));
+  assert.ok(kids.indexOf(rows[0]) > kids.indexOf(byClass(head, "result")[0]));
 });
 
 test("header: no context file means no context pair; editor off means no links; a done batch has none", () => {
@@ -484,15 +727,20 @@ test("header: no context file means no context pair; editor off means no links; 
 
   const off = fixtureBatch("in_progress");
   delete off.edit.dir.url;
-  delete off.edit.context.url;
   const b = draw(off).root;
   assert.equal(byClass(b, "edit-open").length, 0);
   assert.equal(byClass(b, "edit-copy").length, 2);
 
+  // an old-shape context url never becomes a link
+  const oldCtx = fixtureBatch("in_progress");
+  oldCtx.edit.context.url = "vscode://file/old/.batch-context.md";
+  const c = draw(oldCtx).root;
+  assert.deepEqual(byClass(c, "edit-open").map((a) => a.textContent), ["Open folder"]);
+
   assert.equal(byClass(draw(fixtureBatch("done")).root, "edit-controls").length, 0);
 });
 
-test("Plan sub-tab: a phase with edit shows Edit plan above the plan text, also without plan text", () => {
+test("Plan sub-tab: a phase with edit shows Open folder above the plan text, also without plan text", () => {
   const { root } = draw(fixtureBatch("plan_only"));
   fire(rowToggles(root)[0], "click");
   let panel = byClass(root, "phase-detail")[0];
@@ -500,7 +748,7 @@ test("Plan sub-tab: a phase with edit shows Edit plan above the plan text, also 
   panel = byClass(root, "phase-detail")[0];
   const row = byClass(panel, "edit-controls")[0];
   assert.deepEqual(byClass(row, "edit-open").map((a) => [a.textContent, a.attrs.href]),
-    [["Edit plan", "vscode://file/home/code/git/demo/.claude/cfq/impl/047-2026-10-01-demo/01-first.md"]]);
+    [["Open folder", "vscode://file/home/code/git/demo/.claude/cfq/impl/047-2026-10-01-demo"]]);
   assert.deepEqual(byClass(row, "edit-copy").map((b) => b.textContent), ["Copy path"]);
   const siblings = row.parentNode.children;
   assert.ok(siblings.indexOf(row) < siblings.indexOf(byClass(panel, "plan-text")[0]));

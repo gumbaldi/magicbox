@@ -1,27 +1,25 @@
 #!/usr/bin/env python3
 # Usage: cfq_batch_id.py next          <repo-root> <YYYY-MM-DD> <slug>
 #        cfq_batch_id.py allocate      <repo-root> <YYYY-MM-DD> <slug>
-#        cfq_batch_id.py migrate-width <repo-root>
 #        cfq_batch_id.py reconcile     <repo-root> [--fix]
 #        cfq_batch_id.py verify        <repo-root> [--batch <name>] [--json]
 #        cfq_batch_id.py recover       <repo-root> --batch <name> [--dry-run]
-#        cfq_batch_id.py review        <batch-dir>
+#        cfq_batch_id.py audit         <batch-dir> start|done [--findings N]
 #        cfq_batch_id.py ready         <batch-dir>
+#
+# `audit` holds `ready` while the post-write audit runs: `start` writes `.audit`
+# (`started`, `runs`), `done` removes it and appends the run to report.json's `audit` list. While
+# `.audit` exists `ready` refuses, unless the `auditBarrier` setting is false.
 #
 # `.planning` is written here, by `allocate`, the moment the batch directory is created --
 # `park` only refreshes it (heartbeat) while it exists, and never re-creates it once `ready`
 # removes it. `ready` removes the `.planning` heartbeat marker a batch directory carries while
 # `plan-for-queue` is still writing it -- hard delete, no trash, since the marker carries no
 # content. Idempotent.
-# `review` is the plan-for-queue review gate: it replaces `.planning` with `.review`, a marker with
-# no staleness window (a batch whose review was never answered stays held until `ready`) that
-# doubles as a snapshot -- `since`, `shown` and a sha256 per plan file -- so `brief --review
-# --changed` can show only what changed since. `ready` removes whichever of the two markers exist.
 #
 # `allocate` performs an automatic width migration itself when the next number needs an extra
 # digit and the active queue is empty (BATCH_WIDTH_MIGRATION_BLOCKED otherwise) -- the normal PFQ
-# path never needs a separate manual step. `migrate-width` is the same operation exposed directly,
-# useful for recovery/testing; it is a no-op (`status: OK`) when no migration is currently needed.
+# path never needs a separate manual step.
 # `reconcile` compares queue directories against the ledger's numbered entries and reports/repairs
 # the gap BATCH_LEDGER_MISMATCH refuses to allocate through -- see reconcile() below.
 # `verify`/`recover` compare a batch's completion state across the filesystem, report.json,
@@ -38,6 +36,7 @@ JSON shapes, exit codes) is the invariant this file preserves.
 """
 
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -47,6 +46,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import cfq_report  # noqa: E402
 from cfq_lib import consistency  # noqa: E402
 from cfq_lib import errors, phase_state, render  # noqa: E402
 from cfq_lib import paths  # noqa: E402
@@ -536,51 +536,70 @@ def cmd_allocate(args):
         release_alloc_lock(repo)
 
 
-def cmd_migrate_width(args):
-    repo = args.repo
-    if not acquire_alloc_lock(repo):
-        print(render.dump_json(errors.error_object(
-            "INTERNAL_ERROR",
-            "could not acquire the allocation lock",
-            "retry once the concurrent allocation finishes",
-        )))
-        sys.exit(1)
-    try:
-        result, ok = migrate_width(repo)
-        print(render.dump_json(result))
-        sys.exit(0 if ok else 1)
-    finally:
-        release_alloc_lock(repo)
-
-
 def cmd_reconcile(args):
     result, ok = reconcile(args.repo, args.fix_flag == "--fix")
     print(render.dump_json(result))
     sys.exit(0 if ok else 1)
 
 
-# ---- review / ready ----------------------------------------------------------------------------------
+# ---- ready ----------------------------------------------------------------------------------
 
-def cmd_review(args):
+def audit_barrier_on(batch_dir):
+    """The `auditBarrier` setting for the repository `batch_dir` lives in (env > repo > global >
+    default). Outside a Git repository the repo root is the batch directory's own position,
+    `<repo>/.claude/cfq/impl/<batch>`."""
+    repo = portal_hook.repo_root_from_batch_dir(batch_dir) or str(batch_dir.resolve().parents[3])
+    return settings_get(repo, "auditBarrier") != "false"
+
+
+def refuse_while_auditing(batch_dir, verb):
+    if (batch_dir / ".audit").exists() and audit_barrier_on(batch_dir):
+        errors.die(f"{PROG} {verb}: {batch_dir.name} has a running post-write audit -- wait for it, "
+                   f"or end it with: bin/cfq batch audit {batch_dir} done")
+
+
+def cmd_audit(args):
     batch_dir = pathlib.Path(args.batch_dir)
-    if any(p.is_file() for p in (batch_dir / "done").glob("[0-9][0-9]-*.md")):
-        errors.die(f"{PROG} review: {batch_dir.name} already has finished phases -- "
-                   "a started batch never goes back into review")
-    marker = batch_dir / ".review"
-    previous = cfq_queue.read_review(batch_dir)
-    since = previous.get("since") if previous and previous.get("since") else render.now_iso()
-    render.write_json(str(marker), {
-        "since": since,
-        "shown": render.now_iso(),
-        "files": cfq_queue.review_snapshot(batch_dir),
-    })
-    (batch_dir / ".planning").unlink(missing_ok=True)
+    marker = batch_dir / ".audit"
+    if args.action == "start":
+        if not audit_barrier_on(batch_dir):
+            print("audit barrier off")
+            return
+        previous = {}
+        if marker.is_file():
+            try:
+                previous = json.loads(marker.read_text())
+            except ValueError:
+                previous = {}
+        render.write_json(str(marker), {
+            "started": previous.get("started") or render.now_iso(),
+            "runs": int(previous.get("runs") or 0) + 1,
+        })
+        portal_hook.sync(portal_hook.repo_root_from_batch_dir(batch_dir), batches=[batch_dir.name])
+        print(f"audit started {marker}")
+        return
+    if not marker.is_file():
+        print("no audit running")
+        return
+    try:
+        started = json.loads(marker.read_text()).get("started")
+    except (ValueError, AttributeError):
+        started = None
+    findings = args.findings or 0
+    cfq_report.ensure_report(str(batch_dir))
+    report_path = batch_dir / "report.json"
+    data = json.loads(report_path.read_text())
+    data.setdefault("audit", []).append(
+        {"started": started or render.now_iso(), "finished": render.now_iso(), "findings": findings})
+    render.write_json(str(report_path), data)
+    marker.unlink()
     portal_hook.sync(portal_hook.repo_root_from_batch_dir(batch_dir), batches=[batch_dir.name])
-    print(f"review {marker}")
+    print(f"audit done {findings} findings")
 
 
 def cmd_ready(args):
     batch_dir = pathlib.Path(args.batch_dir)
+    refuse_while_auditing(batch_dir, "ready")
     # Sync first, so it also runs on the `already ready` path; a status.json that cannot be
     # read stops the verb before any marker is touched.
     try:
@@ -589,7 +608,7 @@ def cmd_ready(args):
     except phase_state.PhaseStateError as e:
         errors.fail(e.code, e.message)
     removed = []
-    for name in (".planning", ".review"):
+    for name in (".planning", ".review"):  # `.review`: legacy marker written by earlier versions
         marker = batch_dir / name
         if marker.exists():
             marker.unlink()
@@ -663,10 +682,6 @@ def build_parser():
     p.add_argument("slug")
     p.set_defaults(func=cmd_allocate)
 
-    p = sub.add_parser("migrate-width")
-    p.add_argument("repo")
-    p.set_defaults(func=cmd_migrate_width)
-
     p = sub.add_parser("reconcile")
     p.add_argument("repo")
     p.add_argument("--fix", dest="fix_flag", action="store_const", const="--fix", default="")
@@ -684,9 +699,11 @@ def build_parser():
     p.add_argument("--dry-run", dest="dry_run", action="store_true")
     p.set_defaults(func=cmd_recover)
 
-    p = sub.add_parser("review")
+    p = sub.add_parser("audit")
     p.add_argument("batch_dir")
-    p.set_defaults(func=cmd_review)
+    p.add_argument("action", choices=["start", "done"])
+    p.add_argument("--findings", type=int, default=0)
+    p.set_defaults(func=cmd_audit)
 
     p = sub.add_parser("ready")
     p.add_argument("batch_dir")
@@ -703,10 +720,10 @@ def main(argv):
         errors.die(
             f"usage: {PROG} next <repo-root> <YYYY-MM-DD> <slug> | "
             "allocate <repo-root> <YYYY-MM-DD> <slug> | "
-            "migrate-width <repo-root> | reconcile <repo-root> [--fix] | "
+            "reconcile <repo-root> [--fix] | "
             "verify <repo-root> [--batch <name>] [--json] | "
             "recover <repo-root> --batch <name> [--dry-run] | "
-            "review <batch-dir> | ready <batch-dir>"
+            "audit <batch-dir> start|done [--findings N] | ready <batch-dir>"
         )
     func(args)
 

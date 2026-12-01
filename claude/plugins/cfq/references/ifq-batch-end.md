@@ -42,13 +42,16 @@ of the session, never the end.
 - `Cost` — run `"<plugin-root>/bin/cfq" report summary "<batch-dir>"` (JSON) and render
   `totals.turns` as turns, `totals.output` as out and `totals.billable_in` as in, then `models` and
   `efforts`. Then one clause per layer with non-zero `turns`, in this order: `planning`,
-  `orchestrator`, `worker`, `explorer`, `worker explorer` (the keys of `layers`), each as
-  `<name> <turns> turns · <out> out`. The five layers add up to `totals`; `planning` is the planning
-  session including its own explorers and is never part of `orchestrator`. A classic-mode batch has
-  no `worker` or `worker explorer` clause, because both are zero.
+  `orchestrator`, `worker`, `tester`, `explorer`, `worker explorer` (the keys of `layers`), each as
+  `<name> <turns> turns · <out> out`. The six layers add up to `totals`; `planning` is the planning
+  session including its own explorers and proof-reader and is never part of `orchestrator`. A
+  classic-mode batch has no `worker`, `tester` or `worker explorer` clause, because all three are
+  zero.
 - `Deviations` — from `deviations`: `<unique count> distinct · <count> total`, then one line per
   entry of `unique` as `×<count> <text>` (omit `×1`), at most 8 lines and `(+<k> more)` for the
   rest. Omitted when `deviations.count` is 0.
+- `Checks` — from `report summary`'s `checks`: `<total> planned · <skipped> skipped`. Omitted when
+  `total` is 0.
 - `Security` — the difference only, one line.
 - `Review` — the `Review` status line's detail, and the parked entry's path when there is one;
   omitted when `batchReview` is `off`.

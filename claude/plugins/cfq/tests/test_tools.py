@@ -1,12 +1,14 @@
 """Unit tests for cfq_lib/tools.py, the `requiredTools` checker (batch 059 phase 04). Entries are
 tool names that are only looked up, never executed -- the marker-file case pins that down."""
 
+import json
 import pathlib
+import shlex
 import sys
 import tempfile
 import unittest
 
-from cfq_testlib import SCRIPTS_DIR
+from cfq_testlib import SCRIPTS_DIR, CfqTestCase
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -83,6 +85,79 @@ class StatusEntryTest(unittest.TestCase):
         e = tools.status_entry(tools.check(["cfq-no-a"]), blocking=False)
         self.assertEqual(e["icon"], "warn")
         self.assertEqual(e["detail"], "missing: cfq-no-a · /ifq stops until they are installed")
+
+    def test_interpreter_suffix_when_present(self):
+        e = tools.status_entry(tools.check(["py:json", "sh"]), True, interpreter="/x/python3")
+        self.assertEqual(e["detail"], "2 present · /x/python3")
+
+    def test_interpreter_suffix_when_missing(self):
+        result = tools.check(["cfq-no-a"])
+        e = tools.status_entry(result, True, interpreter="/x/python3")
+        self.assertEqual(
+            e["detail"],
+            "missing: cfq-no-a · /x/python3 · install them, then re-run /ifq",
+        )
+        e = tools.status_entry(result, False, interpreter="/x/python3")
+        self.assertEqual(
+            e["detail"],
+            "missing: cfq-no-a · /x/python3 · /ifq stops until they are installed",
+        )
+
+
+class ProbeCommandTest(unittest.TestCase):
+    def test_none_without_python_entry(self):
+        for entries in ([], None, ["sh", "cfq-no-such-tool"]):
+            self.assertIsNone(tools.probe_command(entries, "ifq", "/repo"))
+
+    def test_command_names_module_mode_and_repo(self):
+        command = tools.probe_command(["sh", " py:json "], "pfq", "/some repo/x")
+        self.assertTrue(command.startswith("python3 "), msg=command)
+        self.assertEqual(
+            shlex.split(command),
+            ["python3", str(SCRIPTS_DIR / "cfq_lib" / "tools.py"), "pfq", "/some repo/x"],
+        )
+
+    def test_command_carries_no_settings_string(self):
+        command = tools.probe_command(["py:cfq_marker_name"], "ifq", "/repo")
+        self.assertNotIn("cfq_marker_name", command)
+
+
+class ScriptModeTest(CfqTestCase):
+    """The probe run as a script, as the session shell runs it."""
+
+    def _probe(self, entries, mode="ifq", cwd=None):
+        repo = self.make_repo(f"repo-{mode}")
+        proc = self.run_clean(
+            sys.executable, str(SCRIPTS_DIR / "cfq_lib" / "tools.py"), mode, str(repo),
+            env={"CFQ_REQUIRED_TOOLS": entries}, cwd=cwd,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        return self.json_out(proc)
+
+    def test_present_module(self):
+        out = self._probe("py:json")
+        self.assertEqual(out["entries"], ["py:json"])
+        self.assertEqual(out["missing"], [])
+        self.assertEqual(out["interpreter"], sys.executable)
+        self.assertEqual([e["icon"] for e in out["statusLines"]], ["done"])
+        self.assertIn(sys.executable, out["statusLines"][0]["detail"])
+        self.assert_status_lines_shape(out["statusLines"])
+
+    def test_cfq_lib_file_names_are_not_modules(self):
+        self.assertEqual(self._probe("py:effort")["missing"], ["py:effort"])
+
+    def test_missing_module_fails_ifq_and_warns_pfq(self):
+        for mode, icon in (("ifq", "fail"), ("pfq", "warn")):
+            out = self._probe("py:cfq_no_such_module", mode=mode)
+            self.assertEqual(out["missing"], ["py:cfq_no_such_module"])
+            self.assertEqual([e["icon"] for e in out["statusLines"]], [icon])
+
+    def test_working_directory_is_not_searched(self):
+        cwd = self._repos_dir / "planted"
+        cwd.mkdir()
+        (cwd / "cfq_planted.py").write_text("")
+        out = self._probe("py:cfq_planted", cwd=cwd)
+        self.assertEqual(out["missing"], ["py:cfq_planted"])
 
 
 if __name__ == "__main__":

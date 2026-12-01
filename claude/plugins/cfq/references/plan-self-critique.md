@@ -23,10 +23,12 @@ This file governs whether a phase should **exist**. `phase-quality.md` governs w
 - Recording
 - Rendered Example
 - The Post-Write Audit
+- Resuming an Interrupted Audit
 
 ## Scope
 
-Read unconditionally at **Self-Critique of the Phase Cut**, every session, regardless of phase count or interview depth. A
+Read once, in Group B of **Language and Cut Phases**, and applied unconditionally at
+**Self-Critique of the Phase Cut**, every session, regardless of phase count or interview depth. A
 two-phase batch still gets two short verdicts — this step is never skipped as "too small to
 bother".
 
@@ -112,11 +114,28 @@ file and `.batch-context.md`, the written text can drift from that proposal in w
 never sees: a phase whose `Verification` depends on a file only a later phase creates, a
 `Dependencies` section pointing forward or at nothing. This section is that check against reality.
 
-- **When.** After **Park** has written every phase file and `.batch-context.md`, before **Plan
-  Lint**. Runs unconditionally, every session, including a single-phase batch — a one-phase batch
-  still gets its `Dependencies` and `Verification` checked against reality.
-- **Who.** One Explore subagent on `planningPolicy.planExploreModelComplex` (from **Start Block**'s
-  preflight result — no new `bin/cfq settings get` call), per `<plugin-root>/references/explore-escalation.md`'s
+- **When.** After **Park** has written every phase file and `.batch-context.md`, before
+  `bin/cfq planning close`. Runs unconditionally, every session, including a single-phase batch — a one-phase batch
+  still gets its `Dependencies` and `Verification` checked against reality. The audit is a barrier
+  and runs as an ordered procedure:
+  1. `bin/cfq batch audit "<batch-dir>" start`.
+  2. Spawn the Explore agent (**Who** and **What the agent is given** below). When
+     `planningPolicy.planProofRead` is true and at least one phase is below the default worker,
+     spawn the proof-reader (**Proof-reading** below) in the same response.
+  3. Print `⏳ Phase Audit     running · waiting for the audit and proof-reading agents`
+     (`waiting for the audit agent` when no proof-reader runs) and end the turn with that line as
+     the last output. While an agent runs there is no lint, no maintenance, no release, no final
+     report and no question; this is the one place a planning session ends its turn without a
+     question. The wait applies whether or not `auditBarrier` is on — the setting only removes the
+     script-level refusal in `batch ready`.
+  4. When the result of every spawned agent has arrived: apply the fixes for the findings of both
+     (**How findings are handled**), run `bin/cfq batch audit "<batch-dir>" done --findings <n>`,
+     where `<n>` counts the entries of both lists, print the `Phase Audit` line and then the
+     `Proof-Read` line, and continue with **Maintenance** and then `bin/cfq planning close`, which
+     runs the lint.
+- **Who.** One Explore subagent on `planningPolicy.planExploreModelComplex` with effort
+  `planningPolicy.exploreEffortComplex` (both from **Start Block**'s preflight result — no new
+  `bin/cfq settings get` call), per `<plugin-root>/references/explore-escalation.md`'s
   judge/locate rule. The planner does not perform the audit itself: it wrote the files, and the
   failure mode this step exists for is the author reading their own intent instead of the text.
 - **What the agent is given.** The absolute batch directory path and the batch goal from
@@ -133,12 +152,34 @@ never sees: a phase whose `Verification` depends on a file only a later phase cr
 - **What the agent returns.** A finding list, each entry naming the phase number, the question it
   fails, and the quoted line that fails it. No prose report, no recommendation, no file edits — the
   agent is read-only. An empty list is the normal outcome and is returned as such, not padded.
+- **Proof-reading.** A second agent reads each phase planned for a model below the default worker
+  as its implementer would. It runs only when `planningPolicy.planProofRead` is true. Below the
+  default worker means:
+  - with `planningPolicy.workerModels[0]` not `haiku`: every phase whose `## Model` first line is
+    `haiku`;
+  - with `workerModels[0] == "haiku"`: every phase without a `## Model` section, plus every phase
+    whose section names `haiku`.
+
+  Spawn it as `cfq:cfq-plan-proofreader` with model `planningPolicy.planExploreModel` and effort
+  `planningPolicy.exploreEffortComplex`. Give it the batch directory, the absolute paths of those
+  phase files, and the `.dependsOn` names. It returns a JSON array of findings, `[]` when there is
+  none.
+- **The `Proof-Read` line.** Printed after the `Phase Audit` line, as one of:
+  - `✅` `<n> phases · no findings`;
+  - `⚠️` with each correction on a `   └ ` sub-line;
+  - `➖` `off` (`planProofRead` is false) or `➖` `no cheaper-model phase`.
 - **How findings are handled.** The same fix-first rule as above, in `## On a Fail`: the planner
-  corrects the phase files and names each correction in the status line. Only a correction that
+  corrects the phase files and names each correction in the status line; all corrections of one
+  audit result go out in one response (several `Edit` calls on one file are applied in the order
+  sent). Only a correction that
   would drop a phase or remove a capability the user named in the interview goes to one
   `AskUserQuestion`.
-- **After a review revision.** Whether the audit runs again after a change at the review gate is
-  decided by `<plugin-root>/references/plan-review.md`'s **Re-check**.
 - **Renumbering after a correction.** A correction that reorders phases renames the files so the
   numbering stays gapless and ascending, and updates every `## Dependencies` reference to a renamed
-  phase. This happens before **Plan Lint**.
+  phase. This happens before `bin/cfq planning close`.
+
+## Resuming an Interrupted Audit
+
+`queue.awaitingAudit` is non-empty and `/pfq` got no arguments: print one line naming the batch,
+resume its audit per **The Post-Write Audit** (start, agent, wait, done), then continue at
+**Maintenance**. No question.

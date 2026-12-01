@@ -139,7 +139,7 @@ class ScanTest(CfqTestCase):
                     "unknownDeps": [],
                     "inProgress": True,
                     "planning": False,
-                    "review": False,
+                    "audit": False,
                     "consistency": "ok",
                 }
             ],
@@ -164,7 +164,7 @@ class ScanTest(CfqTestCase):
                     "unknownDeps": [],
                     "inProgress": False,
                     "planning": False,
-                    "review": False,
+                    "audit": False,
                 }
             ],
             msg=f"repo-b batches (unflagged -> empty priority) = {b_batches}",
@@ -450,19 +450,41 @@ class ScanNextTest(CfqTestCase):
         self.assertEqual(r["next"], "2026-02-01-stale", msg=r)
         self.assertEqual(r["planning"], [], msg=r)
 
-    def test_review_marker_holds_batch_without_staleness(self):
+    def test_legacy_review_marker_is_ignored(self):
         impl = self.tmp / "repo-review" / ".claude" / "cfq" / "impl"
-        (impl / "2026-02-01-held").mkdir(parents=True)
-        (impl / "2026-02-01-held" / "01-a.md").touch()
-        marker = impl / "2026-02-01-held" / ".review"
+        (impl / "2026-02-01-legacy").mkdir(parents=True)
+        (impl / "2026-02-01-legacy" / "01-a.md").touch()
+        marker = impl / "2026-02-01-legacy" / ".review"
         marker.write_text("{}\n")
         old_time = time.time() - 3600
         os.utime(marker, (old_time, old_time))
 
         r = self._repo(self._scan_next(), "repo-review")
+        self.assertEqual(r["next"], "2026-02-01-legacy", msg=r)
+        self.assertEqual(r["planning"], [], msg=r)
+        self.assertNotIn("review", r)
+        full = json.loads(self.run_cfq("scan", env={"CFQ_SCAN_ROOTS": str(self.tmp)}).stdout)
+        batch = self._repo(full, "repo-review")["batches"][0]
+        self.assertFalse(batch["planning"], msg=batch)
+        self.assertNotIn("review", batch)
+
+    def test_audit_marker_holds_batch_without_staleness(self):
+        impl = self.tmp / "repo-audit" / ".claude" / "cfq" / "impl"
+        (impl / "2026-02-01-audited").mkdir(parents=True)
+        (impl / "2026-02-01-audited" / "01-a.md").touch()
+        old_time = time.time() - 3600
+        for name in (".planning", ".audit"):
+            marker = impl / "2026-02-01-audited" / name
+            marker.write_text("{}\n")
+            os.utime(marker, (old_time, old_time))
+
+        r = self._repo(self._scan_next(), "repo-audit")
         self.assertIsNone(r["next"], msg=r)
-        self.assertEqual(r["planning"], ["2026-02-01-held"], msg=r)
-        self.assertEqual(r["review"], ["2026-02-01-held"], msg=r)
+        self.assertEqual(r["planning"], ["2026-02-01-audited"], msg=r)
+        full = json.loads(self.run_cfq("scan", env={"CFQ_SCAN_ROOTS": str(self.tmp)}).stdout)
+        batch = self._repo(full, "repo-audit")["batches"][0]
+        self.assertTrue(batch["planning"], msg=batch)
+        self.assertTrue(batch["audit"], msg=batch)
 
     def test_archived_only_yields_no_next(self):
         archived = self.tmp / "repo-archived-only" / ".claude" / "cfq" / "impl" / "done" / "2026-02-01-old"
