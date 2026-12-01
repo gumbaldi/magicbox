@@ -447,6 +447,29 @@ class SettingsTest(CfqTestCase):
         )
         self.assertEqual(listed["workerModels"], ["haiku", "sonnet"])
 
+    # 5l. dialogLines: int, default 15, below 1 switches the splitting off, env override
+    def test_05l_dialog_lines(self):
+        listed = self.json_out(self.run_cfq("settings", "list", home=self.home))
+        self.assertEqual(listed["dialogLines"], 15, msg=f"default dialogLines = {listed.get('dialogLines')!r}")
+        self.assertIsInstance(listed["dialogLines"], int)
+
+        for value in ("20", "-1", "0"):
+            with self.subTest(value=value):
+                self.run_cfq("settings", "set", "dialogLines", value, home=self.home, check=True)
+                got = self.run_cfq("settings", "get", "dialogLines", home=self.home).stdout.strip()
+                self.assertEqual(got, value, msg=f"set dialogLines {value} -> got '{got}'")
+
+        for value in ("-2", "abc"):
+            with self.subTest(rejected=value):
+                proc = self.run_cfq("settings", "set", "dialogLines", value, home=self.home)
+                self.assertNotEqual(proc.returncode, 0, msg=f"set dialogLines {value} should fail")
+
+        self.run_cfq("settings", "set", "dialogLines", "20", home=self.home, check=True)
+        got = self.run_cfq(
+            "settings", "get", "dialogLines", home=self.home, env={"CFQ_DIALOG_LINES": "7"}
+        ).stdout.strip()
+        self.assertEqual(got, "7", msg=f"env override dialogLines -> got '{got}'")
+
     # 5h. orchestratorModels: default, round-trip, env comma split, repo overrides global
     def test_05h_orchestrator_models(self):
         got = self.run_clean(
@@ -1235,7 +1258,7 @@ class SettingsTest(CfqTestCase):
                 "workerModels", "workerEffort", "testerModel", "testerEffort",
                 "exploreEffort", "exploreEffortComplex",
             },
-            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead"},
+            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead", "dialogLines"},
             "implementation": {
                 "orchestratorMode", "strictWorkerReport", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
                 "implBlockedPlugins",

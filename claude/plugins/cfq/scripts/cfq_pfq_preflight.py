@@ -132,6 +132,7 @@ def build_result(repo, injected=False):
             "useMattpocockGrilling": settings["useMattpocockGrilling"],
             "usePonytailAudit": settings["usePonytailAudit"],
             "planProofRead": settings["planProofRead"],
+            "dialogLines": settings["dialogLines"],
         },
         "language": {
             "codeLanguage": settings["codeLanguage"],
