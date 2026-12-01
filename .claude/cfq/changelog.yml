@@ -3,7 +3,24 @@
   branch: cfq/071-2026-12-01-readable-plans-and-report-layout
   base: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
   started: 2026-12-01
-  status: in-progress
+  status: done
+  finished: 2026-12-01
+  phases:
+    - phase: "01-render-code-and-loose-lists-in-markdown-lists"
+      status: "green"
+      summary: "md_min() renders indented fences inside their list item, keeps lists open across blank lines and emits ol start numbers"
+    - phase: "02-portal-payload-structured-phase-plan"
+      status: "green"
+      summary: "added phase_plan() so each portal phase payload carries a structured plan (summary, model, dependencies, files, sections) next to the unchanged planHtml"
+    - phase: "03-viewer-overview-tab-compact-plan-wider-page"
+      status: "green"
+      summary: "added the batch Overview tab (default when background or approach exist), the structured phase plan view, the Plan context filter and the 100rem page width with 90ch running text"
+    - phase: "04-pfq-writes-background-and-approach"
+      status: "green"
+      summary: "mandatory Background and Approach (with phase roadmap) in the batch context format, plus warn-only context-overview and context-roadmap lint checks"
+    - phase: "05-docs-and-release-0-52-0"
+      status: "green"
+      summary: "documented the batch overview, the Overview tab, the compact phase plan view and the renderer changes in README, usage guide, design notes and the plugin CLAUDE.md, and set the version to 0.52.0"
 - batchNumber: 70
   batch: 070-2026-11-30-tester-agent-worker-models-and-effort-per-role
   branch: cfq/070-2026-11-30-tester-agent-worker-models-and-effort-per-role
