@@ -6,7 +6,24 @@
   branch: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
   base: cfq/073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
   started: 2026-12-02
-  status: in-progress
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-flag-causes-and-checks-row"
+      status: "green"
+      summary: "flags gain detail and attempt, attention items carry detail, the viewer shows the cause line and a Checks row on the Result tab"
+    - phase: "02-acknowledge-backend"
+      status: "green"
+      summary: "cfq flag ack/unack/list, acks in report.json, apply_acks/acked_items/ACKABLE_CODES in flags.py, cli/acks/acked/ackable/attention.top in the portal data"
+    - phase: "03-repo-list-counts-and-badge-labels"
+      status: "green"
+      summary: "Repo list gets In progress/Planned/Done/Todos/Inbox columns with a header row, the running batch as a spanning line, problem badges linking to the repo overview with a tooltip of the top problems, and flagBadges labels 'N problems'/'N notes'"
+    - phase: "04-acknowledge-in-the-viewer"
+      status: "green"
+      summary: "Acknowledge/Undo copy buttons, cliCommand and exported copyButton in core.js, acknowledged-aware flagBadges, details.acked on the overview, batch-acked list on the batch page, styles and tests"
+    - phase: "05-document-and-release"
+      status: "green"
+      summary: "Documented flag ack/unack/list, acknowledged warnings, repo list counts, badge labels, cause lines and the Checks row in README, usage guide, plugin CLAUDE.md and design notes; plugin version raised 0.54.0 to 0.55.0"
 - batchNumber: 73
   batch: 073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
   branch: cfq/073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
