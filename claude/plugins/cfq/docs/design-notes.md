@@ -701,6 +701,31 @@ question that needed that text asked the user to decide blind. Every question no
 in the payload itself: the question text, the option descriptions and the preview. The rejected
 alternative was to end the turn after a text block and ask in the next turn; it costs a round trip per
 question and breaks the flow of a phase loop. There is no switch; the rule is part of the skill text.
+A question that lists many items is split by the rule in the next entry.
+
+## pfq/ifq: why a long dialog is split into several questions
+
+The closing question of a `/pfq` session listed every self-made decision and every queue entry in one
+question text, and a long list was cut off, so the user decided without seeing all of it. Measured
+with the user on 2026-12-01: a question text of 30 lines showed in full; a 60-line text printed before
+the dialog was not readable while the dialog was open. The real cut-off is unknown, so the budget is a
+setting (`dialogLines`, default 15, a value below 1 turns the splitting off) and doubles as the
+rollback switch.
+
+Decision: one decision per question, at most 4 questions per call, further calls for more; inbox
+entries as `multiSelect` questions; the closing question always last. It applies to `pfq` and to
+`ifq`'s list questions (the `skippedCheck` question and the left-out `CLAUDE.md` edit question). A
+decision that cannot be split, such as a single free-text question of a worker, stays one question.
+The rule is written once, as **Dialog Size** in `references/interaction-policy.md`.
+
+Rejected: ending the turn with the full text and asking in prose (no dialog, one extra round); a full
+text message plus a short dialog (the text is hidden while the dialog is open on the user's client);
+an overview file linked from a short dialog (a medium break, and a new file per session).
+
+Cost: more dialog rounds when there are many decisions. Comparison metric: planning turns per planned
+phase (`layers.main.turns` divided by `phase_count` of a `planning` record in
+`.claude/cfq/telemetry.jsonl`); baseline batch 061 about 7.4, batch 063 about 6.4; review after five
+planned batches. Rollback: `dialogLines` below 1.
 
 ## pfq: why there is no release question
 

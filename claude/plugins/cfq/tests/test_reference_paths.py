@@ -501,7 +501,7 @@ def check_question_context_in_dialog(root):
 # 9b. Added by batch 072 phase 02: `references/interaction-policy.md` carries the `## Dialog Size`
 #     rule (one decision per question, a line budget from `dialogLines`, the closing question
 #     layout), and the planning-side files that ask long questions point at it by name.
-DIALOG_SIZE_FILES = ("plan-inbox.md", "plan-self-critique.md", "grilling.md")
+DIALOG_SIZE_FILES = ("plan-inbox.md", "plan-self-critique.md", "grilling.md", "orchestrator.md")
 
 
 def check_dialog_size(root):
@@ -917,6 +917,7 @@ class ReferencePathsTest(CfqTestCase):
         joined = "\n".join(check_dialog_size(bad))
         self.assertIn("interaction-policy.md", joined, msg="missed the missing Dialog Size section")
         self.assertIn("plan-inbox.md", joined, msg="missed a file without the pointer")
+        self.assertIn("orchestrator.md", joined, msg="missed orchestrator.md without the pointer")
         self.assertIn("plan-for-queue", joined, msg="missed the SKILL.md without the pointer")
 
         good = self._repos_dir / "dsize-ok"

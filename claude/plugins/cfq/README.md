@@ -164,6 +164,13 @@ proof-read every phase planned for a model below the default worker (it runs on
 (a phase's `Effort:` line overrides it), `testerEffort`, `exploreEffort` for Explore agents that
 locate and `exploreEffortComplex` for those that judge.
 
+#### Long questions
+
+A question in a dialog is kept short. When `/pfq` or `/ifq` have more to ask than fits (many
+decisions, many queue entries, several skipped checks), they ask one question per item, several per
+dialog, and never shorten the list. `dialogLines` (default 15) sets the size of a question; a value
+below 1 turns the splitting off.
+
 #### Batch review
 
 Optionally (`batchReview`, off by default), a `/code-review` runs over the finished batch once its

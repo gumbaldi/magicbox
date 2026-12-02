@@ -86,16 +86,17 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
   relay only what genuinely can't be resolved as one `AskUserQuestion`. This covers both the
   self-reported `triggers` (`omitted`/`dependency`) and a `status: "question"` report — `verdict`
   already tells them apart, the orchestrator doesn't re-classify. The trigger `skippedCheck`
-  (a planned check the worker reported as `skipped`) is relayed as one `AskUserQuestion` whose
-  question text lists the result's `skippedChecks`, each with its check, `attempted` and
-  `reason`, and whose options are: accept as skipped · run it now · stop the batch. "Run it now"
-  resumes the same worker through section 4.
+  (a planned check the worker reported as `skipped`) is relayed as one `AskUserQuestion` call with
+  one question per entry of the result's `skippedChecks` (`interaction-policy.md`'s **Dialog
+  Size**: at most 4 per call, more in further calls), each naming its check, `attempted` and
+  `reason`, with the options accept as skipped · run it now · stop the batch. One "stop the batch"
+  answer stops it; all "run it now" checks go to the worker in one resume through section 4.
   A deviation starting `CLAUDE.md edit left out:` is not resolved this way; it follows
   **Left-out `CLAUDE.md` edit** below, before any other question of the same report. A skipped check
   whose `reason` starts `depends on the left-out CLAUDE.md edit` is part of that path.
 - `MALFORMED_REPORT` whose detail names a missing `attempted` / `reason` → resume the same worker
   once with that detail (section 4). A second such rejection (a resume that ends in it again or
-  without a stored report counts as one) → ask the `skippedCheck` question (accept as skipped ·
+  without a stored report counts as one) → ask the `skippedCheck` question per entry (accept as skipped ·
   run it now · stop the batch) from the returned report, or from the rejection's detail when the
   resumed worker returned none. A phase that is already committed never goes to the classic
   fallback.
@@ -160,7 +161,8 @@ make. Only the user approves it: it is never resolved from `.batch-context.md`, 
 settings, and the worker is never resumed for it, because an approval relayed through an agent
 message does not authorize the edit.
 
-Ask one `AskUserQuestion` for all such deviations of the report, framed per
+Ask one `AskUserQuestion` call with one question per such deviation of the report
+(**Dialog Size** in `interaction-policy.md`: at most 4 per call, more in further calls), each framed per
 `<plugin-root>/references/interaction-policy.md`'s **Decision Question Context**: the question
 text names the phase, each file, where the text goes and the new text in full (a long text goes
 into the option's `preview`). Options: **Apply it** · **Leave it out**.

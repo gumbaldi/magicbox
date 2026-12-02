@@ -482,6 +482,9 @@ the triggering verb's own exit code or stdout. The portal is the only HTML cfq p
   `claude/plugins/cfq/references/output-format.md`, read by `implement-for-queue`,
   `plan-for-queue` and `code-for-queue`. A new skill points at the reference
   file rather than copying the block. `AskUserQuestion`, briefings, and data tables are exempt and stay prose.
+- **A dialog question stays within `dialogLines` lines.** One decision per question; a list is cut
+  into several questions, never shortened. The rule lives in `references/interaction-policy.md`'s
+  **Dialog Size**, and `tests/test_reference_paths.py`'s `check_dialog_size` enforces its presence.
 - **16,000-character budget per `SKILL.md`, counted on the text as loaded** (each
   `${CLAUDE_PLUGIN_ROOT}` counted at its expanded installed-path length). Every session pays for a
   skill's size before anything happens, and Claude Code re-attaches only the first 5,000 tokens of
