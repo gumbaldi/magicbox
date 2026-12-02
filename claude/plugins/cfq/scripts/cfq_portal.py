@@ -84,6 +84,7 @@ from cfq_lib import host_paths  # noqa: E402
 from cfq_lib import paths as cfq_lib_paths  # noqa: E402
 from cfq_lib import phase_state  # noqa: E402
 from cfq_lib import render  # noqa: E402
+from cfq_lib import sections as cfq_sections  # noqa: E402
 from cfq_lib.proc import cfq_run, default_branch, git, settings_get  # noqa: E402
 
 import cfq_changelog  # noqa: E402
@@ -689,8 +690,9 @@ def entry_title(text):
 def closed_text(text):
     """The body of a `## Closed` section (up to the next `## ` heading), `""` without one."""
     lines, collecting, out = text.splitlines(), False, []
-    for line in lines:
-        if line.startswith("## "):
+    fenced = cfq_sections.fence_flags(lines)
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and not fenced[i]:
             if collecting:
                 break
             collecting = line[3:].strip().lower() == "closed"
@@ -1087,7 +1089,6 @@ def attempt_payload(p):
     }
 
 
-PLAN_SECTION_RE = re.compile(r"^##\s+(.*)$", re.M)
 PLAN_FILE_RE = re.compile(r"^- `([^`]+)`(.*)$")
 PLAN_NOTE_SEPARATOR_RE = re.compile(r"^(?:--|—|-)\s*")
 
@@ -1097,12 +1098,13 @@ def phase_plan(text, fields):
     effort, reason}` from `parse_phase_body`'s `fields`, or `None`), `dependenciesHtml`, `files`
     (`[{path, note}]`) and `sections` (`[{title, html}]`, every other non-empty `## ` section in
     file order). The title and `## Size` are left out. `planHtml` stays the whole-file fallback."""
-    parts = PLAN_SECTION_RE.split(text)
+    matches = cfq_sections.h2_matches(text)
     plan = {"summaryHtml": "", "model": None, "dependenciesHtml": "", "files": [], "sections": []}
     if fields.get("model") is not None:
         plan["model"] = {"name": fields["model"], "effort": fields.get("effort"), "reason": fields.get("reason")}
-    for heading, body in zip(parts[1::2], parts[2::2]):
-        title, body = heading.strip(), body.strip("\n")
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        title, body = m.group(1).strip(), text[m.end():end].strip("\n")
         key = title.lower()
         if key in ("size", "model"):
             continue

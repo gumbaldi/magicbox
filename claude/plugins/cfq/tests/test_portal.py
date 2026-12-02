@@ -1813,6 +1813,25 @@ class PortalPhasePlanTest(CfqTestCase):
         self.assertTrue(context["background"])
         self.assertTrue(context["approach"])
 
+    def test_fenced_headings_do_not_split_a_section(self):
+        text = (
+            "# Title\n\n## Summary\n\nDoes it.\n\n## Size\n\nS\n\n## Changes\n\n"
+            "1. Write this example:\n\n```markdown\n## Size\n\nM\n\n## Extra\n\nbody\n```\n\n"
+            "2. Then more.\n\n## Verification\n\nrun it\n"
+        )
+        plan = cfq_portal.phase_plan(text, {})
+        self.assertEqual([s["title"] for s in plan["sections"]], ["Changes", "Verification"])
+        self.assertEqual(plan["summaryHtml"], "<p>Does it.</p>")
+        html = plan["sections"][0]["html"]
+        self.assertIn("## Extra", html)
+        self.assertIn("Then more.", html)
+        self.assertEqual(html.count("<pre>"), html.count("</pre>"))
+        self.assertEqual(html.count("<pre>"), 1)
+
+    def test_closed_text_ignores_a_fenced_heading(self):
+        text = "# T\n\n## Closed\n\nDone.\n\n```\n## Not a heading\n```\n\nAfter.\n\n## Other\n\nx\n"
+        self.assertEqual(cfq_portal.closed_text(text), "Done.\n\n```\n## Not a heading\n```\n\nAfter.")
+
 
 if __name__ == "__main__":
     unittest.main()

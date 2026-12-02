@@ -538,6 +538,20 @@ class TestReport(CfqTestCase):
 # ---- phase 01: derivation helpers cfq_report.py's summary and the portal funnel through --
 # pure functions over a phase dict, no batch directory, no subprocess.
 
+class BatchContextFenceTest(CfqTestCase):
+    def test_fenced_heading_stays_inside_its_section(self):
+        d = self._repos_dir / "ctx"
+        d.mkdir(parents=True)
+        (d / ".batch-context.md").write_text(
+            "# Batch Context\n\n## Approach\nDo this:\n```markdown\n## Goal\nfake\n```\nDone.\n\n"
+            "## Goal\nThe real goal.\n"
+        )
+        ctx = cfq_report.read_batch_context(str(d))
+        self.assertEqual(ctx["goal"], "The real goal.")
+        self.assertIn("## Goal\nfake", ctx["approach"])
+        self.assertEqual(sorted(ctx), ["approach", "goal"])
+
+
 class TestDerivations(unittest.TestCase):
     def setUp(self):
         # parse_ts goes through datetime.astimezone(), which reads the machine's
