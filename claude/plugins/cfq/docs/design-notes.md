@@ -378,18 +378,24 @@ incident, so it pins down a failure that happened once rather than one somebody 
 tests behaviour only up to the first user question, because nobody answers one in an eval run. The
 cases run on demand and never in CI, because every run spends model usage.
 
-## pfq/ifq: why the phase model uses implModels and no setting of its own
+## pfq/ifq: why a phase's model comes from its own list, `workerModels`
 
-A phase names its model in an optional `## Model` heading, and the name must be an `implModels`
-entry. A separate setting for "models a phase may use" was considered and rejected on the user's
-rule: a model that may not implement may not be planned. One list therefore answers both questions,
-and its first entry is the default for a phase without the heading.
+A phase names its model in an optional `## Model` heading, and the name must be a `workerModels`
+entry. A separate list answers "which models a phase may use", apart from `implModels` and
+`orchestratorModels`, which gate the model of the `/ifq` session itself. The first entry of
+`workerModels` is the default for a phase without the heading, a model override and an escalation
+resolve against it too, and an empty list falls back to `orchestratorModels`, then to `implModels`.
+
+The first version of this rule used `implModels` alone, on the user's rule that a model that may
+not implement may not be planned: one list answered both questions and a separate setting was
+rejected. Batch 070 phase 03 superseded that: the session's model and a phase worker's model are
+two decisions, so each has its own list.
 
 ## ifq: why a failed cheap phase retries on the default model, and escalation continues on the working tree
 
 Two answers from the planning interview. A phase that failed on a smaller model than the default
 runs on the default model the next time, because retrying the same model repeats the same failure.
-A worker that judges its phase harder than planned escalates to the next stronger `implModels`
+A worker that judges its phase harder than planned escalates to the next stronger `workerModels`
 entry, and that model continues on the working tree with a handover note instead of starting over;
 discarding the half-done work would throw away what the smaller model got right. The switch is
 made by the orchestrator, which spawns a new worker: a running worker cannot change its own model.

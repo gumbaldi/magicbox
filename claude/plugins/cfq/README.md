@@ -399,10 +399,9 @@ Progress is reported as status lines — one per step, printed as it happens:
 
 ```
 PRECHECKS
-✅ Model Gate       sonnet · implModels: sonnet, haiku
-✅ Batch            2026-08-13-cfq-plugin · 1 open phase
-➖ Failed Attempt   none
-⚠️ Security Diff    unavailable for this repo
+✅ Model Gate      checked against orchestratorModels
+✅ Batch           2026-08-13-cfq-plugin · only open batch · 1 phases · mode=orchestrator
+➖ Failed Attempt  none
 
 IMPLEMENTATION
 PHASE 06 DONE
