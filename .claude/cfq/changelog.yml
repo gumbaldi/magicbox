@@ -12,7 +12,18 @@
   branch: cfq/072-2026-12-01-split-long-dialog-questions
   base: cfq/071-2026-12-01-readable-plans-and-report-layout
   started: 2026-12-01
-  status: in-progress
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-dialog-lines-setting"
+      status: "green"
+      summary: "dialogLines int setting (default 15, min -1, env CFQ_DIALOG_LINES, group planning) added to the schema and to planningPolicy and policy of both preflights, with tests and configuration docs"
+    - phase: "02-dialog-size-rule-pfq"
+      status: "green"
+      summary: "Dialog Size rule and Closing Question Layout in interaction-policy.md, pointers in pfq SKILL.md, plan-inbox, plan-self-critique and grilling, plus check_dialog_size and test_dialog_size"
+    - phase: "03-dialog-size-rule-ifq-and-release"
+      status: "green"
+      summary: "ifq list questions (skippedCheck, left-out CLAUDE.md edit) split per entry under Dialog Size, test extended for orchestrator.md, design note, README section, CLAUDE.md convention, version 0.53.0"
 - batchNumber: 71
   batch: 071-2026-12-01-readable-plans-and-report-layout
   branch: cfq/071-2026-12-01-readable-plans-and-report-layout
