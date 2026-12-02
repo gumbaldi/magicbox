@@ -402,6 +402,16 @@ def cmd_summary(args):
                          ("worker", "worker"), ("tester", "tester"),
                          ("worker_explorer", "worker_explore"))
     model_keys, effort_keys = [], []
+
+    def add_layer_names(record):
+        for layer in phase_layer_sums(record).values():
+            if not isinstance(layer, dict):
+                continue
+            for key, bucket in (("models", model_keys), ("efforts", effort_keys)):
+                names = layer.get(key)
+                if isinstance(names, list):
+                    bucket.extend(n for n in names if isinstance(n, str))
+
     for p in phases:
         tel = p.get("telemetry") if isinstance(p, dict) else None
         for out_name, layer_name in phase_layer_names:
@@ -412,7 +422,9 @@ def cmd_summary(args):
             model_keys.extend(by_model.keys())
         if isinstance(by_effort, dict):
             effort_keys.extend(by_effort.keys())
+        add_layer_names(tel)
     if planning is not None:
+        add_layer_names(planning)
         planning_by_model = render.jq_alt(planning.get("by_model"), {})
         planning_by_effort = render.jq_alt(planning.get("by_effort"), {})
         if isinstance(planning_by_model, dict):
