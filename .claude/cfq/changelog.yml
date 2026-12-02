@@ -1,6 +1,9 @@
 - batchNumber: 75
   batch: 075-2026-12-02-ifq-no-questions-about-skipped-checks
-  status: parked
+  branch: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks
+  base: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
+  started: 2026-12-02
+  status: in-progress
 - batchNumber: 74
   batch: 074-2026-12-02-report-overview-counts-badges-and-acknowledge
   branch: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
