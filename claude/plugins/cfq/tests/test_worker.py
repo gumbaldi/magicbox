@@ -628,6 +628,52 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertIn("# Stale lock helper", text)
         self.assertIn("Wrong default in settings body", text)
 
+    def test_duplicate_finding_same_phase_parks_once(self):
+        repo, batch = self._repo_batch()
+        report = {"phase": "02-x", "status": "green", "outOfScope": self._oos("Stale lock helper")}
+        first = self._verdict(report, batch_dir=batch)
+        second = self._verdict(report, batch_dir=batch)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(len(self._plan_files(repo)), 1)
+        body = json.loads(second.stdout)
+        self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(json.loads(first.stdout)["verdict"], "CONTINUE")
+
+    def test_duplicate_finding_other_phase_parks_both(self):
+        repo, batch = self._repo_batch()
+        for phase in ("02-x", "03-x"):
+            proc = self._verdict({"phase": phase, "status": "green",
+                                  "outOfScope": self._oos("Stale lock helper")}, batch_dir=batch)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self._plan_files(repo)), 2)
+
+    def test_duplicate_title_other_body_parks_both(self):
+        repo, batch = self._repo_batch()
+        for body in ("## Finding\n\nfirst\n", "## Finding\n\nsecond\n"):
+            proc = self._verdict({"phase": "02-x", "status": "green",
+                                  "outOfScope": [{"title": "Stale lock helper", "body": body}]},
+                                 batch_dir=batch)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = [f.name for f in self._plan_files(repo)]
+        self.assertEqual(len(names), 2, names)
+        self.assertTrue(any(n.endswith("-stale-lock-helper-2.md") for n in names), names)
+
+    def test_duplicate_finding_closed_entry_parks_nothing(self):
+        repo, batch = self._repo_batch()
+        report = {"phase": "02-x", "status": "green", "outOfScope": self._oos("Stale lock helper")}
+        self.assertEqual(self._verdict(report, batch_dir=batch).returncode, 0)
+        (parked,) = self._plan_files(repo)
+        done = parked.parent / "done"
+        done.mkdir()
+        closed = parked.rename(done / parked.name)
+        closed.write_text(closed.read_text() + "\n## Closed\n\nfixed\n")
+        proc = self._verdict(report, batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._plan_files(repo), [])
+        self.assertEqual(json.loads(proc.stdout)["parkedPlanEntries"], [])
+
     def test_strict_off_parks_nothing(self):
         repo, batch = self._repo_batch()
         self.run_cfq("settings", "set", "--repo", str(repo), "strictWorkerReport", "false", check=True)

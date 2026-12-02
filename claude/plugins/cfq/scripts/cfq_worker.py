@@ -87,6 +87,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import cfq_report  # noqa: E402
 from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
 from cfq_lib import errors, phase_state, render  # noqa: E402
+from cfq_lib.paths import plan_dir  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -246,17 +247,42 @@ def finding_slug(title):
     return re.sub(r"[^a-z0-9]+", "-", ascii_title).strip("-")[:60].strip("-") or "finding"
 
 
+def already_parked(repo_root, base_slug, body):
+    """True when a `plan/` or `plan/done/` entry for this slug (or its `-n` variant) starts with
+    `body`; an unreadable file is skipped."""
+    pattern = re.compile(r"^\d{4}-\d{2}-\d{2}-" + re.escape(base_slug[:50]))
+    for directory in (pathlib.Path(plan_dir(repo_root)), pathlib.Path(plan_dir(repo_root)) / "done"):
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            if path.suffix != ".md" or not pattern.match(path.name):
+                continue
+            try:
+                if path.read_text(encoding="utf-8").startswith(body):
+                    return True
+            except (OSError, UnicodeDecodeError):
+                continue
+    return False
+
+
 def park_out_of_scope(entries, batch_dir, phase):
     """One `note plan` call per finding; returns the printed paths. A slug that is taken gets `-2`,
-    `-3`, ... so two findings with the same title never collide."""
+    `-3`, ... so two findings with the same title never collide. A finding whose body an existing
+    `plan/` or `plan/done/` entry already starts with is not parked again."""
     batch_dir = pathlib.Path(batch_dir)
     root = repo_root_of(batch_dir)
     paths = []
+    pending = []
     for entry in entries:
         body = f"# {entry['title'].strip()}\n\n{entry['body'].strip()}\n"
         if "## Origin" not in body:
             body += f"\n## Origin\n\nBatch `{batch_dir.name}`, phase `{phase}`.\n"
         base = finding_slug(entry["title"])
+        # checked against the queue as it stands before this call, so two identical findings in
+        # one report still become two entries
+        if not already_parked(root, base, body):
+            pending.append((entry, base, body))
+    for entry, base, body in pending:
         for n in range(1, 50):
             slug = base if n == 1 else f"{base[:60 - len(str(n)) - 1].strip('-')}-{n}"
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as fh:
