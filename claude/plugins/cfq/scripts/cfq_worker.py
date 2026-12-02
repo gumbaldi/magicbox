@@ -40,7 +40,9 @@ without a green report and its matching handover, and `TREE_CHANGED` when the in
 equals the stored `tree`. The ledger entry is the report without `commit`, plus `tester`, the
 object in `<batch-dir>/.tester-state.json` when that file parses. It prints the `phase commit`
 result with `verdict`: on `OK` also `triggers` and `report`, as `CONTINUE`/`ASK`, and the three
-handover files are removed; otherwise `STOP`, exit 1, the files kept.
+handover files are removed; otherwise `STOP`, exit 1, the files kept. A phase already
+`done` with a ledger commit sha, or a `phase commit` that printed nothing in that state, returns
+the result rebuilt from state with `recovered: true`.
 
 `verdict`'s report contract: `{"status": "green"|"red"|"question", "triggers": [...], "question":
 "..."}`; `"escalate"` (with a `handover` object) is the fourth status and returns `ESCALATE`.
@@ -607,6 +609,35 @@ def read_handover(path):
     return data
 
 
+def recovered_commit(batch_dir, slug):
+    """The `phase commit` result rebuilt from state when `slug` is `done` and its newest ledger
+    entry carries a commit sha; None otherwise."""
+    try:
+        done = phase_state.load(batch_dir)["phases"].get(slug, {}).get("status") == "done"
+    except phase_state.PhaseStateError:
+        return None
+    if not done:
+        return None
+    try:
+        entries = json.loads((batch_dir / "report.json").read_text())["phases"]
+        sha = [e for e in entries if isinstance(e, dict) and e.get("phase") == slug][-1].get("commit")
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(sha, str) or not sha:
+        return None
+    repo = repo_root_of(batch_dir)
+    branch = proc_git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    pushed = proc_git(repo, "merge-base", "--is-ancestor", sha, "@{u}").returncode == 0
+    return {
+        "status": "OK", "sha": sha, "pushed": pushed, "branch": branch, "recovered": True,
+        "statusLines": [
+            text.status_entry("Commit", "done" if pushed else "warn",
+                              f"{branch} · {'pushed' if pushed else 'not pushed'} · recovered"),
+            cfq_report.phase_cost_line(str(batch_dir), slug),
+        ],
+    }
+
+
 def cmd_commit(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     report = read_handover(batch_dir / REPORT_FILE)
@@ -620,21 +651,26 @@ def cmd_commit(args):
     if current != stored:
         errors.fail("TREE_CHANGED", detail=f"staged tree {current} differs from the worker's {stored}")
 
-    phase_json = {k: v for k, v in report.items() if k != "commit"}
-    try:
-        phase_json["tester"] = json.loads((batch_dir / TESTER_STATE_FILE).read_text())
-    except (OSError, ValueError):
-        pass
-    with tempfile.TemporaryDirectory() as tmp:
-        phase_path = pathlib.Path(tmp) / "phase.json"
-        message_path = pathlib.Path(tmp) / "message.txt"
-        render.write_json(phase_path, phase_json)
-        message_path.write_text(message)
-        proc = cfq_run("phase", "commit", str(batch_dir), str(phase_path), str(message_path))
-    try:
-        result = json.loads(proc.stdout)
-    except ValueError:
-        errors.fail("COMMIT_FAILED", detail=f"phase commit printed no result: {proc.stderr.strip()}")
+    result = recovered_commit(batch_dir, report["phase"])
+    if result is None:
+        phase_json = {k: v for k, v in report.items() if k != "commit"}
+        try:
+            phase_json["tester"] = json.loads((batch_dir / TESTER_STATE_FILE).read_text())
+        except (OSError, ValueError):
+            pass
+        with tempfile.TemporaryDirectory() as tmp:
+            phase_path = pathlib.Path(tmp) / "phase.json"
+            message_path = pathlib.Path(tmp) / "message.txt"
+            render.write_json(phase_path, phase_json)
+            message_path.write_text(message)
+            proc = cfq_run("phase", "commit", str(batch_dir), str(phase_path), str(message_path))
+        try:
+            result = json.loads(proc.stdout)
+        except ValueError:
+            result = recovered_commit(batch_dir, report["phase"])
+            if result is None:
+                errors.fail("COMMIT_FAILED", detail=(
+                    f"phase commit printed no result (exit {proc.returncode}): {proc.stderr.strip()}"))
     if result.get("status") != "OK":
         print(render.dump_json({**result, "verdict": "STOP"}))
         sys.exit(1)

@@ -5,6 +5,9 @@ Synthetic minimal batch fixtures in the style of test_brief_park.py, not a copy 
 tree.
 """
 
+import argparse
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -12,9 +15,11 @@ import subprocess
 import sys
 import textwrap
 import unittest
+from unittest import mock
 
 from cfq_testlib import CFQ_BIN, CfqTestCase, PhaseDirsStatus, write_status
 
+import cfq_worker  # noqa: E402
 from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
 
 PHASE = textwrap.dedent("""\
@@ -1230,6 +1235,69 @@ class WorkerDeferredCommitTest(CfqTestCase):
         body = json.loads(proc.stdout)
         self.assertEqual(body["status"], "NOTHING_STAGED")
         self.assertEqual(body["verdict"], "STOP")
+        self.assertTrue(self.report_file.exists())
+        self.assertTrue(self.commit_file.exists())
+
+
+    def test_j_a_second_commit_call_recovers_the_result(self):
+        self._hand_over()
+        report_text = self.report_file.read_text()
+        commit_text = self.commit_file.read_text()
+        first = json.loads(self._commit().stdout)
+        self.report_file.write_text(report_text)
+        self.commit_file.write_text(commit_text)
+        head = self._head_sha()
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["status"], "OK")
+        self.assertIs(body["recovered"], True)
+        self.assertEqual(body["sha"], first["sha"])
+        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit", "Cost"])
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(self._head_sha(), head)
+        for name in self.HANDOVER_FILES:
+            self.assertFalse((self.batch_dir / name).exists(), name)
+
+    def _empty_phase_commit(self, run_real):
+        """`cmd_commit` with a `phase commit` that prints nothing; returns (stdout, stderr, exit)."""
+        env = {**self._base_env(), "HOME": str(self.home)}
+        real = cfq_worker.cfq_run
+
+        def empty(*a, **k):
+            if run_real:
+                real(*a, env=env)
+            return subprocess.CompletedProcess(a, 0, stdout="", stderr="")
+
+        out, err, code = io.StringIO(), io.StringIO(), None
+        with mock.patch.object(cfq_worker, "cfq_run", empty), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                cfq_worker.cmd_commit(argparse.Namespace(batch_dir=str(self.batch_dir)))
+            except SystemExit as e:
+                code = e.code
+        return out.getvalue(), err.getvalue(), code
+
+    def test_k_empty_phase_commit_output_is_recovered(self):
+        self._hand_over()
+        out, err, code = self._empty_phase_commit(True)
+        self.assertIsNone(code, err)
+        body = json.loads(out)
+        self.assertEqual(body["status"], "OK")
+        self.assertIs(body["recovered"], True)
+        status = json.loads((self.batch_dir / "status.json").read_text())
+        self.assertEqual(status["phases"]["01-a"]["status"], "done")
+        for name in self.HANDOVER_FILES:
+            self.assertFalse((self.batch_dir / name).exists(), name)
+
+    def test_l_empty_phase_commit_output_without_state_still_fails(self):
+        self._hand_over()
+        out, err, code = self._empty_phase_commit(False)
+        self.assertEqual(code, 1)
+        body = json.loads(err)
+        self.assertEqual(body["status"], "COMMIT_FAILED")
+        self.assertIn("no result", body["detail"])
+        self.assertIn("exit 0", body["detail"])
         self.assertTrue(self.report_file.exists())
         self.assertTrue(self.commit_file.exists())
 
