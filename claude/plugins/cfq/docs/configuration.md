@@ -149,6 +149,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | `useMattpocockGrilling` | `CFQ_USE_MATTPOCOCK` | `true` | global, repo | allows `grillMode: classic` |
 | `planBlockedPlugins` | `CFQ_PLAN_BLOCKED_PLUGINS` | `superpowers` | global, repo | prohibition: never used while planning, not even indirectly |
 | `auditBarrier` | `CFQ_AUDIT_BARRIER` | `true` | global, repo | while the post-write audit runs, `batch ready` refuses and `/ifq` never offers the batch; `false` writes no marker and ignores an existing one |
+| `dialogLines` | `CFQ_DIALOG_LINES` | `15` | global, repo | most lines one question in a `/pfq` or `/ifq` dialog may take before it is split into several questions; a value below 1 switches the splitting off |
 | `preflightInjection` | `CFQ_PREFLIGHT_INJECTION` | `true` | global, repo | `/pfq` fetches its read-only preflight when the command loads (`preflight-plan --injected`), so the session starts without a separate preflight call; `false` makes the skill run the preflight itself. A failed injected run reports `PREFLIGHT_ERROR` and the skill falls back to its own call. `/ifq` does the same with `preflight-impl --injected`, but only when started without text; with arguments the skill runs the preflight itself. Check it by running `/pfq` or `/ifq` in a fresh session once with the setting on and once off — see [usage](usage.md) |
 
 ### Implementation
@@ -156,7 +157,8 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | Key | Env | Default | Scope | Meaning |
 |---|---|---|---|---|
 | `orchestratorMode` | `CFQ_ORCHESTRATOR_MODE` | `true` | global, repo | `ifq` runs each phase in its own sub-agent instead of implementing in the session itself |
-| `strictWorkerReport` | `CFQ_STRICT_WORKER_REPORT` | `true` | global, repo | the worker verdict parks the report's `outOfScope` findings as plan entries itself, asks the user when the report's `checks` list names a planned check as not run, and rejects a malformed list, including a skipped check without evidence (`attempted` and `reason`); the worker stores its report as `.worker-report.json` in the batch directory and the orchestrator reads it from that file. `false` reads the `checks` and `outOfScope` fields but acts on none of them, and uses the returned message as the only report |
+| `strictWorkerReport` | `CFQ_STRICT_WORKER_REPORT` | `true` | global, repo | the worker verdict parks the report's `outOfScope` findings as plan entries itself, lists the planned checks the report names as not run as `Check Skipped` lines (it asks nothing), and rejects a malformed `checks` list; the worker stores its report as `.worker-report.json` in the batch directory and the orchestrator reads it from that file. `false` reads the `checks` and `outOfScope` fields but acts on none of them, and uses the returned message as the only report |
+| `testerStrictReport` | `CFQ_TESTER_STRICT_REPORT` | `true` | global, repo | the tester report must list exactly the briefing's step numbers (steps exempted for a left-out `CLAUDE.md` edit are not required), at least as many `checks` as the briefing has `verifications`, and a `fail` must name a failed check or a missing step; a report that does not is rejected with `MALFORMED_REPORT` and counted in `rejectedReports` of `.tester-state.json` (copied into the ledger entry's `tester` object). `false` keeps only the shape check |
 | `onePhasePerSession` | `CFQ_ONE_PHASE_PER_SESSION` | `true` | global, repo | `ifq` always hands off after one phase instead of continuing automatically while the context gate allows it; no effect in orchestrator mode |
 | `branchPerBatch` | `CFQ_BRANCH_PER_BATCH` | `true` | global, repo | `ifq` creates one branch per batch right after the go-ahead |
 | `baseBranchStrategy` | `CFQ_BASE_BRANCH_STRATEGY` | `chainTip` | global, repo | which branch `ifq` recommends as the base of a new batch branch: `chainTip` = the batch branch that contains all other batch branches (never `main` or another non-batch branch while a batch branch exists), `newest` = the newest branch by commit date |
@@ -292,7 +294,7 @@ restate a field list inline — read the field here, then read it back from the 
 - **`bin/cfq preflight-plan <repo-root> [--injected]`** — `{status, repo: {root, known}, planningPolicy:
   {planModels, workerModels, allowAnyModel, planExploreModel, planExploreModelComplex,
   exploreEffort, exploreEffortComplex, planBlockedPlugins, grillMode, useMattpocockGrilling,
-  usePonytailAudit, planProofRead}, language: {codeLanguage, docLanguages,
+  usePonytailAudit, planProofRead, dialogLines}, language: {codeLanguage, docLanguages,
   docLevel}, queue: {openBatches: [{name, priority, open, dependsOn}]}, maintenance: {status, n},
   security: {available}, reporting: {reportDir, htmlReport}}`. `status`: `OK` or `NO_REPO` (only
   `repo.root`/`.known` set then). With `--injected` (the call `commands/pfq.md` runs when the command
@@ -305,7 +307,7 @@ restate a field list inline — read the field here, then read it back from the 
 - **`bin/cfq preflight-impl <repo-root> [--select <batch>] [--injected]`** — `{status, repo: {root}, policy:
   {implModels, allowAnyModel, implBlockedPlugins, onePhasePerSession, implExploreModel,
   implExploreModelComplex, orchestratorMode, orchestratorModels, workerModels, workerEffort,
-  testerModel, testerEffort, exploreEffort, exploreEffortComplex, batchReview,
+  testerModel, testerEffort, exploreEffort, exploreEffortComplex, dialogLines, batchReview,
   batchReviewFindings}, reporting: {reportDir, htmlReport}, selection: {selectable: [{name,
   priority, open, done}], blocked: [{name, dependsOn, unknownDeps}], planning: [name, …],
   inProgress, multipleInProgress}, batch: {name, priority, phaseCount, dependsOn} |

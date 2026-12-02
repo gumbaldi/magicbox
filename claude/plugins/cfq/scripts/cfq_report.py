@@ -23,6 +23,7 @@ from datetime import datetime
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_lib import errors, phase_state, render, text  # noqa: E402
+from cfq_lib import sections as cfq_sections  # noqa: E402
 from cfq_lib.proc import cfq_argv  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -402,6 +403,16 @@ def cmd_summary(args):
                          ("worker", "worker"), ("tester", "tester"),
                          ("worker_explorer", "worker_explore"))
     model_keys, effort_keys = [], []
+
+    def add_layer_names(record):
+        for layer in phase_layer_sums(record).values():
+            if not isinstance(layer, dict):
+                continue
+            for key, bucket in (("models", model_keys), ("efforts", effort_keys)):
+                names = layer.get(key)
+                if isinstance(names, list):
+                    bucket.extend(n for n in names if isinstance(n, str))
+
     for p in phases:
         tel = p.get("telemetry") if isinstance(p, dict) else None
         for out_name, layer_name in phase_layer_names:
@@ -412,7 +423,9 @@ def cmd_summary(args):
             model_keys.extend(by_model.keys())
         if isinstance(by_effort, dict):
             effort_keys.extend(by_effort.keys())
+        add_layer_names(tel)
     if planning is not None:
+        add_layer_names(planning)
         planning_by_model = render.jq_alt(planning.get("by_model"), {})
         planning_by_effort = render.jq_alt(planning.get("by_effort"), {})
         if isinstance(planning_by_model, dict):
@@ -522,9 +535,6 @@ def fmt_tokens(n):
 
 # ---- .batch-context.md -> {heading: body}, read by cfq_portal.py -----------------------------
 
-_MD_SECTION_RE = re.compile(r"^##\s+(.*)$", re.M)
-
-
 def read_batch_context(dir_):
     """`<dir_>/.batch-context.md` -> `{heading_lowercased: body_text}`, split on `^## ` headings.
     Missing file or unreadable -> `{}`. Text before the first `## ` heading (the `# Batch Context`
@@ -533,13 +543,13 @@ def read_batch_context(dir_):
         text = pathlib.Path(dir_, ".batch-context.md").read_text()
     except OSError:
         return {}
-    matches = list(_MD_SECTION_RE.finditer(text))
-    sections = {}
+    matches = cfq_sections.h2_matches(text)
+    result = {}
     for i, m in enumerate(matches):
         heading = m.group(1).strip().lower()
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        sections[heading] = text[m.end():end].strip("\n")
-    return sections
+        result[heading] = text[m.end():end].strip("\n")
+    return result
 
 
 # ---- argument parsing ------------------------------------------------------------------------

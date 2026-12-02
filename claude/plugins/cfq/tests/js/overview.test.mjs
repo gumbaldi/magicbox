@@ -191,18 +191,20 @@ test("renders_stale_awaiting_review_payload_as_planning", () => {
   assert.equal(collectText(byClass(item, "pill")[0]), "planning");
   const row = byTag(root, "tr").find((tr) => collectText(tr).includes(q.batches[2].title));
   assert.equal(collectText(byClass(row, "pill")[0]).trim().replace(/^\S+\s*/, ""), "Planning");
-  assert.equal(byClass(byClass(root, "attention")[0], "item").length, 3);
+  assert.equal(byClass(byClass(root, "attention")[0], "item").filter((i) => !i.className.includes("acked-item")).length, 3);
 });
 
 test("Needs attention: warn and plan items link to their batch and phase; the empty state", () => {
   const { root } = draw();
   const sec = byClass(root, "attention")[0];
-  const items = byClass(sec, "item");
+  const items = byClass(sec, "item").filter((i) => !i.className.includes("acked-item"));
   assert.equal(items.length, 2);
   assert.deepEqual(items.map((i) => byClass(i, "sev")[0].className), ["sev warn", "sev plan"]);
   assert.deepEqual(links(items[0]), ["#/batch/047-2026-10-01-gamma-progress", "#/batch/047-2026-10-01-gamma-progress/phase/01-a"]);
   assert.match(collectText(byClass(items[0], "t")[0]), /047\s+\/ 01 · A/);
   assert.equal(collectText(byClass(items[0], "sub")[0]).trim(), "phase is red");
+  assert.equal(collectText(byClass(items[0], "detail")[0]).trim(), "tests failed: 2 red");
+  assert.equal(byClass(items[1], "detail").length, 0);
   assert.equal(collectText(byClass(items[0], "pill")[0]), "red");
   assert.deepEqual(links(items[1]), ["#/batch/049-2026-10-05-epsilon-planned"]);
   assert.match(collectText(byClass(items[1], "t")[0]), /049 · epsilon planned/);
@@ -211,12 +213,58 @@ test("Needs attention: warn and plan items link to their batch and phase; the em
   const more = fixtureQueue();
   more.attention.push({ code: "more", text: "3 more" });
   const withMore = byClass(draw({ queue: more }).root, "attention")[0];
-  assert.equal(byClass(withMore, "item").length, 2);
+  assert.equal(byClass(withMore, "attn-warn").length + byClass(withMore, "attn-plan").length, 2);
   assert.equal(collectText(byClass(withMore, "more")[0]).trim(), "3 more");
 
   const none = fixtureQueue();
   none.attention = [];
   assert.match(collectText(byClass(draw({ queue: none }).root, "attention")[0]), /Nothing needs attention\./);
+});
+
+test("Needs attention: an ackable row has an Acknowledge button with the finished command", () => {
+  const sec = byClass(draw().root, "attention")[0];
+  const [red, audit] = byClass(sec, "attn-warn").concat(byClass(sec, "attn-plan"));
+  const buttons = (n) => byTag(n, "button");
+  assert.equal(buttons(red).length, 1);
+  assert.equal(collectText(buttons(red)[0]), "Acknowledge");
+  assert.equal(buttons(red)[0].attrs["data-copy"],
+    '"/p/bin/cfq" flag ack "/r/demo" 047-2026-10-01-gamma-progress --code red-attempt --phase 01-a');
+  assert.equal(buttons(audit).length, 0);
+  const plain = fixtureQueue();
+  plain.attention[0].ackable = false;
+  assert.equal(byTag(byClass(draw({ queue: plain }).root, "attn-warn")[0], "button").length, 0);
+  const old = fixtureQueue();
+  delete old.cli;
+  const oldSec = byClass(draw({ queue: old }).root, "attention")[0];
+  assert.equal(byClass(oldSec, "attn-warn").concat(byClass(oldSec, "attn-plan")).flatMap((r) => byTag(r, "button")).length, 0);
+});
+
+test("Needs attention: acknowledged warnings sit in a details.acked line with an Undo command", () => {
+  const sec = byClass(draw().root, "attention")[0];
+  const acked = byClass(sec, "acked");
+  assert.equal(acked.length, 1);
+  assert.equal(collectText(byTag(acked[0], "summary")[0]).trim(), "1 acknowledged");
+  const text = collectText(acked[0]);
+  assert.match(text, /047\s+\/ 02 · B/);
+  assert.match(text, /1 planned check not run/);
+  assert.match(text, /browser — no browser/);
+  assert.match(text, /seen/);
+  const undo = byTag(acked[0], "button");
+  assert.equal(undo.length, 1);
+  assert.equal(collectText(undo[0]), "Undo");
+  assert.equal(undo[0].attrs["data-copy"],
+    '"/p/bin/cfq" flag unack "/r/demo" 047-2026-10-01-gamma-progress --code checks-skipped --phase 02-b');
+});
+
+test("Needs attention: no details.acked without acknowledged warnings, and no Undo without cli", () => {
+  const none = fixtureQueue();
+  none.acked = [];
+  assert.equal(byClass(draw({ queue: none }).root, "acked").length, 0);
+  delete none.acked;
+  assert.equal(byClass(draw({ queue: none }).root, "acked").length, 0);
+  const old = fixtureQueue();
+  delete old.cli;
+  assert.equal(byTag(byClass(draw({ queue: old }).root, "acked")[0], "button").length, 0);
 });
 
 test("Last 10 batches: planning and implementation cards with outputs and shares; absent without recent", () => {

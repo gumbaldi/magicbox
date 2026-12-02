@@ -1332,6 +1332,108 @@ class ParsePhaseBodySectionBoundaryTest(unittest.TestCase):
         self.assertEqual(fields["size"], "S")
         self.assertEqual(fields["check"], "echo ok")
 
+    def test_fenced_size_heading_is_not_the_size(self):
+        body = textwrap.dedent("""\
+            # Some phase
+
+            ## Summary
+
+            Example of a plan:
+
+            ```markdown
+            ## Size
+            XL
+            ```
+
+            ## Size
+
+            M
+            """)
+        fields = parse_phase_body(body)
+        self.assertEqual(fields["size"], "M")
+        self.assertEqual(fields["summary"], "Example of a plan: ```markdown ## Size XL ```")
+
+    def test_fenced_context_heading_does_not_start_a_capture(self):
+        body = textwrap.dedent("""\
+            # Some phase
+
+            ## Summary
+
+            ```markdown
+            ## Context
+            Fake one.
+            Fake two.
+            ```
+
+            ## Context
+
+            Real one.
+            Real two.
+
+            ## Affected Files
+
+            - `/tmp/example/foo.sh`
+            """)
+        fields = parse_phase_body(body)
+        self.assertEqual(fields["context"], "Real one. Real two. ")
+        self.assertEqual(fields["files"], ["foo.sh"])
+
+    def test_fenced_heading_does_not_end_or_start_affected_files(self):
+        body = textwrap.dedent("""\
+            # Some phase
+
+            ## Affected Files
+
+            - `/tmp/example/foo.sh`
+
+            ```markdown
+            ## Verification
+            ```
+
+            - `/tmp/example/bar.sh`
+
+            ## Verification
+
+            ```bash
+            echo ok
+            ```
+            """)
+        fields = parse_phase_body(body)
+        self.assertEqual(fields["files"], ["foo.sh", "bar.sh"])
+        self.assertEqual(fields["check"], "echo ok")
+
+    def test_fenced_title_line_is_not_the_title(self):
+        body = textwrap.dedent("""\
+            ```markdown
+            # Not the title
+            ```
+
+            # Real title
+            """)
+        self.assertEqual(parse_phase_body(body)["title"], "Real title")
+
+    def test_changes_steps_keep_a_fenced_heading_inside_the_first_step(self):
+        body = textwrap.dedent("""\
+            # Some phase
+
+            ## Changes
+
+            1. First step shows:
+            ```markdown
+            ## Example
+            ```
+            2. Second step.
+
+            ## Verification
+
+            ```bash
+            echo ok
+            ```
+            """)
+        steps = parse_phase_body(body)["steps"]
+        self.assertEqual([s["lead"] for s in steps], ["First step shows:", "Second step."])
+        self.assertEqual(steps[0]["details"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

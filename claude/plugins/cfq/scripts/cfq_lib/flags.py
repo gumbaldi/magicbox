@@ -17,6 +17,7 @@ BASELINE_MIN_SAMPLES = 5
 BASELINE_WINDOW = 50
 UNDECLARED_SHOWN = 5
 ATTENTION_CAP = 20
+DETAIL_MAX = 160
 
 
 def _latest(phase):
@@ -163,12 +164,35 @@ def worker_model_comparison(batches):
     return {family: _group_summary(runs) for family, runs in sorted(groups.items())}
 
 
-def _flag(level, code, text, phase):
-    return {"level": level, "code": code, "text": text, "phase": phase}
+def _flag(level, code, text, phase, detail=""):
+    return {"level": level, "code": code, "text": text, "phase": phase, "detail": detail, "attempt": None}
 
 
 def _plural(n, noun):
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _clip(value, limit=DETAIL_MAX):
+    s = " ".join(str(value).split())
+    return s if len(s) <= limit else s[:limit - 1].rstrip() + "\u2026"
+
+
+def _first_line(value):
+    lines = str(value).strip().splitlines()
+    return lines[0] if lines else ""
+
+
+def _skipped_detail(checks):
+    skipped = [c for c in checks if isinstance(c, dict) and c.get("status") == "skipped"]
+    parts = []
+    for c in skipped[:2]:
+        name = _clip(c.get("check") or "unnamed check", 100)
+        why = _clip(c.get("reason") or c.get("result") or "", 100)
+        parts.append(f"{name} \u2014 {why}" if why else name)
+    detail = "; ".join(parts)
+    if len(skipped) > 2:
+        detail += f" +{len(skipped) - 2} more"
+    return detail
 
 
 def _resolved(path, repo_root):
@@ -220,9 +244,14 @@ def phase_flags(phase, base, repo_root):
         text = "phase is red" if latest.get("status") == "red" else _plural(reds, "red attempt")
         if latest.get("status") == "red" and reds > 1:
             text += f" after {_plural(reds, 'red attempt')}"
-        flags.append(_flag("warn", "red-attempt", text, slug))
+        detail = ""
+        if latest.get("status") == "red":
+            errs = [e for e in latest.get("errors") or [] if isinstance(e, str) and e.strip()]
+            detail = _clip(_first_line(errs[0])) if errs else ""
+        flags.append(_flag("warn", "red-attempt", text, slug, detail))
     if latest.get("status") == "question":
-        flags.append(_flag("warn", "question", "phase ended on an open question", slug))
+        flags.append(_flag("warn", "question", "phase ended on an open question", slug,
+                           _clip(latest.get("question") or "")))
     if any(a.get("reopened") for a in attempts):
         flags.append(_flag("warn", "reopened", "phase was reopened", slug))
     if done and latest.get("status") == "green" and not latest.get("commit"):
@@ -245,12 +274,11 @@ def phase_flags(phase, base, repo_root):
         if text:
             flags.append(_flag("info", "cost-outlier", text, slug))
 
-    skipped = sum(
-        1 for c in (latest.get("checks") if isinstance(latest.get("checks"), list) else [])
-        if isinstance(c, dict) and c.get("status") == "skipped"
-    )
+    checks = latest.get("checks") if isinstance(latest.get("checks"), list) else []
+    skipped = sum(1 for c in checks if isinstance(c, dict) and c.get("status") == "skipped")
     if skipped:
-        flags.append(_flag("warn", "checks-skipped", f"{skipped} planned {'check' if skipped == 1 else 'checks'} not run", slug))
+        flags.append(_flag("warn", "checks-skipped", f"{skipped} planned {'check' if skipped == 1 else 'checks'} not run",
+                           slug, _skipped_detail(checks)))
 
     observations = sum(len(a.get("observations") or []) for a in attempts)
     if observations:
@@ -267,6 +295,8 @@ def phase_flags(phase, base, repo_root):
     if latest.get("settled") is False:
         flags.append(_flag("info", "provisional", "telemetry not settled yet", slug))
 
+    for f in flags:
+        f["attempt"] = len(attempts)
     return sort_flags(flags)
 
 
@@ -284,7 +314,9 @@ def batch_flags(batch, base, repo_root):
     if isinstance(closing, dict):
         errors = closing.get("errors") or []
         if errors:
-            flags.append(_flag("warn", "finish-errors", f"finish reported {_plural(len(errors), 'error')}", None))
+            more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
+            flags.append(_flag("warn", "finish-errors", f"finish reported {_plural(len(errors), 'error')}", None,
+                               _clip(str(errors[0])) + more))
         lang = closing.get("lang") if isinstance(closing.get("lang"), dict) else {}
         issues = lang.get("issues")
         if isinstance(issues, (int, float)) and issues > 0:
@@ -303,31 +335,82 @@ def batch_flags(batch, base, repo_root):
     return sort_flags(flags)
 
 
+ACKABLE_CODES = frozenset({"red-attempt", "question", "reopened", "no-commit", "no-telemetry",
+                           "undeclared-files", "checks-skipped", "finish-errors", "lang-issues"})
+
+
+def _ack_key(record):
+    return (record.get("code"), record.get("phase"), record.get("text"), record.get("detail") or "",
+            record.get("attempt"))
+
+
+def _flag_key(flag):
+    return (flag.get("code"), flag.get("phase"), flag.get("text"), flag.get("detail") or "",
+            flag.get("attempt"))
+
+
+def apply_acks(flags, acks):
+    """Mark every acknowledgeable `warn` flag whose fingerprint `(code, phase, text, detail, attempt)`
+    matches a stored record with `acked={"at", "note"}`. Returns a new list; malformed `acks` change nothing."""
+    index = {_ack_key(a): a for a in acks if isinstance(a, dict)} if isinstance(acks, list) else {}
+    out = []
+    for flag in flags:
+        rec = index.get(_flag_key(flag)) if flag.get("level") == "warn" and flag.get("code") in ACKABLE_CODES else None
+        if rec is not None:
+            flag = dict(flag, acked={"at": rec.get("at", ""), "note": rec.get("note", "")})
+        out.append(flag)
+    return out
+
+
 def attention_items(batches, recent_names, cap=ATTENTION_CAP):
-    """What needs attention on the start page: every `warn` flag of a batch that is not done or is
-    in `recent_names`, plus one item per waiting batch (unknown dependency,
+    """What needs attention on the start page: every unacknowledged `warn` flag of a batch that is not
+    done or is in `recent_names`, plus one item per waiting batch (unknown dependency,
     post-write audit running). A batch is `{name, status, flags, unknownDeps, audit}`. Items are
-    `{level, code, batch, phase, text}`, `warn` before `plan`, then batch name descending, then
-    phase. A `cap` cuts the list and appends one `{code: "more", text}` item; `None` keeps all."""
+    `{level, code, batch, phase, text, detail, ackable}`, `warn` before `plan`, then batch name
+    descending, then phase. A `cap` cuts the list and appends one `{code: "more", text}` item; `None`
+    keeps all."""
     recent = set(recent_names or [])
     items = []
     for b in batches:
         name = b.get("name", "")
         if b.get("status") != "done" or name in recent:
             for f in b.get("flags") or []:
-                if f.get("level") == "warn":
+                if f.get("level") == "warn" and not f.get("acked"):
                     items.append({"level": "warn", "code": f["code"], "batch": name,
-                                  "phase": f.get("phase"), "text": f["text"]})
+                                  "phase": f.get("phase"), "text": f["text"],
+                                  "detail": f.get("detail") or "",
+                                  "ackable": f["code"] in ACKABLE_CODES})
         if b.get("unknownDeps"):
             items.append({"level": "warn", "code": "unknown-dependency", "batch": name, "phase": None,
-                          "text": "unknown dependency: " + ", ".join(b["unknownDeps"])})
+                          "text": "unknown dependency: " + ", ".join(b["unknownDeps"]), "detail": "",
+                          "ackable": False})
         if b.get("audit"):
             items.append({"level": "plan", "code": "audit-running", "batch": name, "phase": None,
-                          "text": "post-write audit still running"})
+                          "text": "post-write audit still running", "detail": "", "ackable": False})
     items.sort(key=lambda i: (i["phase"] or "", i["code"]))
     items.sort(key=lambda i: i["batch"], reverse=True)
     items.sort(key=lambda i: i["level"] != "warn")
     if cap is not None and len(items) > cap:
         more = len(items) - cap
         items = items[:cap] + [{"code": "more", "text": f"{more} more"}]
+    return items
+
+
+def acked_items(batches, recent_names):
+    """The acknowledged `warn` flags of the batches `attention_items` looks at, one
+    `{level, code, batch, phase, text, detail, at, note}` each, batch name descending, then phase, then
+    code; no cap."""
+    recent = set(recent_names or [])
+    items = []
+    for b in batches:
+        name = b.get("name", "")
+        if b.get("status") == "done" and name not in recent:
+            continue
+        for f in b.get("flags") or []:
+            if f.get("level") == "warn" and f.get("acked"):
+                items.append({"level": "warn", "code": f["code"], "batch": name, "phase": f.get("phase"),
+                              "text": f["text"], "detail": f.get("detail") or "",
+                              "at": f["acked"].get("at", ""), "note": f["acked"].get("note", "")})
+    items.sort(key=lambda i: (i["phase"] or "", i["code"]))
+    items.sort(key=lambda i: i["batch"], reverse=True)
     return items

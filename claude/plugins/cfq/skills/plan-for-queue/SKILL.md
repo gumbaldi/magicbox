@@ -132,10 +132,10 @@ without a question; print `Queue Check` there.
 
 Once nothing is left open, ask once more before writing any plans: "Before I write the plans: is
 there anything else we should discuss? Something I misunderstood, an edge case, a constraint?"
-(one `AskUserQuestion`; when autonomous decisions are listed (`interaction-policy.md`'s **Active
-Interview Duty**), the list is in the question text).
-With inbox entries present, the question text also lists the ones the plan covers or may
-cover, per **Entries Covered by the Plan** in `${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md`.
+(laid out per `interaction-policy.md`'s **Dialog Size**, **Closing Question Layout**: one
+question per autonomous decision, one `multiSelect` per 4 inbox entries, this question last).
+With inbox entries present, the entries the plan covers or may
+cover become questions of that layout, per **Entries Covered by the Plan** in `${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md`.
 Proceed once nothing else is open; if something comes up, ask again.
 
 ## Step 8 — Language and Cut Phases

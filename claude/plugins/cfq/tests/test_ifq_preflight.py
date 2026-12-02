@@ -237,10 +237,15 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assertEqual(policy["testerEffort"], "high", msg=f"policy = {policy}")
         self.assertEqual(policy["exploreEffort"], "medium", msg=f"policy = {policy}")
         self.assertEqual(policy["exploreEffortComplex"], "high", msg=f"policy = {policy}")
+        self.assertEqual(policy["dialogLines"], 15, msg=f"policy = {policy}")
 
         self._cfq_set("--repo", str(repo), "testerModel", "off")
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(out["policy"]["testerModel"], "off", msg=f"policy = {out['policy']}")
+
+        self._cfq_set("--repo", str(repo), "dialogLines", "20")
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["dialogLines"], 20, msg=f"policy = {out['policy']}")
 
     def test_use_ponytail_audit_not_in_policy(self):
         repo = self._setup_repo("ponytail-policy")

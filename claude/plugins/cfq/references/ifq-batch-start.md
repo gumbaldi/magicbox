@@ -129,7 +129,7 @@ the lock, the branch, or any file is touched — the user fixes the phase files 
 the batch with `/pfq`. Warnings never block and `lint.clean` stays `true` when `lint.warnings` is
 non-empty; the preflight's `Lint` line lists every one of them as a sub-line and is printed as
 returned. Typical warnings are an unresolvable `.dependsOn`, a `## Changes` section without
-numbered steps, an unchecked `## Model` heading when `implModels` cannot be read, and `stale-new`
+numbered steps, an unchecked `## Model` heading when `workerModels` cannot be read, and `stale-new`
 on the next pending phase's own `(new)` files, which means that phase was started before and
 created them. The list is a set of examples, not a complete one. `lint.clean: true` → print `Lint`
 and continue straight to lock acquisition.

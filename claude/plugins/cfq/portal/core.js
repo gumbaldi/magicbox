@@ -291,7 +291,7 @@
     var counts = { warn: 0, info: 0 }, texts = { warn: [], info: [] };
     if (Array.isArray(flags)) {
       flags.forEach(function (f) {
-        if (!f || !counts.hasOwnProperty(f.level)) return;
+        if (!f || f.acked || !counts.hasOwnProperty(f.level)) return;
         counts[f.level] += 1;
         if (f.text) texts[f.level].push(f.text);
       });
@@ -303,7 +303,9 @@
     [["warn", "⚠"], ["info", "ℹ"]].forEach(function (pair) {
       var level = pair[0];
       if (!counts[level]) return;
-      var badge = el(doc, "span", pair[1] + " " + counts[level], "flag flag-" + level);
+      var n = counts[level];
+      var noun = level === "warn" ? (n === 1 ? "problem" : "problems") : (n === 1 ? "note" : "notes");
+      var badge = el(doc, "span", pair[1] + " " + n + " " + noun, "flag flag-" + level);
       badge.setAttribute("title", texts[level].length ? texts[level].join("\n")
         : counts[level] + (level === "warn" ? " warning" : " note") + (counts[level] === 1 ? "" : "s"));
       wrap.appendChild(badge);
@@ -451,6 +453,7 @@
   function copyButton(doc, str, label) {
     var button = el(doc, "button", label, "edit-copy");
     button.setAttribute("type", "button");
+    button.setAttribute("data-copy", str);
     var shown = null;
     function done(ok) {
       if (ok) {
@@ -474,6 +477,14 @@
       done(legacyCopy(doc, str));
     });
     return button;
+  }
+
+  // The finished `cfq flag <verb>` shell command from a payload's `cli` ({bin, repo}); null when the
+  // data is older than the viewer and carries no `cli`.
+  function cliCommand(cli, verb, args) {
+    if (!cli || !cli.bin || !cli.repo) return null;
+    function q(s) { return '"' + String(s).replace(/"/g, '\\"') + '"'; }
+    return q(cli.bin) + " flag " + verb + " " + q(cli.repo) + " " + args.join(" ");
   }
 
   // pairs: [[edit, {open, copy}], ...]; a pair without an edit object is skipped, no pair at all
@@ -540,6 +551,8 @@
     statusPill: statusPill,
     normalizeStatus: normalizeStatus,
     flagBadges: flagBadges,
+    copyButton: copyButton,
+    cliCommand: cliCommand,
     tokenBar: tokenBar,
     tabs: tabs,
     partCard: partCard,

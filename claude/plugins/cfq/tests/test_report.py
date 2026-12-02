@@ -352,6 +352,52 @@ class TestReport(CfqTestCase):
         self.assertEqual(out["totals"], out["layers"]["orchestrator"])
         self.assertEqual((out["models"], out["efforts"]), ([], []))
 
+    def test_summary_models_include_layer_models(self):
+        batch = self._write_report("2026-01-15-layer-models", {
+            "phases": [{
+                "phase": "01-a", "status": "green",
+                "telemetry": {
+                    "schema": 3,
+                    "layers": {
+                        "main": {"turns": 1, "output": 10, "billable_in": 1},
+                        "worker": {"turns": 1, "output": 10, "billable_in": 1,
+                                   "models": ["claude-haiku-5-5"], "efforts": ["medium"]},
+                        "tester": {"turns": 1, "output": 10, "billable_in": 1,
+                                   "models": ["claude-haiku-5-5"], "efforts": ["high"]},
+                    },
+                    "by_model": {"claude-sonnet-5-5": {}}, "by_effort": {"high": {}},
+                },
+            }],
+        })
+        out = self._summary(batch)
+        self.assertEqual(out["models"], ["claude-haiku-5-5", "claude-sonnet-5-5"])
+        self.assertEqual(out["efforts"], ["high", "medium"])
+
+    def test_summary_models_without_layers_unchanged(self):
+        batch = self._write_report("2026-01-16-no-layer-models", {
+            "phases": [{
+                "phase": "01-a", "status": "green",
+                "telemetry": {"totals": {"turns": 2, "output": 20, "billable_in": 5},
+                              "by_model": {"claude-sonnet-5-5": {}}, "by_effort": {"high": {}}},
+            }],
+        })
+        out = self._summary(batch)
+        self.assertEqual(out["models"], ["claude-sonnet-5-5"])
+        self.assertEqual(out["efforts"], ["high"])
+
+    def test_summary_planning_layer_models(self):
+        batch = self._write_report("2026-01-17-planning-layer-models", {
+            "planning": {"layers": {
+                "main": {"turns": 1, "output": 10, "billable_in": 1},
+                "main_explore": {"turns": 1, "output": 10, "billable_in": 1,
+                                 "models": ["claude-haiku-5-5"], "efforts": ["low"]},
+            }, "by_model": {"opus": {}}, "by_effort": {"high": {}}},
+            "phases": [],
+        })
+        out = self._summary(batch)
+        self.assertEqual(out["models"], ["claude-haiku-5-5", "opus"])
+        self.assertEqual(out["efforts"], ["high", "low"])
+
     def test_summary_without_planning_key_has_zero_planning(self):
         batch = self._write_report("2026-01-13-no-planning", {
             "phases": [{"phase": "01-a", "status": "green",
@@ -491,6 +537,20 @@ class TestReport(CfqTestCase):
 
 # ---- phase 01: derivation helpers cfq_report.py's summary and the portal funnel through --
 # pure functions over a phase dict, no batch directory, no subprocess.
+
+class BatchContextFenceTest(CfqTestCase):
+    def test_fenced_heading_stays_inside_its_section(self):
+        d = self._repos_dir / "ctx"
+        d.mkdir(parents=True)
+        (d / ".batch-context.md").write_text(
+            "# Batch Context\n\n## Approach\nDo this:\n```markdown\n## Goal\nfake\n```\nDone.\n\n"
+            "## Goal\nThe real goal.\n"
+        )
+        ctx = cfq_report.read_batch_context(str(d))
+        self.assertEqual(ctx["goal"], "The real goal.")
+        self.assertIn("## Goal\nfake", ctx["approach"])
+        self.assertEqual(sorted(ctx), ["approach", "goal"])
+
 
 class TestDerivations(unittest.TestCase):
     def setUp(self):

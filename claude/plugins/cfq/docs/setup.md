@@ -31,7 +31,7 @@ marks `setupDone` so it doesn't open on its own again. Three choices up front: k
 pick only some:
 
 - **Models** — which model families `/pfq`/`/ifq` are allowed to run under, and whether `/ifq`
-  runs each phase in its own sub-agent (`orchestratorMode`). Every `implModels` entry may be
+  runs each phase in its own sub-agent (`orchestratorMode`). Every `workerModels` entry may be
   planned and spawned as a phase worker; the default `orchestratorModels` keeps the `/ifq`
   session itself on Sonnet.
 - **Language defaults** — `codeLanguage`, `docLanguages`, `docLevel`.

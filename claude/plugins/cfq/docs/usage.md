@@ -28,11 +28,17 @@ readable overview of the plan, and the report shows it first.
 ### Waiting for the post-write audit
 
 After the plan files are written, `/pfq` starts an audit in the background and writes an `.audit`
-marker into the batch (`bin/cfq batch audit <batch-dir> start`). While the marker exists, `batch ready`
+marker into the batch (`bin/cfq batch audit <batch-dir> start`). With `planProofRead` on (the
+default) and at least one phase planned for a model below the default worker, a second agent, the
+proof-reader, reads those phases as their implementer would and reports every place where a reader
+would have to guess or a named thing does not exist. While the marker exists, `batch ready`
 refuses, `/ifq` never offers the batch, and `/pfq` ends its turn with a `⏳ Phase Audit`
-line instead of looking finished. When the audit result arrives, `/pfq` removes the marker
-(`bin/cfq batch audit <batch-dir> done`) and goes on to lint and release. The duration and finding count land in
-`report.json` under `audit`. `auditBarrier: false` writes no marker.
+line instead of looking finished. `/pfq` waits for the result of every agent it spawned; the one
+marker covers both. It then prints `Phase Audit` and a `Proof-Read` line (`✅ <n> phases · no
+findings`, `⚠️` with the corrections, `➖ off` or `➖ no cheaper-model phase`), removes the marker
+(`bin/cfq batch audit <batch-dir> done`) and goes on to lint and release. The duration and the
+finding count, which adds up the findings of both lists, land in `report.json` under `audit`.
+`auditBarrier: false` writes no marker.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/cfq" batch audit "<batch-dir>" start   # hold the batch
@@ -42,9 +48,10 @@ line instead of looking finished. When the audit result arrives, `/pfq` removes 
 ### Choosing a model per phase
 
 A phase may carry an optional `## Model` heading, followed by a model name on the next non-empty
-line. The planner sets it, and only with a name from `implModels`: a model that may not implement
-may not be planned. A phase without the heading runs on the default model, the first entry of
-`implModels`. `bin/cfq lint` checks the name.
+line. The planner sets it, and only with a name from `workerModels`: a model that may not run a
+phase may not be planned. A phase without the heading runs on the default model, the first entry of
+`workerModels`. An empty `workerModels` falls back to `orchestratorModels`, then to `implModels`.
+`bin/cfq lint` checks the name against that list.
 
 ### The preflight and the inbox
 
@@ -111,7 +118,8 @@ characters or a newline cannot be approved; let a multi-line hook call a script.
 ```
 
 Configurable (see [configuration.md](configuration.md#settings-reference)): `implModels`,
-`allowAnyModel`, `orchestratorMode`, `orchestratorModels`, `implExploreModel`,
+`allowAnyModel`, `orchestratorMode`, `orchestratorModels`, `workerModels`, `workerEffort`,
+`testerModel`, `implExploreModel`,
 `implExploreModelComplex`, `batchReview`, `batchReviewFindings`, `stopUsed`, `stopFiveHourPct`, `stopSevenDayPct`,
 `onePhasePerSession`, `branchPerBatch`, `changelogFile`, `implBlockedPlugins`, `maintenanceEvery`.
 
@@ -200,8 +208,12 @@ batches**, planning and implementation side by side; the **Trends** tab holds th
 charts. A batch page opens with a result band and one card each for planning and implementation;
 its **Cost** tab splits tokens by planning and implementation, then by model, agent and phase, and
 marks a phase whose cost is far above the rolling baseline of its size with an info note. Times
-show calendar time and, where measured, active time. `/ifq` prints the link of the finished batch at its end, and `/cfq`
-names the portal path under `view reports`. Open batches, their unfinished phases and open inbox
+show calendar time and, where measured, active time. The repo list shows how many batches are In progress, Planned and Done per repo, and its badges
+read "N problems" and "N audit running". Every warning in **Needs attention** shows its cause, and
+its **Acknowledge** button copies a `bin/cfq flag ack …` command that removes the warning from the
+list and from every count until it changes; see the README's
+[Acknowledging a warning](../README.md#acknowledging-a-warning). `/ifq` prints the link of the
+finished batch at its end, and `/cfq` names the portal path under `view reports`. Open batches, their unfinished phases and open inbox
 entries carry "Open folder" and "Copy path" controls, so a plan can be edited before `/ifq`
 picks it up.
 

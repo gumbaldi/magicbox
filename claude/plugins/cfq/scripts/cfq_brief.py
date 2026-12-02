@@ -30,6 +30,7 @@ from cfq_lib import paths as cfq_paths  # noqa: E402
 from cfq_lib import phase_state  # noqa: E402
 from cfq_lib import proc as cfq_proc  # noqa: E402
 from cfq_lib import queue as cfq_queue  # noqa: E402
+from cfq_lib import sections  # noqa: E402
 from cfq_lib import text as cfq_text  # noqa: E402
 
 PROG = "cfq_brief.py"
@@ -73,18 +74,21 @@ def parse_phase_body(text, fallback_title=None):
     check = None
     files = []
 
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    flags = sections.fence_flags(lines)
+    for i, line in enumerate(lines):
         non_empty = bool(line.strip())
+        h2 = line.startswith("## ") and not flags[i]
 
-        if title is None and line.startswith("# "):
+        if title is None and line.startswith("# ") and not flags[i]:
             title = TITLE_PREFIX_RE.sub("", line, count=1)
             continue
-        if line.startswith("## "):
+        if h2:
             g = False
             k = False
             m = False
             in_model = False
-        if line.startswith("## Model"):
+        if h2 and line.startswith("## Model"):
             m = True
             in_model = True
             continue
@@ -98,14 +102,14 @@ def parse_phase_body(text, fallback_title=None):
             model = line.split()[0].lower()
             m = False
             continue
-        if line.startswith("## Size"):
+        if h2 and line.startswith("## Size"):
             g = True
             continue
         if g and non_empty:
             size = line.split()[0]
             g = False
             continue
-        if line.startswith("## Context"):
+        if h2 and line.startswith("## Context"):
             k = True
             continue
         if k and non_empty:
@@ -113,14 +117,14 @@ def parse_phase_body(text, fallback_title=None):
             if len(context_lines) >= 2:
                 k = False
             continue
-        if line.startswith("## Affected Files"):
+        if h2 and line.startswith("## Affected Files"):
             af = True
             continue
-        if line.startswith("## Verification"):
+        if h2 and line.startswith("## Verification"):
             af = False
             vf = True
             continue
-        if line.startswith("## "):
+        if h2:
             af = False
             vf = False
             continue
@@ -304,8 +308,10 @@ def _section_lines(text, heading):
     """Raw lines under `## <heading>` up to the next `## ` heading ([] when absent)."""
     out = []
     inside = False
-    for line in text.split("\n"):
-        if line.startswith("## "):
+    lines = text.split("\n")
+    flags = sections.fence_flags(lines)
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and not flags[i]:
             if inside:
                 break
             inside = line.strip() == f"## {heading}"

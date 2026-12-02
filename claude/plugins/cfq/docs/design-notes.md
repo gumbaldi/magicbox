@@ -267,6 +267,26 @@ without a full sync; the user preferred the mtime check to an unconditional rebu
 batches, a full rebuild took 0.24 s against 0.19 s filtered, so the check buys little speed and
 mainly keeps the sync cheap as the number of batches grows.
 
+## cfq: why acknowledging a warning is a CLI command that writes `report.json`
+
+A warning in "Needs attention" that the user has accepted should stop counting as a problem. The
+report is a set of static files read over `file://`, and a browser page cannot write them. The data
+layer already re-syncs the portal after every mutating verb, so a command plus a copy button gives
+acknowledgement without a server: **Acknowledge** copies `bin/cfq flag ack …`, the command stores
+the acknowledgement in the batch's `report.json` under `acks`, and the next sync marks the flag
+`acked` and leaves it out of the list, the badges, the Flags column and the Flagged filter. Nothing
+is deleted, the batch page keeps showing the acknowledged warning, and `flag unack` reverses it.
+
+The fingerprint of an acknowledgement is `(code, phase, text, detail, attempt)`: the text, the cause
+line and the attempt number are part of it, so a warning that changes or a phase that runs again is
+never hidden by an old acknowledgement. `security-new` is deliberately not acknowledgeable, and
+neither are the self-resolving states; a new security finding must be looked at, not dismissed.
+
+Two alternatives were rejected. A local server for one-click acknowledgement would break the
+file-only design of the portal for the same reasons as a local edit server (process lifecycle, write
+authorisation). Acknowledging a whole phase at once was rejected because it would hide a new warning
+of that phase behind an old decision; an acknowledgement applies to one warning.
+
 ## cfq: why phase state lives in `status.json` and the directories only mirror it
 
 Until now a phase's state was inferred from where its file lay: in the batch directory it was open,
@@ -378,18 +398,24 @@ incident, so it pins down a failure that happened once rather than one somebody 
 tests behaviour only up to the first user question, because nobody answers one in an eval run. The
 cases run on demand and never in CI, because every run spends model usage.
 
-## pfq/ifq: why the phase model uses implModels and no setting of its own
+## pfq/ifq: why a phase's model comes from its own list, `workerModels`
 
-A phase names its model in an optional `## Model` heading, and the name must be an `implModels`
-entry. A separate setting for "models a phase may use" was considered and rejected on the user's
-rule: a model that may not implement may not be planned. One list therefore answers both questions,
-and its first entry is the default for a phase without the heading.
+A phase names its model in an optional `## Model` heading, and the name must be a `workerModels`
+entry. A separate list answers "which models a phase may use", apart from `implModels` and
+`orchestratorModels`, which gate the model of the `/ifq` session itself. The first entry of
+`workerModels` is the default for a phase without the heading, a model override and an escalation
+resolve against it too, and an empty list falls back to `orchestratorModels`, then to `implModels`.
+
+The first version of this rule used `implModels` alone, on the user's rule that a model that may
+not implement may not be planned: one list answered both questions and a separate setting was
+rejected. Batch 070 phase 03 superseded that: the session's model and a phase worker's model are
+two decisions, so each has its own list.
 
 ## ifq: why a failed cheap phase retries on the default model, and escalation continues on the working tree
 
 Two answers from the planning interview. A phase that failed on a smaller model than the default
 runs on the default model the next time, because retrying the same model repeats the same failure.
-A worker that judges its phase harder than planned escalates to the next stronger `implModels`
+A worker that judges its phase harder than planned escalates to the next stronger `workerModels`
 entry, and that model continues on the working tree with a handover note instead of starting over;
 discarding the half-done work would throw away what the smaller model got right. The switch is
 made by the orchestrator, which spawns a new worker: a running worker cannot change its own model.
@@ -701,6 +727,31 @@ question that needed that text asked the user to decide blind. Every question no
 in the payload itself: the question text, the option descriptions and the preview. The rejected
 alternative was to end the turn after a text block and ask in the next turn; it costs a round trip per
 question and breaks the flow of a phase loop. There is no switch; the rule is part of the skill text.
+A question that lists many items is split by the rule in the next entry.
+
+## pfq/ifq: why a long dialog is split into several questions
+
+The closing question of a `/pfq` session listed every self-made decision and every queue entry in one
+question text, and a long list was cut off, so the user decided without seeing all of it. Measured
+with the user on 2026-12-01: a question text of 30 lines showed in full; a 60-line text printed before
+the dialog was not readable while the dialog was open. The real cut-off is unknown, so the budget is a
+setting (`dialogLines`, default 15, a value below 1 turns the splitting off) and doubles as the
+rollback switch.
+
+Decision: one decision per question, at most 4 questions per call, further calls for more; inbox
+entries as `multiSelect` questions; the closing question always last. It applies to `pfq` and to
+`ifq`'s list questions (the `skippedCheck` question and the left-out `CLAUDE.md` edit question). A
+decision that cannot be split, such as a single free-text question of a worker, stays one question.
+The rule is written once, as **Dialog Size** in `references/interaction-policy.md`.
+
+Rejected: ending the turn with the full text and asking in prose (no dialog, one extra round); a full
+text message plus a short dialog (the text is hidden while the dialog is open on the user's client);
+an overview file linked from a short dialog (a medium break, and a new file per session).
+
+Cost: more dialog rounds when there are many decisions. Comparison metric: planning turns per planned
+phase (`layers.main.turns` divided by `phase_count` of a `planning` record in
+`.claude/cfq/telemetry.jsonl`); baseline batch 061 about 7.4, batch 063 about 6.4; review after five
+planned batches. Rollback: `dialogLines` below 1.
 
 ## pfq: why there is no release question
 
@@ -770,7 +821,22 @@ parks each `outOfScope` finding as a `plan/` entry and gives the verdict `ASK` w
 `observations` and `deviations`: it misses what is worded differently and flags what is not a finding.
 `strictWorkerReport` (default on) is the rollback; off, the fields are read and nothing is acted on.
 The flags counter reports two numbers, the findings parked by the verdict and the skipped checks of the
-latest attempt.
+latest attempt. The question described here was removed later; see the next entry.
+
+## ifq: why a skipped check and a failed tester no longer ask
+
+The `skippedCheck` trigger asked once per skipped check, and in one batch it interrupted the user for a
+check that another spec already covered. Now the verdict lists the check as a `Check Skipped` warning
+line with its `attempted` and `reason` (`not stated` when the worker gave none) and the batch goes on:
+no resume round, no red phase. Rejected: resuming the worker until the check ran, which never ends or
+turns red when the environment cannot run the check, and a new setting, because the effect is only a
+line and `strictWorkerReport` plus the skipped-checks count in the batch report already give rollback
+and comparison. The worker must run every planned check and may not skip one because another test
+covers it. The tester re-runs a failing spec once on its own and notes `flaky:` when it then passes; a
+tester that is unavailable twice commits the phase unchecked with a `Tester` warning line. Planners
+write live and browser specs as one command each, so a single failure is isolated. `worker commit`
+rebuilds its result from state when the phase is already done, because the cause of one empty `phase
+commit` output was not found and recovery works whatever the cause.
 
 ## ifq: why a pre-existing failure is proven at the batch base commit
 
@@ -971,3 +1037,52 @@ words, roughly 3-5 % more planner output. It lives in `.batch-context.md` by the
 accepting a small extra input per worker phase in exchange for the worker seeing the why. The report
 opens on it when present.
 
+
+## ifq: why a skipped check is asked before the deferred commit
+
+Decided on 2026-12-01. With a held-back phase commit the question about a skipped check used to
+come after `worker commit`, so "run it now" had nothing left to change: the phase was already
+committed and pushed. `worker verdict` now returns `askBeforeCommit` for a deferred phase and the
+orchestrator asks before it commits, so the answer still decides whether the phase is committed;
+`worker commit` never raises `skippedCheck` itself. Rejected: giving the worker the commit command
+after "run it now", which bypasses the tester that checks the staged tree; and a reopen plus a second
+commit, which leaves two commits and a ledger entry marked `reopened` for one phase. A check that is
+still skipped after one "run it now" resume is not asked again; the phase summary names it.
+
+## ifq: why the tester briefing exempts left-out edits and its report is checked for coverage
+
+Decided on 2026-12-01. A planned `CLAUDE.md` edit a worker may not make is recorded as a deviation
+and the orchestrator applies it later, so a tester that expects the edit in the staged tree fails
+the phase for something that was left out on purpose. `tester brief` reads those deviations
+(`cfq_lib/left_out.py`) and names the exempt steps and checks in `exempt`, `exemptChecks` and
+`leftOut`; its `steps` already exclude them.
+
+A tester report was only checked for shape, so a report that skipped a step or a verification still
+passed. `tester report` now requires exactly the briefing's step numbers, at least as many `checks`
+as the briefing has `verifications`, and a failed check or a missing step behind every `fail`. Steps
+are compared exactly because they are numbered; checks are compared by count, never by command text,
+because a small flag difference in a command that was run correctly would reject a good report.
+
+`testerStrictReport` (default `true`) is the rollback switch: `false` keeps only the shape check. The
+comparison metric is `rejectedReports` per phase in the ledger's `tester` object. Review it after
+five batches, and switch the rule off if rejections mostly cost rounds without catching a false
+green.
+
+## cfq: why one helper splits every `## ` section
+
+Decided on 2026-12-01. A code example with a `## ` line inside a fence split a plan into wrong
+sections in the report, in plan lint, in the phase briefing and in the overlap check, each of which
+had its own split. `cfq_lib/sections.py` (`fence_flags`, `h2_matches`) is now the one definition of
+"a `## ` heading outside a code fence", and all of them use it. Fixing only the portal would have
+left two definitions of a section that disagree on the same file. `md_min()` keeps its own fence
+rule on purpose: it renders, it does not split, and its fence handling differs from the helper's
+four-backtick handling; aligning the two is not worth a second change to the renderer.
+
+## ifq: why a repeated out-of-scope finding is parked once, in the script
+
+Decided on 2026-12-01. A worker report that listed a finding already parked by an earlier report
+created a second entry for the same finding, and the inbox held duplicates. `worker verdict` now
+skips a finding when an entry in `plan/` or `plan/done/` already starts with the same body (title,
+text and origin). The check sits in the script because it is deterministic string work, and a
+prompt rule would cost tokens every session and still depend on the worker's memory of earlier
+reports. Entries that are already duplicates in a queue are not cleaned up.

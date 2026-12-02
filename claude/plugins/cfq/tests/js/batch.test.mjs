@@ -192,7 +192,7 @@ test("opening a row shows sub-tabs and the Result of the latest attempt", () => 
   assert.deepEqual(byClass(panel, "subtab").map((b) => b.textContent), ["Result", "Plan", "Cost", "Files"]);
   assert.equal(byClass(panel, "subtab active")[0]?.textContent ?? byClass(panel, "active")[0].textContent, "Result");
   const text = collectText(panel);
-  for (const label of ["Implemented", "Verification", "Deviations", "Observations", "Mode", "Diffstat", "Commit"]) {
+  for (const label of ["Implemented", "Verification", "Deviations", "Observations", "Checks", "Mode", "Diffstat", "Commit"]) {
     assert.match(text, new RegExp(label));
   }
   assert.match(text, /Built it\./);
@@ -201,6 +201,10 @@ test("opening a row shows sub-tabs and the Result of the latest attempt", () => 
   assert.match(text, /2 files · \+30 −4/);
   assert.match(text, /provisional/);
   assert.match(text, /orchestrator/);
+  assert.match(text, /browser smoke/);
+  assert.match(text, /not run/);
+  assert.match(text, /no browser/);
+  assert.match(text, /unit suite/);
   assert.doesNotMatch(text, /Errors/);
   assert.doesNotMatch(text, /Triggers/);
   assert.ok(links(panel).includes("#/entry/plan-2026-10-01-follow-up"));
@@ -210,6 +214,15 @@ test("opening a row shows sub-tabs and the Result of the latest attempt", () => 
   // Closing hides the detail again without touching the hash.
   fire(toggle, "click");
   assert.equal(toggle.attrs["aria-expanded"], "false");
+});
+
+test("a phase whose attempt has no checks renders no Checks row", () => {
+  const { root } = draw(fixtureBatch("done"));
+  const toggle = rowToggles(root)[0];
+  fire(toggle, "click");
+  const panel = byClass(root, "phase-detail")[0];
+  assert.deepEqual(byTag(panel, "dt").map((d) => d.textContent).filter((t) => t === "Checks"), []);
+  assert.doesNotMatch(collectText(panel), /Checks/);
 });
 
 test("commit is plain text without a commit URL; clean attempts say none", () => {
@@ -530,6 +543,43 @@ test("notices: a warn flag is listed above the collapsed notes and there is no n
   assert.ok(kids.indexOf(warnList) < kids.indexOf(notices));
   assert.doesNotMatch(collectText(notices), /no warnings/);
   assert.match(collectText(notices), /1 phase above its size baseline/);
+});
+
+test("notices: an acknowledged warn is listed apart with an Undo command; with only that one the pill shows", () => {
+  const batch = fixtureBatch("done");
+  batch.flags = [
+    { level: "warn", code: "red-attempt", text: "Phase is red", phase: "01-first" },
+    { level: "warn", code: "checks-skipped", text: "1 planned check not run", detail: "x", phase: "02-second", attempt: 1, acked: { at: "2026-12-01T10:00:00Z", note: "ok" } },
+  ];
+  const head = byTag(draw(batch).root, "header")[0];
+  const open = byClass(head, "batch-flags");
+  assert.equal(open.length, 1);
+  assert.match(collectText(open[0]), /Phase is red/);
+  assert.doesNotMatch(collectText(open[0]), /1 planned check not run/);
+  const acked = byClass(head, "batch-acked")[0];
+  assert.ok(acked);
+  assert.match(collectText(acked), /1 planned check not run/);
+  assert.match(collectText(acked), /acknowledged/);
+  assert.match(collectText(acked), /ok/);
+  const undo = byTag(acked, "button");
+  assert.equal(undo.length, 1);
+  assert.equal(collectText(undo[0]), "Undo");
+  assert.equal(undo[0].attrs["data-copy"],
+    '"/p/bin/cfq" flag unack "/r/demo" 047-2026-10-01-demo --code checks-skipped --phase 02-second');
+  assert.equal(byClass(head, "pill").filter((p) => /no warnings/.test(collectText(p))).length, 0);
+
+  const only = fixtureBatch("done");
+  assert.match(collectText(byClass(draw(only).root, "notices")[0]), /no warnings/);
+  assert.equal(byClass(byTag(draw(only).root, "header")[0], "batch-flags").length, 0);
+});
+
+test("notices: without batch.cli the acknowledged warning has no Undo button", () => {
+  const old = fixtureBatch("done");
+  old.flags = old.flags.filter((f) => f.acked);
+  delete old.cli;
+  const acked = byClass(byTag(draw(old).root, "header")[0], "batch-acked")[0];
+  assert.ok(acked);
+  assert.equal(byTag(acked, "button").length, 0);
 });
 
 test("phases table: Time is the latest attempt's clock time, Active the active sums; no active_s shows calendar time only", () => {

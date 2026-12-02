@@ -84,6 +84,7 @@ from cfq_lib import host_paths  # noqa: E402
 from cfq_lib import paths as cfq_lib_paths  # noqa: E402
 from cfq_lib import phase_state  # noqa: E402
 from cfq_lib import render  # noqa: E402
+from cfq_lib import sections as cfq_sections  # noqa: E402
 from cfq_lib.proc import cfq_run, default_branch, git, settings_get  # noqa: E402
 
 import cfq_changelog  # noqa: E402
@@ -310,12 +311,26 @@ def last_activity(queue_payload):
     return best
 
 
+def attention_top(queue_payload):
+    top = []
+    for item in queue_payload.get("attention") or []:
+        if item.get("code") == "more":
+            continue
+        number = lambda slug: str(slug).split("-")[0]
+        where = number(item["batch"]) + (f" / {number(item['phase'])}" if item.get("phase") else "")
+        top.append(f"{where} · {item.get('text', '')}")
+        if len(top) == 3:
+            break
+    return top
+
+
 def repo_counts(queue_payload):
     """`{"batches": {"inProgress", "planned", "done"}, "todos", "planEntries", "now",
-    "attention": {"warn", "plan"}, "lastActivity"}` -- read straight off the queue payload, so the
+    "attention": {"warn", "plan", "top"}, "lastActivity"}` -- read straight off the queue payload, so the
     cross-repo index can render a repo's row without loading and grouping that repo's full
     `queue.js` itself. `now` is the first `queue.now` entry (or `None`), `attention` the uncapped
-    `attentionCounts`, `lastActivity` an ISO string (or `""`)."""
+    `attentionCounts` plus `top`, the first three attention items as `"<batch no> / <phase no> · <text>"`
+    (`"<batch no> · <text>"` without a phase), `lastActivity` an ISO string (or `""`)."""
     totals = queue_payload.get("totals", {})
     now = (queue_payload.get("now") or [None])[0]
     counts = queue_payload.get("attentionCounts") or {}
@@ -324,7 +339,8 @@ def repo_counts(queue_payload):
         "todos": totals.get("todos", 0),
         "planEntries": totals.get("planEntries", 0),
         "now": {k: now.get(k) for k in ("batch", "number", "title", "status", "phases")} if now else None,
-        "attention": {"warn": counts.get("warn", 0), "plan": counts.get("plan", 0)},
+        "attention": {"warn": counts.get("warn", 0), "plan": counts.get("plan", 0),
+                      "top": attention_top(queue_payload)},
         "lastActivity": last_activity(queue_payload),
     }
 
@@ -689,8 +705,9 @@ def entry_title(text):
 def closed_text(text):
     """The body of a `## Closed` section (up to the next `## ` heading), `""` without one."""
     lines, collecting, out = text.splitlines(), False, []
-    for line in lines:
-        if line.startswith("## "):
+    fenced = cfq_sections.fence_flags(lines)
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and not fenced[i]:
             if collecting:
                 break
             collecting = line[3:].strip().lower() == "closed"
@@ -995,7 +1012,7 @@ def now_items(rows, batch_payloads):
 
 
 def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloads=None, audits=None,
-                        worker_models=None):
+                        worker_models=None, cli=None):
     groups = {"inProgress": 0, "planned": 0, "done": 0}
     for r in rows:
         if r["status"] == "in_progress":
@@ -1020,6 +1037,7 @@ def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloa
     everything = cfq_flags.attention_items(waiting, recent["batches"], cap=None)
     return {
         "repo": repo_root,
+        "cli": cli,
         "totals": {
             "batches": groups,
             "todos": sum(1 for e in open_entries if e["kind"] == "todo"),
@@ -1036,6 +1054,7 @@ def build_queue_payload(repo_root, rows, entries, base=None, points=None, payloa
         "workerModels": worker_models or {},
         "recent": recent,
         "attention": cfq_flags.attention_items(waiting, recent["batches"]),
+        "acked": cfq_flags.acked_items(waiting, recent["batches"]),
         "attentionCounts": {
             level: sum(1 for i in everything if i.get("level") == level) for level in ("warn", "plan")
         },
@@ -1087,7 +1106,6 @@ def attempt_payload(p):
     }
 
 
-PLAN_SECTION_RE = re.compile(r"^##\s+(.*)$", re.M)
 PLAN_FILE_RE = re.compile(r"^- `([^`]+)`(.*)$")
 PLAN_NOTE_SEPARATOR_RE = re.compile(r"^(?:--|—|-)\s*")
 
@@ -1097,12 +1115,13 @@ def phase_plan(text, fields):
     effort, reason}` from `parse_phase_body`'s `fields`, or `None`), `dependenciesHtml`, `files`
     (`[{path, note}]`) and `sections` (`[{title, html}]`, every other non-empty `## ` section in
     file order). The title and `## Size` are left out. `planHtml` stays the whole-file fallback."""
-    parts = PLAN_SECTION_RE.split(text)
+    matches = cfq_sections.h2_matches(text)
     plan = {"summaryHtml": "", "model": None, "dependenciesHtml": "", "files": [], "sections": []}
     if fields.get("model") is not None:
         plan["model"] = {"name": fields["model"], "effort": fields.get("effort"), "reason": fields.get("reason")}
-    for heading, body in zip(parts[1::2], parts[2::2]):
-        title, body = heading.strip(), body.strip("\n")
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        title, body = m.group(1).strip(), text[m.end():end].strip("\n")
         key = title.lower()
         if key in ("size", "model"):
             continue
@@ -1175,7 +1194,18 @@ def note_payloads(data, entry_states):
     return notes
 
 
-def build_batch_payload(b, bd, data, row, entry_states, entry_titles, host=None):
+def cli_payload(repo_root):
+    """What the viewer needs to write a runnable `cfq` command: the absolute `bin/cfq` and the repo."""
+    return {"bin": str(plugin_root() / "bin" / "cfq"), "repo": repo_root}
+
+
+def ack_records(data):
+    """The dict entries of a report's `acks` list; anything else is `[]`."""
+    acks = data.get("acks")
+    return [a for a in acks if isinstance(a, dict)] if isinstance(acks, list) else []
+
+
+def build_batch_payload(b, bd, data, row, entry_states, entry_titles, host=None, cli=None):
     planning = data.get("planning") if isinstance(data.get("planning"), dict) else None
     security = data.get("security")
     sections = cfq_report.read_batch_context(str(bd))
@@ -1210,6 +1240,8 @@ def build_batch_payload(b, bd, data, row, entry_states, entry_titles, host=None)
         "closing": data.get("finish") if isinstance(data.get("finish"), dict) else None,
         "security": security[-1] if isinstance(security, list) and security else None,
         "flags": [],
+        "acks": ack_records(data),
+        "cli": cli,
     }
     if host is not None and any(p["state"] != "done" for p in phases):
         edit = {"dir": dir_target(bd, host)}
@@ -1287,6 +1319,7 @@ def sync(repo_root, batch_names=None):
 
     # one payload per batch: built fresh inside the filter (or when no usable data file exists),
     # read back otherwise -- flags and baselines need every batch's attempts either way
+    cli = cli_payload(repo_root)
     payloads, fresh = {}, set()
     for b in scan["batches"]:
         name = b["name"]
@@ -1295,12 +1328,12 @@ def sync(repo_root, batch_names=None):
         if batch_names is not None and name not in batch_names and not batch_newer_than(dirs[name], data_file):
             payload = read_data_payload(data_file)
             if not (isinstance(payload, dict) and isinstance(payload.get("phases"), list) and "flags" in payload
-                    and "implementation" in payload):
+                    and "implementation" in payload and "acks" in payload and "cli" in payload):
                 payload = None
         if payload is None:
             fresh.add(name)
             payload = build_batch_payload(
-                b, dirs[name], reports[name], rows[name], entry_states, entry_titles, host,
+                b, dirs[name], reports[name], rows[name], entry_states, entry_titles, host, cli,
             )
         payloads[name] = payload
 
@@ -1309,18 +1342,20 @@ def sync(repo_root, batch_names=None):
     base = cfq_flags.baselines(points)
     models = cfq_flags.worker_model_comparison(payloads.values())
     for name, payload in payloads.items():
+        acks = payload.get("acks") or []
         for ph in payload["phases"]:
             ph["baseline"] = phase_baseline(ph.get("size"), base)
-            ph["flags"] = cfq_flags.phase_flags(ph, base, repo_root)
-        payload["flags"] = cfq_flags.batch_flags(payload, base, repo_root)
+            ph["flags"] = cfq_flags.apply_acks(cfq_flags.phase_flags(ph, base, repo_root), acks)
+        payload["flags"] = cfq_flags.apply_acks(cfq_flags.batch_flags(payload, base, repo_root), acks)
         rows[name]["flags"] = {
-            level: sum(1 for f in payload["flags"] if f["level"] == level) for level in ("warn", "info")
+            level: sum(1 for f in payload["flags"] if f["level"] == level and not f.get("acked"))
+            for level in ("warn", "info")
         }
 
     audits = {b["name"]: bool(b.get("audit")) for b in scan["batches"]}
     queue_payload = build_queue_payload(
         repo_root, list(rows.values()), entries, base, points, payloads, audits,
-        worker_models=models,
+        worker_models=models, cli=cli,
     )
     write("queue", queue_payload)
 

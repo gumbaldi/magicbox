@@ -26,6 +26,35 @@ Expected: prints 1.
 
 COMMAND = 'python3 -c "print(1)"'
 
+LEFT_OUT_PHASE = """# Phase B
+
+## Summary
+
+Build the feature.
+
+## Changes
+
+1. Write `feature.txt`.
+2. Add a line to `CLAUDE.md` under the Notes heading.
+3. Update `sub/CLAUDE.md` with the new rule.
+
+## Verification
+
+```bash
+python3 -c "print(1)"
+```
+
+Expected: prints 1.
+
+```bash
+grep -c needle CLAUDE.md
+```
+
+Expected: prints 1.
+"""
+
+GREP_COMMAND = "grep -c needle CLAUDE.md"
+
 
 class TesterTest(CfqTestCase):
     """`tester brief|report|verdict`: what the checker gets, how its result is stored and what
@@ -133,7 +162,8 @@ class TesterTest(CfqTestCase):
         self.assertTrue(brief["commands"]["testerReport"].endswith(
             f"/bin/cfq tester report {self.batch_dir} <report-json-file>"))
         self.assertEqual(self._state(), {
-            "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku"})
+            "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku",
+            "rejectedReports": 0})
 
     def test_brief_joins_a_block_and_leaves_a_missing_expectation_empty(self):
         self.phase_file.write_text(
@@ -161,6 +191,76 @@ class TesterTest(CfqTestCase):
         self.commit_file.unlink()
         self._assert_error(self._tester("brief", str(self.batch_dir)), "NO_HANDOVER")
         self.assertFalse(self.brief_file.exists())
+
+    def _left_out_worker_report(self, path=None, raw=None):
+        """A phase with three steps and two verifications, and a worker report that left a
+        `CLAUDE.md` edit out (`raw` replaces the report's text)."""
+        self.phase_file.write_text(LEFT_OUT_PHASE)
+        edit_path = path or f"{self.repo.resolve()}/CLAUDE.md"
+        report = {
+            "deviations": [
+                f"CLAUDE.md edit left out: {edit_path} — where: the Notes heading — "
+                "old: none — new: a line",
+                "an unrelated deviation",
+            ],
+            "checks": [
+                {"check": GREP_COMMAND, "status": "skipped", "attempted": "ran it",
+                 "reason": "depends on the left-out CLAUDE.md edit: file unchanged"},
+                {"check": COMMAND, "status": "ran", "result": "prints 1"},
+            ],
+        }
+        (self.batch_dir / ".worker-report.json").write_text(
+            raw if raw is not None else json.dumps(report))
+        return edit_path
+
+    def _brief_json(self):
+        self._brief()
+        return json.loads(self.brief_file.read_text())
+
+    def _step(self, number):
+        leads = {
+            1: "Write `feature.txt`.",
+            2: "Add a line to `CLAUDE.md` under the Notes heading.",
+            3: "Update `sub/CLAUDE.md` with the new rule.",
+        }
+        return {"step": number, "lead": leads[number]}
+
+    def test_brief_exempts_left_out_step_and_check(self):
+        edit_path = self._left_out_worker_report()
+        brief = self._brief_json()
+        self.assertEqual(brief["steps"], [self._step(1), self._step(3)])
+        self.assertEqual(brief["exempt"], [{**self._step(2), "path": edit_path}])
+        self.assertEqual(brief["verifications"], [{"command": COMMAND, "expected": "prints 1."}])
+        self.assertEqual(
+            brief["exemptChecks"], [{"command": GREP_COMMAND, "expected": "prints 1."}])
+        self.assertEqual(brief["leftOut"], [{"path": edit_path, "where": "the Notes heading"}])
+
+    def test_brief_path_boundary(self):
+        self._left_out_worker_report()
+        brief = self._brief_json()
+        self.assertIn(3, [s["step"] for s in brief["steps"]])
+        self.assertNotIn(3, [s["step"] for s in brief["exempt"]])
+
+    def test_brief_without_worker_report_is_unchanged(self):
+        self.phase_file.write_text(LEFT_OUT_PHASE)
+        brief = self._brief_json()
+        self.assertEqual((brief["exempt"], brief["exemptChecks"], brief["leftOut"]), ([], [], []))
+        self.assertEqual(brief["steps"], [self._step(1), self._step(2), self._step(3)])
+        self.assertEqual(len(brief["verifications"]), 2)
+
+    def test_brief_with_unreadable_worker_report_is_unchanged(self):
+        self._left_out_worker_report(raw="not json")
+        brief = self._brief_json()
+        self.assertEqual((brief["exempt"], brief["exemptChecks"], brief["leftOut"]), ([], [], []))
+        self.assertEqual(brief["steps"], [self._step(1), self._step(2), self._step(3)])
+        self.assertEqual(len(brief["verifications"]), 2)
+
+    def test_brief_unmatched_edit_exempts_nothing(self):
+        edit_path = self._left_out_worker_report(path=f"{self.repo.resolve()}/docs/OTHER.md")
+        brief = self._brief_json()
+        self.assertEqual(brief["leftOut"], [{"path": edit_path, "where": "the Notes heading"}])
+        self.assertEqual(brief["exempt"], [])
+        self.assertEqual(brief["steps"], [self._step(1), self._step(2), self._step(3)])
 
     # ---- report ----------------------------------------------------------------------------
 
@@ -197,6 +297,84 @@ class TesterTest(CfqTestCase):
         self.assertIs(self.json_out(proc)["treeChanged"], True)
         self.assertIs(json.loads(self.report_file.read_text())["treeChanged"], True)
 
+    # ---- report coverage -------------------------------------------------------------------
+
+    def _steps(self, *numbers):
+        return [{"step": n, "found": True, "evidence": "e"} for n in numbers]
+
+    def _rejected(self):
+        return self._state()["rejectedReports"]
+
+    def test_empty_pass_is_rejected(self):
+        self._brief()
+        error = self._assert_error(
+            self._report("pass", checks=[], steps=[]), "MALFORMED_REPORT")
+        self.assertIn("steps must report exactly the briefed steps [1, 2], got []", error["detail"])
+        self.assertFalse(self.report_file.exists())
+        self.assertEqual(self._rejected(), 1)
+
+    def test_complete_pass_is_stored(self):
+        self._brief()
+        proc = self._report()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.report_file.exists())
+        self.assertEqual(self._rejected(), 0)
+
+    def test_extra_checks_are_allowed(self):
+        self._brief()
+        check = {"command": "true", "expected": "", "observed": "", "ok": True}
+        proc = self._report(checks=[check, {**check, "command": COMMAND}])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.report_file.exists())
+
+    def test_too_few_checks_are_rejected(self):
+        self._brief()
+        error = self._assert_error(self._report(checks=[]), "MALFORMED_REPORT")
+        self.assertIn("checks", error["detail"])
+        self.assertEqual(self._rejected(), 1)
+
+    def test_missing_duplicate_and_unknown_steps_are_rejected(self):
+        self._brief()
+        for numbers in ((1,), (1, 1), (1, 3)):
+            with self.subTest(steps=numbers):
+                self._assert_error(
+                    self._report(steps=self._steps(*numbers)), "MALFORMED_REPORT")
+        self.assertFalse(self.report_file.exists())
+        self.assertEqual(self._rejected(), 3)
+
+    def test_fail_without_a_finding_is_rejected(self):
+        self._brief()
+        error = self._assert_error(self._report("fail"), "MALFORMED_REPORT")
+        self.assertIn("fail", error["detail"])
+        self.assertEqual(self._rejected(), 1)
+
+    def test_fail_with_a_failed_check_is_stored(self):
+        self._brief()
+        proc = self._report("fail", ok=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(self.report_file.read_text())["verdict"], "fail")
+        self.assertEqual(self._rejected(), 0)
+
+    def test_exempt_steps_are_not_required(self):
+        self._left_out_worker_report()
+        self.phase_file.write_text(LEFT_OUT_PHASE)
+        brief = self._brief_json()
+        self.assertEqual([s["step"] for s in brief["steps"]], [1, 3])
+        proc = self._report(steps=self._steps(1, 3))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.report_file.exists())
+        self._assert_error(self._report(steps=self._steps(1)), "MALFORMED_REPORT")
+        self.assertEqual(self._rejected(), 1)
+
+    def test_strict_off_keeps_the_old_shape_check(self):
+        self._brief()
+        self.run_cfq(
+            "settings", "set", "--repo", str(self.repo), "testerStrictReport", "false", check=True)
+        proc = self._report("pass", checks=[], steps=[])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.report_file.exists())
+        self.assertEqual(self._rejected(), 0)
+
     # ---- verdict ---------------------------------------------------------------------------
 
     def test_verdict_pass_commits(self):
@@ -221,13 +399,15 @@ class TesterTest(CfqTestCase):
         self.assertEqual(self._verdict()["verdict"], "ESCALATE")
         self.assertEqual(self._state()["verdict"], "fail")
 
-    def test_verdict_retries_a_failed_tester_once_then_asks(self):
+    def test_verdict_retries_a_failed_tester_once_then_commits(self):
         self._brief()
         self.assertEqual(self._verdict()["verdict"], "RETRY")
         self.assertEqual(self._state()["testerFailures"], 1)
         second = self._verdict()
-        self.assertEqual(second["verdict"], "ASK")
-        self.assertIn("01-a", second["question"])
+        self.assertEqual(second["verdict"], "COMMIT")
+        self.assertNotIn("question", second)
+        self.assertEqual(second["statusLines"][0]["icon"], "warn")
+        self.assertEqual(second["statusLines"][0]["detail"], "unavailable twice · committing unchecked")
         self.assertEqual(self._state()["verdict"], "unavailable")
 
     def test_verdict_counts_a_changed_tree_or_a_broken_report_as_tester_failure(self):
@@ -236,7 +416,7 @@ class TesterTest(CfqTestCase):
         self._report()
         self.assertEqual(self._verdict()["verdict"], "RETRY")
         self.report_file.write_text("{")
-        self.assertEqual(self._verdict()["verdict"], "ASK")
+        self.assertEqual(self._verdict()["verdict"], "COMMIT")
         self.assertFalse(self.report_file.exists())
 
     def test_a_new_worker_model_gets_its_own_fix_round(self):
@@ -247,7 +427,8 @@ class TesterTest(CfqTestCase):
         self._worker_brief("sonnet")
         self.assertEqual(self._brief()["round"], 1)
         self.assertEqual(self._state(), {
-            "rounds": 0, "testerFailures": 1, "verdict": None, "workerModel": "sonnet"})
+            "rounds": 0, "testerFailures": 1, "verdict": None, "workerModel": "sonnet",
+            "rejectedReports": 0})
         self._fail_report()
         self.assertEqual(self._verdict()["verdict"], "FIX")
 
@@ -261,7 +442,8 @@ class TesterTest(CfqTestCase):
         self._worker_brief("haiku", phase_file=other)
         self._brief()
         self.assertEqual(self._state(), {
-            "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku"})
+            "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku",
+            "rejectedReports": 0})
 
     def test_verdict_without_a_briefing_fails(self):
         self._assert_error(self._tester("verdict", str(self.batch_dir)), "NO_HANDOVER")

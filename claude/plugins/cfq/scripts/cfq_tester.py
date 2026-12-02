@@ -14,31 +14,41 @@ one `{command, expected}` per fenced block of the phase's `## Verification` (`ex
 `testerReport` command -- removes an earlier `.tester-report.json` and prints `status`,
 `briefFile`, `prompt`, `model`, `effort` and `round`.
 
+A planned `CLAUDE.md` edit the worker left out (a `CLAUDE.md edit left out:` deviation of the stored
+`.worker-report.json`) is exempt: a step whose lead names the edit's path moves from `steps` to
+`exempt` (with its `path`, original step number kept), a block whose command contains a check the
+report lists as skipped for that reason moves from `verifications` to `exemptChecks`, and `leftOut`
+lists `{path, where}` per edit. A worker report that is missing or unreadable leaves all three empty.
+
 `<batch-dir>/.tester-state.json` is `{"rounds", "testerFailures", "verdict": null|"pass"|"fail"|
-"unavailable", "workerModel"}`; `worker commit` copies it into the ledger entry. Another worker
+"unavailable", "workerModel", "rejectedReports"}`; `worker commit` copies it into the ledger entry. Another worker
 model resets `rounds`, so that worker gets its own fix round; another phase starts a fresh state.
 
 `report` stores the checker's JSON object (`-` is standard input) as `.tester-report.json` and adds
 `treeChanged`, true when the staged tree no longer equals the handed-over one. It refuses with
 `MALFORMED_REPORT`, writing nothing, an object without `phase`, `verdict` (`pass`|`fail`),
 `checks` (`{command, expected, observed, ok}`) and `steps` (`{step, found, evidence}`), and a
-`pass` holding a failed check or a missing step.
+`pass` holding a failed check or a missing step. While `testerStrictReport` is on it also refuses,
+and counts in `rejectedReports`, a report whose step numbers are not exactly the briefing's `steps`,
+one with fewer `checks` than the briefing's `verifications`, and a `fail` that names no failed check
+or missing step.
 
 `verdict` reads and removes the stored report (`NO_HANDOVER` without a briefing and state) and
 returns `COMMIT` on a pass; on a fail `FIX` once, then `ESCALATE`, both with `findings`. No report,
-an unreadable one or a changed tree is a tester failure: `RETRY` once, then `ASK` with a
-`question`. Every result carries one `Tester` entry in `statusLines`.
+an unreadable one or a changed tree is a tester failure: `RETRY` once, then `COMMIT` with a warning
+`Tester` line. Every result carries one `Tester` entry in `statusLines`.
 """
 
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_brief import _section_lines, changes_steps  # noqa: E402
-from cfq_lib import errors, render, text as cfq_text  # noqa: E402
+from cfq_lib import errors, left_out, render, text as cfq_text  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -49,6 +59,7 @@ REPORT_FILE = ".tester-report.json"
 STATE_FILE = ".tester-state.json"
 WORKER_BRIEF = ".worker-brief.json"
 WORKER_COMMIT = ".worker-commit.json"
+WORKER_REPORT = ".worker-report.json"
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -100,6 +111,42 @@ def verifications(phase_text):
     return out
 
 
+def left_out_state(batch_dir):
+    """`(edits, skipped)` from the stored worker report: the `parse_deviation()` results of its
+    deviations and the `check` strings of its checks skipped because of a left-out edit. A report
+    that is missing or not a JSON object yields `([], [])`."""
+    try:
+        data = json.loads((batch_dir / WORKER_REPORT).read_text())
+    except (OSError, ValueError):
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
+    deviations = data.get("deviations")
+    checks = data.get("checks")
+    edits = [
+        edit for edit in map(left_out.parse_deviation, deviations if isinstance(deviations, list) else [])
+        if edit is not None
+    ]
+    skipped = [
+        c["check"] for c in (checks if isinstance(checks, list) else [])
+        if isinstance(c, dict) and c.get("status") == "skipped" and isinstance(c.get("check"), str)
+        and isinstance(c.get("reason"), str) and c["reason"].startswith(left_out.SKIP_REASON_PREFIX)
+    ]
+    return edits, skipped
+
+
+def names_path(lead, path, repo_root):
+    """True when `lead` names `path`, absolute or relative to `repo_root`, not as the tail of a
+    longer path."""
+    candidates = [path]
+    prefix = repo_root.rstrip("/") + "/"
+    if path.startswith(prefix):
+        candidates.append(path[len(prefix):])
+    return any(
+        re.search(r"(?<![\w./-])" + re.escape(candidate), lead) for candidate in candidates if candidate
+    )
+
+
 def cmd_brief(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     if not batch_dir.is_dir():
@@ -128,13 +175,34 @@ def cmd_brief(args):
     except (OSError, ValueError):
         state = None
     if state is None:
-        state = {"rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": worker["model"]}
+        state = {
+            "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": worker["model"],
+            "rejectedReports": 0,
+        }
     elif state.get("workerModel") != worker["model"]:
         state.update(rounds=0, workerModel=worker["model"])
+    state.setdefault("rejectedReports", 0)
     render.write_json(batch_dir / STATE_FILE, state)
 
     round_ = state["rounds"] + 1
     (batch_dir / REPORT_FILE).unlink(missing_ok=True)
+
+    edits, skipped = left_out_state(batch_dir)
+    steps, exempt = [], []
+    for i, s in enumerate(changes_steps(phase_text)):
+        entry = {"step": i + 1, "lead": s["lead"]}
+        hit = next((e for e in edits if names_path(s["lead"], e["path"], repo_root)), None)
+        if hit is None:
+            steps.append(entry)
+        else:
+            exempt.append({**entry, "path": hit["path"]})
+    checks, exempt_checks = [], []
+    for v in verifications(phase_text):
+        command = v["command"].strip()
+        if any(name.strip() and name.strip() in command for name in skipped):
+            exempt_checks.append(v)
+        else:
+            checks.append(v)
     render.write_json(brief_file, {
         "status": "OK",
         "batchDir": str(batch_dir),
@@ -144,10 +212,11 @@ def cmd_brief(args):
         "baseCommit": worker.get("baseCommit"),
         "diffCommand": "git diff --cached",
         "round": round_,
-        "verifications": verifications(phase_text),
-        "steps": [
-            {"step": i + 1, "lead": s["lead"]} for i, s in enumerate(changes_steps(phase_text))
-        ],
+        "verifications": checks,
+        "steps": steps,
+        "exempt": exempt,
+        "exemptChecks": exempt_checks,
+        "leftOut": edits,
         "commands": {
             "testerReport": f"{PLUGIN_ROOT}/bin/cfq tester report {batch_dir} <report-json-file>",
         },
@@ -189,6 +258,37 @@ def report_error(report):
     return None
 
 
+def strict_report(repo_root):
+    """False only when the `testerStrictReport` setting reads `false`; any failure means True."""
+    got = cfq_run("settings", "get", "--repo", repo_root, "testerStrictReport")
+    return not (got.returncode == 0 and got.stdout.strip().lower() == "false")
+
+
+def coverage_error(report, brief):
+    """Why a well-formed report does not cover its briefing, or None."""
+    want = sorted(s["step"] for s in brief.get("steps", []))
+    got = sorted(s["step"] for s in report["steps"])
+    if got != want:
+        return f"steps must report exactly the briefed steps {want}, got {got}"
+    need = len(brief.get("verifications", []))
+    if len(report["checks"]) < need:
+        return f"checks must hold at least {need} entries (one per briefed verification), got {len(report['checks'])}"
+    if report["verdict"] == "fail" and all(c["ok"] for c in report["checks"]) and all(
+        s["found"] for s in report["steps"]
+    ):
+        return "a fail must name a failed check (ok false) or a missing step (found false)"
+    return None
+
+
+def count_rejection(batch_dir):
+    try:
+        state = json.loads((batch_dir / STATE_FILE).read_text())
+        state["rejectedReports"] = state.get("rejectedReports", 0) + 1
+        render.write_json(batch_dir / STATE_FILE, state)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def cmd_report(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     try:
@@ -199,6 +299,15 @@ def cmd_report(args):
     problem = report_error(report)
     if problem:
         errors.fail("MALFORMED_REPORT", detail=problem)
+    if strict_report(repo_root_of(batch_dir)):
+        try:
+            brief = json.loads((batch_dir / BRIEF_FILE).read_text())
+            problem = coverage_error(report, brief) if isinstance(brief, dict) else None
+        except (OSError, ValueError, KeyError, TypeError):
+            problem = None
+        if problem:
+            count_rejection(batch_dir)
+            errors.fail("MALFORMED_REPORT", detail=problem)
     handover = read_object(batch_dir / WORKER_COMMIT, "tree")
     report["treeChanged"] = staged_tree(repo_root_of(batch_dir)) != handover["tree"]
     report_file = batch_dir / REPORT_FILE
@@ -236,7 +345,7 @@ def findings_of(report):
 def cmd_verdict(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     state = read_object(batch_dir / STATE_FILE, "rounds", "testerFailures")
-    phase = read_object(batch_dir / BRIEF_FILE, "phase")["phase"]
+    read_object(batch_dir / BRIEF_FILE, "phase")
     report, reason = take_report(batch_dir / REPORT_FILE)
     extra = {}
     if report is None:
@@ -245,11 +354,7 @@ def cmd_verdict(args):
             verdict, icon, detail = "RETRY", "warn", "unavailable · retrying"
         else:
             state["verdict"] = "unavailable"
-            verdict, icon, detail = "ASK", "fail", "unavailable twice"
-            extra["question"] = (
-                f"The tester failed twice on phase {phase} ({reason}). "
-                "Commit without a check, or stop the batch?"
-            )
+            verdict, icon, detail = "COMMIT", "warn", "unavailable twice · committing unchecked"
     elif report["verdict"] == "pass":
         state["verdict"] = "pass"
         verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"

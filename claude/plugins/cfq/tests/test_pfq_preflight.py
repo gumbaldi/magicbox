@@ -192,6 +192,7 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
             "planBlockedPlugins", "grillMode", "useMattpocockGrilling", "usePonytailAudit",
             "codeLanguage", "docLanguages", "docLevel",
             "workerModels", "exploreEffort", "exploreEffortComplex", "planProofRead",
+            "dialogLines",
         ]:
             self.assertTrue(
                 k in out["planningPolicy"] or k in out["language"],
@@ -236,6 +237,7 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         self.assertEqual(policy["exploreEffort"], "medium", msg=f"{out}")
         self.assertEqual(policy["exploreEffortComplex"], "high", msg=f"{out}")
         self.assertIs(policy["planProofRead"], True, msg=f"{out}")
+        self.assertEqual(policy["dialogLines"], 15, msg=f"{out}")
 
         # an empty workerModels falls back to orchestratorModels (default ["sonnet"])
         (reg / ".claude" / "cfq" / "settings.json").write_text(
