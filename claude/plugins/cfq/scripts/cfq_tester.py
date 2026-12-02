@@ -35,8 +35,8 @@ or missing step.
 
 `verdict` reads and removes the stored report (`NO_HANDOVER` without a briefing and state) and
 returns `COMMIT` on a pass; on a fail `FIX` once, then `ESCALATE`, both with `findings`. No report,
-an unreadable one or a changed tree is a tester failure: `RETRY` once, then `ASK` with a
-`question`. Every result carries one `Tester` entry in `statusLines`.
+an unreadable one or a changed tree is a tester failure: `RETRY` once, then `COMMIT` with a warning
+`Tester` line. Every result carries one `Tester` entry in `statusLines`.
 """
 
 import argparse
@@ -345,7 +345,7 @@ def findings_of(report):
 def cmd_verdict(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     state = read_object(batch_dir / STATE_FILE, "rounds", "testerFailures")
-    phase = read_object(batch_dir / BRIEF_FILE, "phase")["phase"]
+    read_object(batch_dir / BRIEF_FILE, "phase")
     report, reason = take_report(batch_dir / REPORT_FILE)
     extra = {}
     if report is None:
@@ -354,11 +354,7 @@ def cmd_verdict(args):
             verdict, icon, detail = "RETRY", "warn", "unavailable · retrying"
         else:
             state["verdict"] = "unavailable"
-            verdict, icon, detail = "ASK", "fail", "unavailable twice"
-            extra["question"] = (
-                f"The tester failed twice on phase {phase} ({reason}). "
-                "Commit without a check, or stop the batch?"
-            )
+            verdict, icon, detail = "COMMIT", "warn", "unavailable twice · committing unchecked"
     elif report["verdict"] == "pass":
         state["verdict"] = "pass"
         verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"

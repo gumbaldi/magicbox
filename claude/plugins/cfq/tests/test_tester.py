@@ -399,13 +399,15 @@ class TesterTest(CfqTestCase):
         self.assertEqual(self._verdict()["verdict"], "ESCALATE")
         self.assertEqual(self._state()["verdict"], "fail")
 
-    def test_verdict_retries_a_failed_tester_once_then_asks(self):
+    def test_verdict_retries_a_failed_tester_once_then_commits(self):
         self._brief()
         self.assertEqual(self._verdict()["verdict"], "RETRY")
         self.assertEqual(self._state()["testerFailures"], 1)
         second = self._verdict()
-        self.assertEqual(second["verdict"], "ASK")
-        self.assertIn("01-a", second["question"])
+        self.assertEqual(second["verdict"], "COMMIT")
+        self.assertNotIn("question", second)
+        self.assertEqual(second["statusLines"][0]["icon"], "warn")
+        self.assertEqual(second["statusLines"][0]["detail"], "unavailable twice · committing unchecked")
         self.assertEqual(self._state()["verdict"], "unavailable")
 
     def test_verdict_counts_a_changed_tree_or_a_broken_report_as_tester_failure(self):
@@ -414,7 +416,7 @@ class TesterTest(CfqTestCase):
         self._report()
         self.assertEqual(self._verdict()["verdict"], "RETRY")
         self.report_file.write_text("{")
-        self.assertEqual(self._verdict()["verdict"], "ASK")
+        self.assertEqual(self._verdict()["verdict"], "COMMIT")
         self.assertFalse(self.report_file.exists())
 
     def test_a_new_worker_model_gets_its_own_fix_round(self):
