@@ -598,8 +598,8 @@ class WorkerVerdictTest(CfqTestCase):
 
     # --- outOfScope parking, strictWorkerReport and commit normalization (batch 061 phase 06) ---
 
-    def _repo_batch(self):
-        repo = self.make_repo("oos-repo")
+    def _repo_batch(self, name="oos-repo"):
+        repo = self.make_repo(name)
         batch = repo / ".claude" / "cfq" / "impl" / "001-2026-01-01-x"
         batch.mkdir(parents=True)
         return repo, str(batch)
@@ -726,17 +726,22 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertNotIn("skippedCheck", body["triggers"])
         self.assertEqual(body["skippedChecks"], [])
 
-    def test_skipped_check_asks_and_names_check_and_reason(self):
+    def test_skipped_check_continues_and_warns(self):
         _, batch = self._repo_batch()
         proc = self._verdict({"phase": "02-x", "status": "green", "checks": self._checks("browser check")},
                              batch_dir=batch)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         body = json.loads(proc.stdout)
-        self.assertEqual(body["verdict"], "ASK")
-        self.assertIn("skippedCheck", body["triggers"])
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["triggers"], [])
         self.assertEqual(body["skippedChecks"], [{
             "check": "browser check", "attempted": "npx playwright test", "reason": "Playwright not started",
         }])
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Cost", "Check Skipped"])
+        line = body["statusLines"][1]
+        self.assertEqual(line["icon"], "warn")
+        self.assertEqual(line["detail"], "browser check")
+        self.assertEqual(line["sub"], ["attempted: npx playwright test", "reason: Playwright not started"])
 
     def test_skipped_check_is_accepted_when_strict_is_off(self):
         repo, batch = self._repo_batch()
@@ -746,18 +751,21 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertNotIn("skippedCheck", body["triggers"])
 
-    def test_skipped_check_without_evidence_is_rejected_and_parks_nothing(self):
-        repo, batch = self._repo_batch()
-        for entry in UNPROVEN_SKIPS:
+    def test_unproven_skipped_check_is_listed_with_not_stated_and_still_parks(self):
+        for i, entry in enumerate(UNPROVEN_SKIPS):
+            repo, batch = self._repo_batch(f"oos-repo-{i}")
             proc = self._verdict({"phase": "02-x", "status": "green", "checks": [entry],
                                   "outOfScope": self._oos("A finding")}, batch_dir=batch)
-            self.assertNotEqual(proc.returncode, 0, entry)
-            self.assertEqual(proc.stdout, "", entry)
-            err = json.loads(proc.stderr)
-            self.assertEqual(err["status"], "MALFORMED_REPORT", entry)
-            for word in ("browser check", "attempted", "reason"):
-                self.assertIn(word, err["detail"], entry)
-        self.assertEqual(self._plan_files(repo), [])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            body = json.loads(proc.stdout)
+            self.assertEqual(body["verdict"], "CONTINUE", entry)
+            skipped = body["skippedChecks"][0]
+            self.assertEqual(skipped["check"], "browser check")
+            for key in ("attempted", "reason"):
+                given = entry.get(key)
+                expected = given.strip() if isinstance(given, str) and given.strip() else "not stated"
+                self.assertEqual(skipped[key], expected, entry)
+            self.assertEqual(len(self._plan_files(repo)), 1, entry)
 
     def test_unproven_skipped_check_is_accepted_when_strict_is_off(self):
         repo, batch = self._repo_batch()
@@ -785,11 +793,11 @@ class WorkerVerdictTest(CfqTestCase):
             self.assertNotEqual(proc.returncode, 0, bad)
             self.assertEqual(json.loads(proc.stderr)["status"], "MALFORMED_REPORT")
 
-    def test_skipped_check_and_omitted_trigger_give_both_triggers(self):
+    def test_skipped_check_does_not_add_a_trigger(self):
         body = json.loads(self._verdict({"phase": "02-x", "status": "green", "triggers": ["omitted"],
                                          "checks": self._checks("browser check")}).stdout)
         self.assertEqual(body["verdict"], "ASK")
-        self.assertEqual(sorted(body["triggers"]), ["omitted", "skippedCheck"])
+        self.assertEqual(body["triggers"], ["omitted"])
 
     def test_worker_written_skipped_check_trigger_is_not_trusted(self):
         body = json.loads(self._verdict({"phase": "02-x", "status": "green", "triggers": ["skippedCheck"],
@@ -884,30 +892,26 @@ class WorkerReportFileTest(CfqTestCase):
                 else:
                     self.assertEqual(self.report_file.read_text(), previous, raw)
 
-    def test_report_and_from_file_refuse_a_skipped_check_without_evidence(self):
+    def test_report_and_from_file_accept_a_skipped_check_without_evidence(self):
         for entry in UNPROVEN_SKIPS:
             report = {"phase": "02-x", "status": "green", "checks": [entry]}
             stored = self._store(report)
-            self.assertFalse(self.report_file.exists(), entry)
+            self.assertTrue(self.report_file.exists(), entry)
             self.report_file.write_text(json.dumps(report))
             consumed = self._from_file()
-            self.assertTrue(self.report_file.exists(), entry)
-            self.report_file.unlink()
+            self.report_file.unlink(missing_ok=True)
             for proc in (stored, consumed):
-                self.assertNotEqual(proc.returncode, 0, entry)
-                err = json.loads(proc.stderr)
-                self.assertEqual(err["status"], "MALFORMED_REPORT", entry)
-                for word in ("browser check", "attempted", "reason"):
-                    self.assertIn(word, err["detail"], entry)
+                self.assertEqual(proc.returncode, 0, (entry, proc.stderr))
+                self.assertNotIn("MALFORMED_REPORT", proc.stderr)
 
-    def test_skipped_check_with_evidence_is_stored_and_asks(self):
+    def test_skipped_check_with_evidence_is_stored_and_continues(self):
         check = dict(_SKIP, attempted="npx playwright test", reason="browser is not installed")
         report = {"phase": "02-x", "status": "green", "checks": [check]}
         self.assertEqual(self._store(report).returncode, 0)
         self.assertEqual(json.loads(self.report_file.read_text()), report)
         body = json.loads(self._from_file().stdout)
-        self.assertEqual(body["verdict"], "ASK")
-        self.assertEqual(body["triggers"], ["skippedCheck"])
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["triggers"], [])
         self.assertEqual(body["skippedChecks"], [{
             "check": "browser check", "attempted": "npx playwright test", "reason": "browser is not installed",
         }])
@@ -1153,6 +1157,15 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(body["verdict"], "ASK")
         self.assertEqual(body["triggers"], ["omitted"])
 
+    def test_commit_lists_a_skipped_check_as_a_warning(self):
+        self._hand_over(checks=[dict(_SKIP, attempted="x", reason="y")])
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["triggers"], [])
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Commit", "Cost", "Check Skipped"])
+
     # ---- the skipped-check question comes before the commit --------------------------------
 
     SKIPPED = {"check": "npx playwright test", "status": "skipped",
@@ -1206,8 +1219,8 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(self._worker("report", str(self.batch_dir), str(source)).returncode, 0)
         self.assertFalse(self.commit_file.exists())
         body = self._verdict_body()
-        self.assertEqual(body["verdict"], "ASK")
-        self.assertIn("skippedCheck", body["triggers"])
+        self.assertEqual(body["verdict"], "CONTINUE")
+        self.assertEqual(body["triggers"], [])
         self.assertNotIn("askBeforeCommit", body)
 
     def test_failed_phase_commit_stops_and_keeps_the_handover(self):

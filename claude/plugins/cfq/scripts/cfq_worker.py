@@ -59,14 +59,14 @@ the batch directory belongs to) `verdict` parks every `outOfScope` entry itself 
 note plan` and a malformed list fails `MALFORMED_REPORT`; with it off the list is ignored. A `green` report
 may also carry `checks`, a list of `{"check": ..., "status": "ran"|"skipped", "result": ...}`,
 one entry per command or live check the phase's `## Verification` names. A `skipped` entry also
-needs the non-empty strings `attempted` (the command that was tried, or the one that showed the
-environment cannot run it) and `reason` (the error, or why it is impossible). With
-`strictWorkerReport` on a malformed list or a `skipped` entry without both fails
-`MALFORMED_REPORT`, naming the check, before anything is parked, and every accepted `skipped` entry
-adds the trigger `skippedCheck` (so the verdict is `ASK`); the result's `skippedChecks` lists
-`{check, attempted, reason}` for each. A deferred phase asks at `TEST` instead: that result's
-`askBeforeCommit` holds the entries not caused by a left-out CLAUDE.md edit, and `worker commit`
-never raises `skippedCheck`. A report without `checks` is accepted. The
+carries `attempted` (the command that was tried, or the one that showed the environment cannot run
+it) and `reason` (the error, or why it is impossible). With
+`strictWorkerReport` on a malformed list fails `MALFORMED_REPORT`, naming the check, before
+anything is parked. A `skipped` entry is listed in the result's `skippedChecks` as `{check,
+attempted, reason}` and as one `Check Skipped` warning line; it adds no trigger and fails nothing,
+and a missing `attempted` or `reason` is shown as `not stated`. A deferred phase's `TEST` result
+also carries `askBeforeCommit`, the entries not caused by a left-out CLAUDE.md edit. A report
+without `checks` is accepted. The
 `green` result carries `parkedPlanEntries` (the paths parked here, `[]` when none) and `commit`
 (the sha string or `null`).
 
@@ -88,7 +88,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import cfq_report  # noqa: E402
 from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
-from cfq_lib import errors, left_out, phase_state, render  # noqa: E402
+from cfq_lib import errors, left_out, phase_state, render, text  # noqa: E402
 from cfq_lib.paths import plan_dir  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
@@ -103,9 +103,8 @@ TESTER_STATE_FILE = ".tester-state.json"
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 GREEN_TRIGGERS = ("omitted", "dependency")
-# Derived by `verdict` from `checks`, never taken from the worker's own `triggers`.
-SKIPPED_CHECK_TRIGGER = "skippedCheck"
 CHECK_STATUSES = ("ran", "skipped")
+NOT_STATED = "not stated"
 VALID_STATUSES = ("green", "red", "question", "escalate")
 
 # Capability order, weakest first. Used only to find the next stronger entry among the allowed
@@ -220,28 +219,26 @@ def valid_checks(value):
     )
 
 
-def unproven_skip(checks):
-    """The name of the first `skipped` entry without a non-empty `attempted` and `reason` string,
-    `None` when every skip carries both."""
-    for e in checks:
-        if e["status"] == "skipped" and not all(
-            isinstance(e.get(k), str) and e[k].strip() for k in ("attempted", "reason")
-        ):
-            return e["check"]
-    return None
-
-
 def skipped_checks(value):
-    return [{k: e[k] for k in ("check", "attempted", "reason")}
+    """The `skipped` entries of `value` as `{check, attempted, reason}`; a missing or blank
+    `attempted`/`reason` is `NOT_STATED`."""
+    def field(e, k):
+        v = e.get(k)
+        return v.strip() if isinstance(v, str) and v.strip() else NOT_STATED
+    return [{"check": e["check"], "attempted": field(e, "attempted"), "reason": field(e, "reason")}
             for e in value if e["status"] == "skipped"]
 
 
-def green_triggers(report, skipped):
-    """The stop-rule triggers of a green report; `skipped` is its accepted skipped checks."""
-    triggers = [t for t in report.get("triggers") or [] if t in GREEN_TRIGGERS]
-    if skipped:
-        triggers.append(SKIPPED_CHECK_TRIGGER)
-    return triggers
+def skipped_check_lines(skipped):
+    """One `Check Skipped` warning status line per skipped check; none for `False` or `[]`."""
+    return [text.status_entry("Check Skipped", "warn", s["check"],
+                              sub=[f"attempted: {s['attempted']}", f"reason: {s['reason']}"])
+            for s in skipped or []]
+
+
+def green_triggers(report):
+    """The stop-rule triggers of a green report: the worker's own `omitted`/`dependency`."""
+    return [t for t in report.get("triggers") or [] if t in GREEN_TRIGGERS]
 
 
 def finding_slug(title):
@@ -476,10 +473,6 @@ def validate_report(report, batch_dir):
         return False
     if checks is not None and not valid_checks(checks):
         errors.fail("MALFORMED_REPORT", detail="checks must be a list of {check, status ran|skipped, ...} entries")
-    unproven = unproven_skip(checks or [])
-    if unproven is not None:
-        errors.fail("MALFORMED_REPORT",
-                    detail=f"skipped check {unproven!r} needs non-empty attempted and reason strings")
     if out_of_scope is not None and not valid_out_of_scope(out_of_scope):
         errors.fail("MALFORMED_REPORT", detail="outOfScope must be a list of {title, body} non-empty strings")
     return True
@@ -594,11 +587,11 @@ def decide(report, batch_dir):
         commit = commit.get("sha")
     commit = commit if isinstance(commit, str) and commit else None
 
-    triggers = green_triggers(report, skipped)
+    triggers = green_triggers(report)
     verdict = "ASK" if triggers else "CONTINUE"
     return {
         "status": "OK", "verdict": verdict, "triggers": triggers, "question": None,
-        "statusLines": status_lines, "parkedPlanEntries": parked, "commit": commit,
+        "statusLines": status_lines + skipped_check_lines(skipped), "parkedPlanEntries": parked, "commit": commit,
         "skippedChecks": skipped,
     }
 
@@ -649,10 +642,13 @@ def cmd_commit(args):
     for name in (REPORT_FILE, COMMIT_FILE, TESTER_STATE_FILE):
         (batch_dir / name).unlink(missing_ok=True)
     # `verdict` already parked `outOfScope`; only the triggers are derived again.
-    skipped = []  # the skipped-check question was asked at TEST, before this commit
-    triggers = green_triggers(report, skipped)
+    skipped = []
+    if strict_worker_report(batch_dir) and valid_checks(report.get("checks")):
+        skipped = skipped_checks(report["checks"])
+    triggers = green_triggers(report)
     print(render.dump_json({
-        **result, "verdict": "ASK" if triggers else "CONTINUE", "triggers": triggers,
+        **result, "statusLines": [*result.get("statusLines", []), *skipped_check_lines(skipped)],
+        "verdict": "ASK" if triggers else "CONTINUE", "triggers": triggers,
         "report": report,
     }))
 
