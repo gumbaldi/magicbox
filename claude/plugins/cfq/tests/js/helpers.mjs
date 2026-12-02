@@ -362,9 +362,11 @@ export function fixtureQueue() {
       haiku: { phases: 1, firstAttemptGreen: 1, escalated: 0, testerChecked: 1, testerFound: 0, turnsMedian: 14, outputMedian: 90, billableMedian: 3000 },
     },
     attention: [
-      { level: "warn", code: "red-attempt", batch: "047-2026-10-01-gamma-progress", phase: "01-a", text: "phase is red", detail: "tests failed: 2 red" },
-      { level: "plan", code: "audit-running", batch: "049-2026-10-05-epsilon-planned", phase: null, text: "plan audit running" },
+      { level: "warn", code: "red-attempt", batch: "047-2026-10-01-gamma-progress", phase: "01-a", text: "phase is red", detail: "tests failed: 2 red", ackable: true },
+      { level: "plan", code: "audit-running", batch: "049-2026-10-05-epsilon-planned", phase: null, text: "plan audit running", ackable: false },
     ],
+    cli: { bin: "/p/bin/cfq", repo: "/r/demo" },
+    acked: [{ level: "warn", code: "checks-skipped", batch: "047-2026-10-01-gamma-progress", phase: "02-b", text: "1 planned check not run", detail: "browser — no browser", at: "2026-12-01T10:00:00Z", note: "seen" }],
     attentionCounts: { warn: 1, plan: 1 },
     now: [
       {
@@ -486,7 +488,11 @@ export function fixtureBatch(kind = "done") {
       errors: ["push failed: no remote"],
     },
     security: { available: true, counts: { high: 1 }, findings: [{ severity: "high", title: "Unchecked input" }], hint: "" },
-    flags: [{ level: "info", code: "unsettled", text: "One attempt is not settled yet", phase: null }],
+    flags: [
+      { level: "info", code: "unsettled", text: "One attempt is not settled yet", phase: null },
+      { level: "warn", code: "checks-skipped", text: "1 planned check not run", detail: "x", phase: "02-second", attempt: 1, acked: { at: "2026-12-01T10:00:00Z", note: "" } },
+    ],
+    cli: { bin: "/p/bin/cfq", repo: "/r/demo" },
   };
   // Output per phase is 6200 and 12400 (all attempts): 1.0x and 2.5x their size-S baseline.
   done.phases[0].baseline = { size: "S", outputMedian: 6200, turnsMedian: 75 };

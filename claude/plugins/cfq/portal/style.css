@@ -512,3 +512,9 @@ table.data.repos tbody tr{cursor:pointer}
 .repo-pills{display:flex;gap:.4rem;justify-content:flex-end;min-width:0}
 .repo-meta{display:grid;gap:.1rem;justify-items:end;font-size:.8rem;text-align:right}
 @media (max-width:45rem){.repo-head{display:none}.repo-row{grid-template-columns:minmax(0,1fr)}.repo-pills,.repo-meta{justify-content:flex-start;justify-items:start;text-align:left}}
+.attn-actions{margin-top:.3rem}
+details.acked{margin-top:.5rem;color:var(--fg-2)}
+details.acked summary{cursor:pointer;font-size:.8rem}
+.acked-item{opacity:.85}
+.flag-acked{color:var(--fg-faint);background:var(--surface-2)}
+.batch-acked{margin:.2rem 0;padding-left:1.2rem;color:var(--fg-2)}

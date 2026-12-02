@@ -291,7 +291,7 @@
     var counts = { warn: 0, info: 0 }, texts = { warn: [], info: [] };
     if (Array.isArray(flags)) {
       flags.forEach(function (f) {
-        if (!f || !counts.hasOwnProperty(f.level)) return;
+        if (!f || f.acked || !counts.hasOwnProperty(f.level)) return;
         counts[f.level] += 1;
         if (f.text) texts[f.level].push(f.text);
       });
@@ -453,6 +453,7 @@
   function copyButton(doc, str, label) {
     var button = el(doc, "button", label, "edit-copy");
     button.setAttribute("type", "button");
+    button.setAttribute("data-copy", str);
     var shown = null;
     function done(ok) {
       if (ok) {
@@ -476,6 +477,14 @@
       done(legacyCopy(doc, str));
     });
     return button;
+  }
+
+  // The finished `cfq flag <verb>` shell command from a payload's `cli` ({bin, repo}); null when the
+  // data is older than the viewer and carries no `cli`.
+  function cliCommand(cli, verb, args) {
+    if (!cli || !cli.bin || !cli.repo) return null;
+    function q(s) { return '"' + String(s).replace(/"/g, '\\"') + '"'; }
+    return q(cli.bin) + " flag " + verb + " " + q(cli.repo) + " " + args.join(" ");
   }
 
   // pairs: [[edit, {open, copy}], ...]; a pair without an edit object is skipped, no pair at all
@@ -542,6 +551,8 @@
     statusPill: statusPill,
     normalizeStatus: normalizeStatus,
     flagBadges: flagBadges,
+    copyButton: copyButton,
+    cliCommand: cliCommand,
     tokenBar: tokenBar,
     tabs: tabs,
     partCard: partCard,

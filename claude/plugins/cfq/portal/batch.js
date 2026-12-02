@@ -382,6 +382,14 @@
       li.appendChild(C.text(doc, " "));
       li.appendChild(link(doc, flag.phase, C.href(ctx, "batch/" + batch.name + "/phase/" + flag.phase), "flag-phase"));
     }
+    if (flag.acked) {
+      li.appendChild(C.el(doc, "span", " acknowledged " + C.fmtDmy(flag.acked.at) + (flag.acked.note ? " · " + flag.acked.note : ""), "faint"));
+      var undo = C.cliCommand(batch.cli, "unack", [batch.name, "--code", flag.code].concat(flag.phase ? ["--phase", flag.phase] : []));
+      if (undo) {
+        li.appendChild(C.text(doc, " "));
+        li.appendChild(C.copyButton(doc, undo, "Undo"));
+      }
+    }
     return li;
   }
 
@@ -390,12 +398,19 @@
   function renderNotices(doc, head, ctx, batch) {
     var C = core();
     var flags = batch.flags || [];
-    var warns = flags.filter(function (x) { return x.level === "warn"; });
-    var infos = flags.filter(function (x) { return x.level === "info"; });
+    var open = flags.filter(function (x) { return !x.acked; });
+    var done = flags.filter(function (x) { return x.acked && x.level === "warn"; });
+    var warns = open.filter(function (x) { return x.level === "warn"; });
+    var infos = open.filter(function (x) { return x.level === "info"; });
     if (warns.length) {
       var ul = C.el(doc, "ul", null, "batch-flags");
       warns.forEach(function (flag) { ul.appendChild(flagLine(doc, ctx, batch, flag, "⚠", "warn")); });
       head.appendChild(ul);
+    }
+    if (done.length) {
+      var acked = C.el(doc, "ul", null, "batch-acked");
+      done.forEach(function (flag) { acked.appendChild(flagLine(doc, ctx, batch, flag, "✓", "acked")); });
+      head.appendChild(acked);
     }
     var none = warns.length ? null : C.el(doc, "span", "no warnings", "pill ok");
     if (!infos.length) {

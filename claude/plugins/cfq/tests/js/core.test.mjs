@@ -204,6 +204,33 @@ test("flagBadges: counts from {warn, info} or a flag array, texts in the title",
   assert.equal(C.flagBadges(doc, { warn: 0, info: 0 }).textContent, "–");
 });
 
+test("flagBadges: an acknowledged flag of an array does not count", () => {
+  const doc = fakeDoc();
+  const one = C.flagBadges(doc, [{ level: "warn", text: "a" }, { level: "warn", text: "b", acked: { at: "x" } }]);
+  assert.equal(collectText(one), "⚠ 1 problem");
+  assert.equal(C.flagBadges(doc, [{ level: "warn", text: "b", acked: { at: "x" } }]).textContent, "–");
+});
+
+test("copyButton is exported and keeps the copied string in data-copy", () => {
+  const doc = fakeDoc();
+  const button = C.copyButton(doc, "some text", "Copy");
+  assert.equal(button.tagName, "button");
+  assert.equal(button.attrs["data-copy"], "some text");
+  assert.equal(button.textContent, "Copy");
+});
+
+test("cliCommand quotes bin and repo and joins the args; without cli it is null", () => {
+  const cli = { bin: "/p/bin/cfq", repo: "/r/my repo" };
+  assert.equal(C.cliCommand(cli, "ack", ["047-b", "--code", "red-attempt", "--phase", "01-a"]),
+    '"/p/bin/cfq" flag ack "/r/my repo" 047-b --code red-attempt --phase 01-a');
+  assert.equal(C.cliCommand({ bin: 'a"b', repo: "/r" }, "unack", ["x"]), '"a\\"b" flag unack "/r" x');
+});
+
+test("cliCommand returns null when cli is missing or lacks bin", () => {
+  assert.equal(C.cliCommand(undefined, "ack", ["x"]), null);
+  assert.equal(C.cliCommand({ repo: "/r" }, "ack", ["x"]), null);
+});
+
 test("tokenBar scales the fill and shows the rounded value with the exact one in the title", () => {
   const doc = fakeDoc();
   const bar = C.tokenBar(doc, 1500, 3000);
