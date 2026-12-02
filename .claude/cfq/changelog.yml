@@ -9,7 +9,39 @@
   branch: cfq/073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
   base: cfq/072-2026-12-01-split-long-dialog-questions
   started: 2026-12-02
-  status: in-progress
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-skip-repeated-out-of-scope-findings"
+      status: "green"
+      summary: "already_parked() in cfq_worker.py skips a finding whose body a plan/ or plan/done/ entry already starts with; four tests added"
+    - phase: "02-ask-skipped-check-before-the-deferred-commit"
+      status: "green"
+      summary: "TEST verdict carries askBeforeCommit, worker commit no longer raises skippedCheck, left_out.py constants, orchestrator step 0 and worker resume rules"
+    - phase: "03-tester-brief-exempts-left-out-edits"
+      status: "green"
+      summary: "tester brief reads the worker report and exempts steps and checks that depend on a left-out CLAUDE.md edit (exempt, exemptChecks, leftOut), plus left_out.parse_deviation and the tester definition bullet"
+    - phase: "04-tester-report-coverage-check"
+      status: "green"
+      summary: "tester report rejects reports that do not cover the briefed steps/checks (testerStrictReport switch, rejectedReports counter), with setting, docs, agent text and tests"
+    - phase: "05-report-summary-models-from-layers"
+      status: "green"
+      summary: "report summary now also collects models and efforts from every layer of each phase record and the planning record"
+    - phase: "06-markdown-blocks-in-list-items"
+      status: "green"
+      summary: "md_min renders an indented table or block quote after a blank line inside a list item as a table or quote in that item; table code extracted into _table_rows/_table_html"
+    - phase: "07-fence-aware-sections-display"
+      status: "green"
+      summary: "Added cfq_lib/sections.py (fence_flags, h2_matches) and switched phase_plan(), closed_text() and read_batch_context() to it; removed PLAN_SECTION_RE and _MD_SECTION_RE"
+    - phase: "08-fence-aware-sections-validation"
+      status: "green"
+      summary: "cfq_brief (parse_phase_body, _section_lines), cfq_lint (has_heading, extract_section, extract_files_section) and cfq_queue_overlap (extract_affected_files) ignore '## ' lines inside fenced code blocks via sections.fence_flags()"
+    - phase: "09-model-pool-audit-and-readme-docs"
+      status: "green"
+      summary: "Model-pool sentences now name workerModels, the audit section covers the proof-reader, and the README output sample matches the scripts"
+    - phase: "10-docs-and-release-0-54-0"
+      status: "green"
+      summary: "Design-notes entries for the batch rationale, plugin CLAUDE.md and README descriptions of the new pieces, and plugin version 0.54.0"
 - batchNumber: 72
   batch: 072-2026-12-01-split-long-dialog-questions
   branch: cfq/072-2026-12-01-split-long-dialog-questions
