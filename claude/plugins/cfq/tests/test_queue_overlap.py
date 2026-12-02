@@ -79,6 +79,19 @@ class QueueOverlapTest(CfqTestCase):
             len(out["batches"]), 4, msg=f"batches count = {len(out['batches'])}, want 4"
         )
 
+    def test_fenced_heading_does_not_end_the_list(self):
+        tmp = self._repos_dir / "tmp"
+        batch = tmp / ".claude" / "cfq" / "impl" / "2026-01-01-batch-f"
+        batch.mkdir(parents=True)
+        (batch / "01-f.md").write_text(
+            "## Size\nS\n\n## Affected Files\n\n- `/repo/one.txt`\n\n"
+            "```markdown\n## Heading\n```\n\n- `/repo/two.txt`\n\n## Changes\n"
+            "- `/repo/not-listed.txt`\n"
+        )
+        out = self.json_out(self.run_cfq("overlap", str(tmp)))
+        files = next(b for b in out["batches"] if b["batch"] == "2026-01-01-batch-f")["files"]
+        self.assertEqual(files, ["/repo/one.txt", "/repo/two.txt"])
+
     def test_empty_repo_never_fails(self):
         empty = self._repos_dir / "empty"
         empty.mkdir()

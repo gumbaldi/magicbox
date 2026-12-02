@@ -29,6 +29,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_brief import _repo_root_from_batch_dir, has_numbered_steps, parse_phase_body  # noqa: E402
 from cfq_lib import phase_state, proc as cfq_proc, queue as cfq_queue  # noqa: E402
+from cfq_lib import sections  # noqa: E402
 
 PROG = "cfq_lint.py"
 
@@ -41,23 +42,29 @@ HAIKU_MAX_FILES = 5
 
 
 def has_heading(text, heading):
-    pattern = re.compile(rf"^## {re.escape(heading)}(?:\s|$)", re.MULTILINE)
-    return bool(pattern.search(text))
+    """True when `## <heading>` opens a line outside a fenced code block."""
+    pattern = re.compile(rf"## {re.escape(heading)}(?:\s|$)")
+    lines = text.split("\n")
+    flags = sections.fence_flags(lines)
+    return any(pattern.match(line) and not flags[i] for i, line in enumerate(lines))
 
 
 def extract_section(text, heading):
     """Mirrors the shell version's awk state machine, not a sed range: stops before the next
     "## " heading (or at end-of-file), excluding both the opening heading line and the closing
-    one -- a sed range would print through EOF when the heading is the file's last one."""
+    one -- a sed range would print through EOF when the heading is the file's last one. A "## "
+    line inside a fenced code block is no heading."""
     pattern_start = re.compile(rf"^## {re.escape(heading)}(?:\s|$)")
     out = []
     started = False
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    flags = sections.fence_flags(lines)
+    for i, line in enumerate(lines):
         if not started:
-            if pattern_start.match(line):
+            if pattern_start.match(line) and not flags[i]:
                 started = True
             continue
-        if line.startswith("## "):
+        if line.startswith("## ") and not flags[i]:
             break
         out.append(line)
     return "\n".join(out)
@@ -65,17 +72,20 @@ def extract_section(text, heading):
 
 def extract_files_section(text):
     """Mirrors `sed -n '/^## Affected Files/,/^## /p'`: inclusive of both the opening heading and
-    the closing one (or EOF) -- fine here since only the `- \\`...\\`` bullet lines are used."""
+    the closing one (or EOF) -- fine here since only the `- \\`...\\`` bullet lines are used. A
+    "## " line inside a fenced code block is no heading."""
     out = []
     started = False
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    flags = sections.fence_flags(lines)
+    for i, line in enumerate(lines):
         if not started:
-            if line.startswith("## Affected Files"):
+            if line.startswith("## Affected Files") and not flags[i]:
                 started = True
                 out.append(line)
             continue
         out.append(line)
-        if line.startswith("## "):
+        if line.startswith("## ") and not flags[i]:
             break
     return "\n".join(out)
 

@@ -19,6 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from cfq_lib import paths as cfq_lib_paths  # noqa: E402
 from cfq_lib import queue as cfq_queue  # noqa: E402
 from cfq_lib import render  # noqa: E402
+from cfq_lib import sections  # noqa: E402
 
 PROG = "cfq_queue_overlap.py"
 
@@ -29,17 +30,20 @@ def extract_affected_files(text):
     """Mirrors `sed -n '/^## Affected Files/,/^## /p'` piped through
     `sed -n 's/^- \\`\\([^\\`]*\\)\\`.*/\\1/p'`: the range starts at the "## Affected Files"
     heading and runs up to and including the next "## " heading, or to end-of-file if there is
-    none; only lines inside that range naming a path in backticks are kept."""
+    none; only lines inside that range naming a path in backticks are kept. A "## " line inside a
+    fenced code block starts or ends nothing."""
     started = False
     block = []
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    flags = sections.fence_flags(lines)
+    for i, line in enumerate(lines):
         if not started:
-            if line.startswith("## Affected Files"):
+            if line.startswith("## Affected Files") and not flags[i]:
                 started = True
                 block.append(line)
             continue
         block.append(line)
-        if line.startswith("## "):
+        if line.startswith("## ") and not flags[i]:
             break
     files = []
     for line in block:
