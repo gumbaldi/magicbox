@@ -122,6 +122,7 @@ Printed after implementation, before the closing `bin/cfq phase commit` (green) 
 PHASE 02 DONE
 ✅ Implemented     <one clause: what was built>
 ✅ Verification    <command, and its result>
+⚠️ Check Skipped   <check> — <reason, one line>
 ⚠️ Deviation       <one line per deviation>
 ⚠️ Observation     <one line per observation>
 ```
@@ -131,6 +132,11 @@ happened. `Deviation` repeats, verbatim, whatever goes into that phase's `report
 `deviations` entry: one source, two renderings, never worded differently for the two audiences. No
 deviations → the `Deviation` line is omitted entirely, not printed empty. `Observation` repeats the
 phase object's `observations` verbatim and is omitted entirely when the list is empty.
+
+`Check Skipped` is printed once per planned check that was not run, only when there is one. In
+orchestrator mode its lines come from the verdict's `statusLines`; in classic mode the session
+writes the line itself, after one real attempt to run the check. A skipped check never asks and
+never stops the batch.
 
 What the phase cost is not part of this model-written block — it follows as the script-rendered
 `Cost` status line, after `Commit` in classic mode and from `bin/cfq worker verdict` in
@@ -188,7 +194,7 @@ through the existing parking question (`plan/<YYYY-MM-DD>-<slug>.md`), unchanged
 A gate, not a status line — checked after a phase goes green, before auto-advancing to the next
 open phase in the same session. Exactly three triggers, nothing else:
 
-- (a) verification came back red, or was not run
+- (a) verification came back red
 - (b) a change the plan specifies was deliberately left out
 - (c) a new dependency or a new script was introduced that the plan does not name
 
@@ -197,8 +203,10 @@ Any of the three firing → do not auto-advance; state which trigger fired and a
 None firing → continue, no question.
 Everything that is not one of the three is a note in the report, never a stop — do not add a fourth
 trigger by interpretation.
-In orchestrator mode "(a) not run" arrives as the verdict trigger `skippedCheck` (a `checks` entry
-the worker reported as `skipped`) and red as status `red`; no fourth trigger is added.
+A planned check that was not run is no trigger. In orchestrator mode the verdict lists it as
+`skippedChecks`; in classic mode the session lists it itself. Both show one `⚠️ Check Skipped` line
+in the phase summary and go on. Red arrives in orchestrator mode as status `red`; no fourth trigger
+is added.
 
 ## Skipping a Phase
 

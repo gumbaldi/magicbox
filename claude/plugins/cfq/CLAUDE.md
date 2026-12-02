@@ -23,7 +23,7 @@ phase 04; `cfq_guard.py` (new) added as batch `019` phase 06; `cfq_portal.py` (n
 CLI-less `cfq_lib/markdown.py`, split out of `cfq_report.py`) added as batch `040` phase 01;
 the CLI-less `cfq_lib/flags.py` and `cfq_telemetry.py`'s `settle` verb added as batch `050`; the
 CLI-less `cfq_lib/phase_state.py` and `cfq_phase.py`'s `skip`/`unskip` verbs added as batch `051`;
-`cfq_tester.py` (new) added as batch `070`) —
+`cfq_tester.py` (new) added as batch `070`; `cfq_flag.py` (new) added as batch `074`) —
 `bin/cfq` itself stays shell by
 design, see Commands — three Markdown command aliases (`commands/`: `cfq`, `pfq`, `ifq`), and `evals/`, on-demand behavioural cases for the skill prose. No build step, no package
 manager; `bin/cfq doctor check` reports the host's dependency inventory (`bash`, `git` required,
@@ -83,7 +83,10 @@ to skills and references. `scripts/cfq_lib/` is the one exception — shared Pyt
 no noun of its own, imported by `cfq_*.py` implementations (`cfq_lib/paths.py` holds the canonical
 path helpers; `cfq_lib/proc.py` holds the shared `bin/cfq`/`git` subprocess helpers and `default_branch()`, the
 one default-branch resolution every script uses; `cfq_lib/text.py`
-holds the shared terminal-rendering helpers — padding, wrapping, aligned columns, icon lookup).
+holds the shared terminal-rendering helpers — padding, wrapping, aligned columns, icon lookup;
+`cfq_lib/sections.py` holds the fence-aware `## ` splitting for plans, batch contexts and entries,
+so a `## ` line inside a code fence never starts a section; `cfq_lib/left_out.py` holds the markers
+of a left-out `CLAUDE.md` edit that a worker records as a deviation).
 One further exception stays a direct filename call, commented at its call site:
 - **Inner-loop calls** (`cfq_batch_id.py`'s per-pair rename and per-orphan reserve,
   `cfq_scan.py`'s per-repo registry-add and per-repo settings-get): a dispatcher exec resolves
@@ -170,10 +173,11 @@ carries `baseCommit`, the commit a pre-existing failure is proven against)
 and `.worker-report.json` (written by `cfq worker report`, under `strictWorkerReport` or a deferred commit,
 read by `cfq worker verdict --from-file`, which removes it unless the phase still waits for the tester), plus,
 while `testerModel` is not `off`, `.worker-commit.json` (written by `cfq worker report --message-file`,
-consumed by `cfq worker commit`), `.tester-brief.json`, `.tester-report.json` and `.tester-state.json`
-(copied into the ledger entry as `tester`) may sit in a batch directory next to `status.json`. `cfq worker verdict` parks the report's `outOfScope`
-findings as `plan/` entries and raises the `skippedCheck` trigger for a planned check the report lists
-as not run. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
+consumed by `cfq worker commit`; called again for a phase that is already `done` with a commit sha in the ledger, or after a `phase commit` that printed nothing in that state, `cfq worker commit` rebuilds its result from `status.json` and the ledger (`recovered: true`) instead of failing), `.tester-brief.json`, `.tester-report.json` and `.tester-state.json`
+(copied into the ledger entry as `tester`; it also holds `rejectedReports`, the count of tester reports
+rejected for missing coverage) may sit in a batch directory next to `status.json`. The tester briefing carries `exempt`, `exemptChecks`
+and `leftOut`, which name the steps and checks exempt because a `CLAUDE.md` edit was left out on purpose. `cfq worker verdict` parks the report's `outOfScope`
+findings as `plan/` entries (a finding that an entry in `plan/` or `plan/done/` already holds is skipped) and lists a planned check the report names as not run in `skippedChecks` and as one `Check Skipped` status line each; it raises no trigger and asks nothing; for a deferred phase it returns `askBeforeCommit` instead, so the question comes before `cfq worker commit`. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
 session and per phase) and `.maintenance` (the maintenance-run marker) stay at the queue root, not
 inside any of the three subdirectories — `.lock` is held by the currently running
 `implement-for-queue` session, liveness derived from the holder's transcript mtime. Apart from phase
@@ -387,17 +391,28 @@ total it writes; `merged` comes from Git: whether the batch's branch, or its las
 from the default branch, two Git calls per `sync`. The Markdown subset renderer (`cfq_lib/markdown.py`: headings, lists nested
 up to three levels that stay open across blank lines, `<ol start="N">` for an ordered list that
 does not start at 1, paragraphs, fenced code blocks (also inside list items) and indented code
-blocks, block quotes, pipe tables, `---` rules, `check:` lines,
+blocks, block quotes, pipe tables (quotes and tables also inside list items), `---` rules, `check:` lines,
 `**bold**`/`*emphasis*`/`` `code` ``; no links) produces the `…Html` fields,
 the only values the viewer inserts as HTML — every other value reaches the DOM through
 `textContent`. It is used by `cfq_portal.py` alone; `cfq_report.py`'s old Overview renderer was
 deleted as dead code (batch 047 phase 03). Each phase payload carries its plan file split into parts
 as `plan` (`summaryHtml`, `model`, `dependenciesHtml`, `files`, `sections`; `null` without a phase
-file) next to the whole-file `planHtml`, which the viewer renders for data that has no `plan`.
+file) next to the whole-file `planHtml`, which the viewer renders for data that has no `plan`. Every
+batch payload and the queue payload carry `cli` (`{bin, repo}`: the absolute `bin/cfq` path and the
+repo root, from which the viewer builds the command it copies), and a batch payload carries `acks`,
+the acknowledgements stored in the batch's `report.json` by `cfq flag ack`; `sync()` applies them
+with `cfq_lib/flags.py`'s `apply_acks()`, and `repo_counts()` adds `attention.top` (the first
+problems, for the badge tooltip).
 
 `cfq_lib/flags.py` derives the portal's flags (`warn`/`info`, thresholds as module constants, not
 settings) and the per-size baselines and calibration points in `queue.js` as pure functions over the
-batch payloads; `sync()` reads a batch outside the `--batch` filter back from its data file and only
+batch payloads. Every flag carries `detail` (the cause line, `""` when the data has none) and
+`attempt` (the phase attempt number or `null`); `ACKABLE_CODES` lists the codes a user may
+acknowledge (`red-attempt`, `question`, `reopened`, `no-commit`, `no-telemetry`,
+`undeclared-files`, `checks-skipped`, `finish-errors`, `lang-issues` — never `security-new`),
+`apply_acks()` marks a flag whose fingerprint `(code, phase, text, detail, attempt)` matches an
+acknowledgement with `acked = {at, note}`, and `acked_items()` lists those flags. An acknowledged
+flag is excluded from the attention list, every count, the badges and the Flags column. `sync()` reads a batch outside the `--batch` filter back from its data file and only
 recomputes its `flags`, unless a file in its batch directory is newer than that data file
 (`batch_newer_than()`, stat only) — then it is rebuilt, so hand edits show up. Every batch,
 written or not, is part of the `reportDir` mirror.
@@ -455,7 +470,8 @@ With `reportDir` set, `sync()` additionally mirrors every data file into
 `<reportDir>/<repo-basename>[-<hash>]/data/…`, writes `<reportDir>/data/repos.js` (the list of
 mirrored repos) and installs one global viewer shell at `reportDir` itself (batch 040 phase 03);
 every batch-affecting `bin/cfq` mutation (`park`, `phase` `record`/`commit`/`reopen`, `lock
-acquire`, `finish`, `batch ready`, `trash put`/`restore`, `note`'s mutating verbs, `dash render`)
+acquire`, `finish`, `batch ready`, `trash put`/`restore`, `note`'s mutating verbs, `flag
+ack`/`unack` (`cfq_flag.py`), `dash render`)
 fires `cfq_lib/portal_hook.py`'s `sync()` as a side effect after its own mutation succeeds — first
 `telemetry settle`, then the portal sync, the latter gated on `htmlReport` and neither touching
 the triggering verb's own exit code or stdout. The portal is the only HTML cfq produces; on demand,
@@ -482,6 +498,9 @@ the triggering verb's own exit code or stdout. The portal is the only HTML cfq p
   `claude/plugins/cfq/references/output-format.md`, read by `implement-for-queue`,
   `plan-for-queue` and `code-for-queue`. A new skill points at the reference
   file rather than copying the block. `AskUserQuestion`, briefings, and data tables are exempt and stay prose.
+- **A dialog question stays within `dialogLines` lines.** One decision per question; a list is cut
+  into several questions, never shortened. The rule lives in `references/interaction-policy.md`'s
+  **Dialog Size**, and `tests/test_reference_paths.py`'s `check_dialog_size` enforces its presence.
 - **16,000-character budget per `SKILL.md`, counted on the text as loaded** (each
   `${CLAUDE_PLUGIN_ROOT}` counted at its expanded installed-path length). Every session pays for a
   skill's size before anything happens, and Claude Code re-attaches only the first 5,000 tokens of

@@ -85,20 +85,12 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
 - `ASK` → resolve what can be resolved from `.batch-context.md`, the phase file and settings;
   relay only what genuinely can't be resolved as one `AskUserQuestion`. This covers both the
   self-reported `triggers` (`omitted`/`dependency`) and a `status: "question"` report — `verdict`
-  already tells them apart, the orchestrator doesn't re-classify. The trigger `skippedCheck`
-  (a planned check the worker reported as `skipped`) is relayed as one `AskUserQuestion` whose
-  question text lists the result's `skippedChecks`, each with its check, `attempted` and
-  `reason`, and whose options are: accept as skipped · run it now · stop the batch. "Run it now"
-  resumes the same worker through section 4.
+  already tells them apart, the orchestrator doesn't re-classify. A planned check the worker
+  reported as `skipped` is no trigger and no question: the verdict lists it in `skippedChecks` and
+  as one `Check Skipped` line in `statusLines`, printed with the others, and the phase goes on.
   A deviation starting `CLAUDE.md edit left out:` is not resolved this way; it follows
   **Left-out `CLAUDE.md` edit** below, before any other question of the same report. A skipped check
   whose `reason` starts `depends on the left-out CLAUDE.md edit` is part of that path.
-- `MALFORMED_REPORT` whose detail names a missing `attempted` / `reason` → resume the same worker
-  once with that detail (section 4). A second such rejection (a resume that ends in it again or
-  without a stored report counts as one) → ask the `skippedCheck` question (accept as skipped ·
-  run it now · stop the batch) from the returned report, or from the rejection's detail when the
-  resumed worker returned none. A phase that is already committed never goes to the classic
-  fallback.
 - `ESCALATE` → the worker judged the phase harder than planned. If the brief call's
   `escalation.next` is `null`, or this phase was already escalated once in this session, handle
   it exactly as `ASK`, with the worker's `handover.remaining` as the question. Otherwise write
@@ -119,7 +111,7 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
 2. Spawn one `cfq:cfq-phase-tester` sub-agent with the call's `prompt` as its prompt, `model` as its
    model and `effort` as its effort.
 3. When it returns, run `bin/cfq tester verdict "<batch-dir>"`, print its `statusLines` and follow
-   its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6), `RETRY` (7) or `ASK` (8).
+   its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6) or `RETRY` (7).
 4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` (`Commit` and `Cost`) are
    printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
    `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
@@ -131,9 +123,9 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
    "remaining": <findings joined>, "filesTouched": report.filesTouched}`, `report` being the last
    `TEST` result's. With `escalation.next` `null`, this becomes an `ASK` with the findings as the
    question.
-7. `RETRY` → from step 1 again.
-8. `ASK` → one `AskUserQuestion` with the returned `question` and two options: **Commit without a
-   check** (`worker commit`, as in step 4) · **Stop the batch** (`POSTCHECKS`).
+7. `RETRY` → from step 1 again. A `COMMIT` that follows two tester failures carries a `Tester`
+   warning line (`unavailable twice · committing unchecked`); it is committed like any other
+   `COMMIT`, with no question.
 
 ## 4. Resuming after an answer
 
@@ -160,7 +152,8 @@ make. Only the user approves it: it is never resolved from `.batch-context.md`, 
 settings, and the worker is never resumed for it, because an approval relayed through an agent
 message does not authorize the edit.
 
-Ask one `AskUserQuestion` for all such deviations of the report, framed per
+Ask one `AskUserQuestion` call with one question per such deviation of the report
+(**Dialog Size** in `interaction-policy.md`: at most 4 per call, more in further calls), each framed per
 `<plugin-root>/references/interaction-policy.md`'s **Decision Question Context**: the question
 text names the phase, each file, where the text goes and the new text in full (a long text goes
 into the option's `preview`). Options: **Apply it** · **Leave it out**.
@@ -176,7 +169,7 @@ into the option's `preview`). Options: **Apply it** · **Leave it out**.
 - **Leave it out** → nothing changes, the deviation stays in the ledger and the batch continues. A
   check skipped for this reason needs no further question.
 
-A report with other triggers or other skipped checks gets their question from section 3 afterwards.
+Other triggers of the report get their question from section 3 afterwards; skipped checks never do.
 
 ## 5. Phase summary and batch end
 

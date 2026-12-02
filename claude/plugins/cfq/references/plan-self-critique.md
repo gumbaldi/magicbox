@@ -74,7 +74,7 @@ phase entirely**, and **removing a capability the user asked for by name during 
 Both change *what* the batch delivers; everything else only changes *how* it is split, which is
 the planner's call.
 
-Batch several question-worthy findings into one call rather than asking serially.
+Several question-worthy findings go into one call, one question each, within **Dialog Size**'s budget (`interaction-policy.md`).
 
 Every correction made without asking is named in the **Self-Critique of the Phase Cut** status line — what was changed and
 why — so a silent fix is still a visible fix. A correction that cannot be stated in one clause is a
@@ -103,8 +103,9 @@ Self-Critique
   batch                    03 aside, 01→02→04 compose cleanly, no ordering issue left
 ```
 
-→ one question: "Phase 03 doesn't serve this batch's goal (see above) — drop it, narrow it to just
-the audit-log table view, or leave it as is?"
+→ one question: "Phase 03 (audit-log dashboard) does not serve this batch's goal "make writes
+auditable": it was picked from an option list, not derived from the goal. Drop it, narrow it to
+just the audit-log table view, or leave it as is?"
 
 ## The Post-Write Audit
 

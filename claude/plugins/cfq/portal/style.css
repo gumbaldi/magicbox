@@ -500,10 +500,21 @@ table.data.repos tbody tr{cursor:pointer}
 .edit-hint{font-size:.76rem}
 
 /* ---- cross-repo index: one row per repo ------------------------------------------------------- */
-.repo-row{grid-template-columns:minmax(0,1.2fr) minmax(0,1.6fr) auto minmax(8rem,auto)}
+.repo-row,.repo-head{grid-template-columns:minmax(11rem,1.6fr) repeat(5,4.2rem) minmax(8rem,auto) minmax(7.5rem,auto)}
+.repo-head{display:grid;gap:.6rem;padding:.3rem .9rem;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--fg-3);border-bottom:1px solid var(--line)}
+.repo-head span:nth-child(n+2):nth-child(-n+6){text-align:right}
+.repo-row .n{text-align:right}
+.repo-row .repo-now{grid-column:1 / -1}
+.repo-pills a.pill{text-decoration:none}
 .repo-row .repo .sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repo-now{display:flex;align-items:center;gap:.6rem;min-width:0}
 .repo-now .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repo-pills{display:flex;gap:.4rem;justify-content:flex-end;min-width:0}
 .repo-meta{display:grid;gap:.1rem;justify-items:end;font-size:.8rem;text-align:right}
-@media (max-width:45rem){.repo-row{grid-template-columns:minmax(0,1fr)}.repo-pills,.repo-meta{justify-content:flex-start;justify-items:start;text-align:left}}
+@media (max-width:45rem){.repo-head{display:none}.repo-row{grid-template-columns:minmax(0,1fr)}.repo-pills,.repo-meta{justify-content:flex-start;justify-items:start;text-align:left}}
+.attn-actions{margin-top:.3rem}
+details.acked{margin-top:.5rem;color:var(--fg-2)}
+details.acked summary{cursor:pointer;font-size:.8rem}
+.acked-item{opacity:.85}
+.flag-acked{color:var(--fg-faint);background:var(--surface-2)}
+.batch-acked{margin:.2rem 0;padding-left:1.2rem;color:var(--fg-2)}

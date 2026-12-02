@@ -1,3 +1,107 @@
+- batchNumber: 75
+  batch: 075-2026-12-02-ifq-no-questions-about-skipped-checks
+  branch: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks
+  base: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
+  started: 2026-12-02
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-verdict-reports-skipped-checks-without-asking"
+      status: "green"
+      summary: "verdict and worker commit list skipped checks as Check Skipped warning lines with no trigger; missing attempted/reason shown as not stated"
+    - phase: "02-tester-outage-commits-without-asking"
+      status: "green"
+      summary: "cmd_verdict returns COMMIT with a warn Tester line after the second tester failure instead of ASK with a question; the test for it now expects COMMIT; docstring sentence updated"
+    - phase: "03-worker-commit-recovers-a-lost-result"
+      status: "green"
+      summary: "recovered_commit() in cfq_worker.py rebuilds the phase commit result from status.json and the ledger sha; cmd_commit uses it up front and after an empty phase commit output; three tests added"
+    - phase: "04-orchestrator-and-classic-stop-asking-about-checks"
+      status: "green"
+      summary: "orchestrator.md, ifq-phase.md and ifq-classic.md no longer ask about skipped checks, missing evidence or a twice-failed tester; Check Skipped line documented in the Phase Summary"
+    - phase: "05-worker-and-tester-rules-run-every-check"
+      status: "green"
+      summary: "Worker Report rule (every check listed once, no skip for being covered, Check Skipped warning line), tester single-spec re-run with flaky: marker plus Rules bullet, and the live/browser-spec exception in phase-quality rule 4"
+    - phase: "06-document-the-rule-and-release"
+      status: "green"
+      summary: "Documented the Check Skipped warning line, tester re-run/unchecked commit and worker commit recovery in README, CLAUDE.md, configuration.md and design-notes.md; bumped plugin version 0.55.0 to 0.56.0"
+- batchNumber: 74
+  batch: 074-2026-12-02-report-overview-counts-badges-and-acknowledge
+  branch: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
+  base: cfq/073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
+  started: 2026-12-02
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-flag-causes-and-checks-row"
+      status: "green"
+      summary: "flags gain detail and attempt, attention items carry detail, the viewer shows the cause line and a Checks row on the Result tab"
+    - phase: "02-acknowledge-backend"
+      status: "green"
+      summary: "cfq flag ack/unack/list, acks in report.json, apply_acks/acked_items/ACKABLE_CODES in flags.py, cli/acks/acked/ackable/attention.top in the portal data"
+    - phase: "03-repo-list-counts-and-badge-labels"
+      status: "green"
+      summary: "Repo list gets In progress/Planned/Done/Todos/Inbox columns with a header row, the running batch as a spanning line, problem badges linking to the repo overview with a tooltip of the top problems, and flagBadges labels 'N problems'/'N notes'"
+    - phase: "04-acknowledge-in-the-viewer"
+      status: "green"
+      summary: "Acknowledge/Undo copy buttons, cliCommand and exported copyButton in core.js, acknowledged-aware flagBadges, details.acked on the overview, batch-acked list on the batch page, styles and tests"
+    - phase: "05-document-and-release"
+      status: "green"
+      summary: "Documented flag ack/unack/list, acknowledged warnings, repo list counts, badge labels, cause lines and the Checks row in README, usage guide, plugin CLAUDE.md and design notes; plugin version raised 0.54.0 to 0.55.0"
+- batchNumber: 73
+  batch: 073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
+  branch: cfq/073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
+  base: cfq/072-2026-12-01-split-long-dialog-questions
+  started: 2026-12-02
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-skip-repeated-out-of-scope-findings"
+      status: "green"
+      summary: "already_parked() in cfq_worker.py skips a finding whose body a plan/ or plan/done/ entry already starts with; four tests added"
+    - phase: "02-ask-skipped-check-before-the-deferred-commit"
+      status: "green"
+      summary: "TEST verdict carries askBeforeCommit, worker commit no longer raises skippedCheck, left_out.py constants, orchestrator step 0 and worker resume rules"
+    - phase: "03-tester-brief-exempts-left-out-edits"
+      status: "green"
+      summary: "tester brief reads the worker report and exempts steps and checks that depend on a left-out CLAUDE.md edit (exempt, exemptChecks, leftOut), plus left_out.parse_deviation and the tester definition bullet"
+    - phase: "04-tester-report-coverage-check"
+      status: "green"
+      summary: "tester report rejects reports that do not cover the briefed steps/checks (testerStrictReport switch, rejectedReports counter), with setting, docs, agent text and tests"
+    - phase: "05-report-summary-models-from-layers"
+      status: "green"
+      summary: "report summary now also collects models and efforts from every layer of each phase record and the planning record"
+    - phase: "06-markdown-blocks-in-list-items"
+      status: "green"
+      summary: "md_min renders an indented table or block quote after a blank line inside a list item as a table or quote in that item; table code extracted into _table_rows/_table_html"
+    - phase: "07-fence-aware-sections-display"
+      status: "green"
+      summary: "Added cfq_lib/sections.py (fence_flags, h2_matches) and switched phase_plan(), closed_text() and read_batch_context() to it; removed PLAN_SECTION_RE and _MD_SECTION_RE"
+    - phase: "08-fence-aware-sections-validation"
+      status: "green"
+      summary: "cfq_brief (parse_phase_body, _section_lines), cfq_lint (has_heading, extract_section, extract_files_section) and cfq_queue_overlap (extract_affected_files) ignore '## ' lines inside fenced code blocks via sections.fence_flags()"
+    - phase: "09-model-pool-audit-and-readme-docs"
+      status: "green"
+      summary: "Model-pool sentences now name workerModels, the audit section covers the proof-reader, and the README output sample matches the scripts"
+    - phase: "10-docs-and-release-0-54-0"
+      status: "green"
+      summary: "Design-notes entries for the batch rationale, plugin CLAUDE.md and README descriptions of the new pieces, and plugin version 0.54.0"
+- batchNumber: 72
+  batch: 072-2026-12-01-split-long-dialog-questions
+  branch: cfq/072-2026-12-01-split-long-dialog-questions
+  base: cfq/071-2026-12-01-readable-plans-and-report-layout
+  started: 2026-12-01
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-dialog-lines-setting"
+      status: "green"
+      summary: "dialogLines int setting (default 15, min -1, env CFQ_DIALOG_LINES, group planning) added to the schema and to planningPolicy and policy of both preflights, with tests and configuration docs"
+    - phase: "02-dialog-size-rule-pfq"
+      status: "green"
+      summary: "Dialog Size rule and Closing Question Layout in interaction-policy.md, pointers in pfq SKILL.md, plan-inbox, plan-self-critique and grilling, plus check_dialog_size and test_dialog_size"
+    - phase: "03-dialog-size-rule-ifq-and-release"
+      status: "green"
+      summary: "ifq list questions (skippedCheck, left-out CLAUDE.md edit) split per entry under Dialog Size, test extended for orchestrator.md, design note, README section, CLAUDE.md convention, version 0.53.0"
 - batchNumber: 71
   batch: 071-2026-12-01-readable-plans-and-report-layout
   branch: cfq/071-2026-12-01-readable-plans-and-report-layout

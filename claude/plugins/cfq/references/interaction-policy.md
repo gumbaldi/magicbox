@@ -3,6 +3,15 @@
 Shared rules for `pfq` and `ifq` sessions on gating against harness state and on when
 `AskUserQuestion` is (and isn't) the right move. Plugin-level because both skills need it.
 
+## Contents
+
+- Plan-Mode Gate
+- No Waiting Questions
+- Challenge Duty
+- Active Interview Duty
+- Decision Question Context
+- Dialog Size
+
 ## Plan-Mode Gate
 
 If a "Plan mode is active" system-reminder is present in context, call `ExitPlanMode`
@@ -60,9 +69,8 @@ every decision made autonomously
 during the session that involved a real trade-off — not a forced choice, but one where a
 different, reasonable reading would produce materially different files or behavior (e.g.
 hardcoding a value vs. adding a configurable setting, choosing a data shape, picking a default).
-Surface at least those in one batched `AskUserQuestion` before writing anything; the list of
-autonomous decisions and the list of inbox entries the plan covers ("covered" and "possibly
-covered", `plan-inbox.md`'s **Entries Covered by the Plan**) go into that question's text. Silently deciding
+Surface at least those before writing anything, laid out per **Dialog Size**'s **Closing Question
+Layout**: every decision and every covered inbox entry is its own question. Silently deciding
 them and only asking "anything else?" afterward does not satisfy **Closing Question** — this section exists
 specifically to prevent that.
 
@@ -80,7 +88,7 @@ language, in user-visible terms (what the user sees or does), not code identifie
 - **What it is about and the problem** — the feature or step, what happens today, what goes wrong
   or why a decision is needed: in the `question` text.
 - **Options** — each option's concrete effect for the user and its downside: in that option's
-  `description`. A list that is to be confirmed goes in the `question` text or a `preview`.
+  `description`. A list that is to be confirmed goes in the `question` text or a `preview`, within **Dialog Size**'s budget.
 - **Recommendation** — marked in the first option's `label` (`(Recommended)`) and named with `➡️`
   in the `question` text.
 
@@ -90,3 +98,48 @@ instead of it.
 
 **Exempt:** `pfq`'s start block questions (**Start Block**), and pure confirmations whose options
 are proceed/cancel (e.g. "delete this batch?").
+
+## Dialog Size
+
+The dialog cuts off a question text that is too long, and text printed before the call cannot be
+read while the dialog is open. Measured on the user's client: a question text of 30 short lines
+showed in full, a text printed before the call did not show at all. So everything a decision
+needs goes into its own question, and no question may be longer than the budget.
+
+The budget is `planningPolicy.dialogLines` (`pfq`) or `policy.dialogLines` (`ifq`), default 15:
+the screen lines one question needs, its text plus its longest option description, a wrapped
+line counting once per screen line. A value below 1 switches this section off.
+
+- **One decision per question.** A question holds one decision: its situation, the problem and
+  the recommendation (`➡️`). Several decisions are several questions of one call, at most 4 per
+  call; more go into further calls, a question another answer depends on last.
+- **A list is cut into questions, never shortened.** Every item of a list the user has to
+  judge (decisions the planner made, inbox entries, findings, skipped checks) stays in full.
+  Items that do not fit the budget move to the next question. "and N more", "…" and "see above"
+  never appear in a question.
+- **Picking from a list is a `multiSelect` question** with at most 4 options. The question says
+  whether a selection means "keep" or "do".
+- **A decision that cannot be split** and still exceeds the budget keeps one question; trim its
+  prose, never an option or a list item. A preview falls under the same budget.
+- The start block's questions and plain proceed/cancel confirmations are exempt, as in
+  **Decision Question Context**.
+
+### Closing Question Layout
+
+The `pfq` closing question is these questions, in this order, split into calls by the rules
+above:
+
+1. One question per decision the planner made autonomously with a real trade-off: what was
+   decided, why, and what the main alternative would change. The first option keeps the
+   decision (`(Recommended)`), the second names the alternative; "Other" takes anything else.
+2. Inbox entries the plan covers: one `multiSelect` question per 4 entries. The label is the
+   entry's title, the description its date and subject. A selection means "keep this entry
+   open"; entries not selected move to `plan/done/` when the batch is parked.
+3. Inbox entries that may be covered: the same, but a selection means "close this entry with
+   the batch".
+4. The last question: whether anything else is open or misunderstood. Its text carries a short
+   outline of what will be planned, one line per planned task as far as known. Options:
+   "Nothing else, write the plans" and "Something is open".
+
+No decision and no entry means only question 4. An answer that changes a decision is asked
+again in a new call before anything is written.

@@ -37,6 +37,9 @@ Each round:
    dig in instead of deciding. The built-in "Other" entry covers free-text answers.
 4. Any question answered with the follow-up option: answer it, then re-ask that single decision in
    the next round. The other answers from the round stand.
+5. Each question, text plus longest option description, fits `interaction-policy.md`'s
+   **Dialog Size** budget. A decision with a longer situation is split into prerequisite questions of
+   earlier rounds; a preview has the same budget.
 
 Where a concrete artifact makes a decision clearer — a layout, a config shape, two competing code
 snippets — attach a `preview` to that option. Previews are single-select only and render as

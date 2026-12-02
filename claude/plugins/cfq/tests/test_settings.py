@@ -197,6 +197,7 @@ class SettingsTest(CfqTestCase):
             "implModels": "sonnet,haiku",
             "orchestratorMode": "true",
             "strictWorkerReport": "true",
+            "testerStrictReport": "true",
             "baseBranchStrategy": "chainTip",
             "orchestratorModels": "sonnet",
             "planExploreModel": "haiku",
@@ -360,6 +361,20 @@ class SettingsTest(CfqTestCase):
         proc = self.run_cfq("settings", "set", "strictWorkerReport", "yes", home=self.home)
         self.assertNotEqual(proc.returncode, 0)
 
+    # 5g3. testerStrictReport: default true, repo round-trip, env, bool validation
+    def test_05g3_tester_strict_report(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "testerStrictReport").stdout.strip()
+        self.assertEqual(got, "true")
+        with tempfile.TemporaryDirectory() as fixture_s:
+            self.run_cfq("settings", "set", "--repo", fixture_s, "testerStrictReport", "false", home=self.home, check=True)
+            self.assertEqual(self.run_cfq(
+                "settings", "get", "--repo", fixture_s, "testerStrictReport", home=self.home).stdout.strip(), "false")
+            got = self.run_cfq("settings", "get", "testerStrictReport", home=self.home,
+                               env={"CFQ_TESTER_STRICT_REPORT": "0"}).stdout.strip()
+            self.assertEqual(got, "false")
+        proc = self.run_cfq("settings", "set", "testerStrictReport", "yes", home=self.home)
+        self.assertNotEqual(proc.returncode, 0)
+
     # 5i. batchReview / batchReviewFindings: default, every allowed value (global and repo),
     # rejection outside the enum, env override
     def test_05i_batch_review_settings(self):
@@ -446,6 +461,29 @@ class SettingsTest(CfqTestCase):
             )
         )
         self.assertEqual(listed["workerModels"], ["haiku", "sonnet"])
+
+    # 5l. dialogLines: int, default 15, below 1 switches the splitting off, env override
+    def test_05l_dialog_lines(self):
+        listed = self.json_out(self.run_cfq("settings", "list", home=self.home))
+        self.assertEqual(listed["dialogLines"], 15, msg=f"default dialogLines = {listed.get('dialogLines')!r}")
+        self.assertIsInstance(listed["dialogLines"], int)
+
+        for value in ("20", "-1", "0"):
+            with self.subTest(value=value):
+                self.run_cfq("settings", "set", "dialogLines", value, home=self.home, check=True)
+                got = self.run_cfq("settings", "get", "dialogLines", home=self.home).stdout.strip()
+                self.assertEqual(got, value, msg=f"set dialogLines {value} -> got '{got}'")
+
+        for value in ("-2", "abc"):
+            with self.subTest(rejected=value):
+                proc = self.run_cfq("settings", "set", "dialogLines", value, home=self.home)
+                self.assertNotEqual(proc.returncode, 0, msg=f"set dialogLines {value} should fail")
+
+        self.run_cfq("settings", "set", "dialogLines", "20", home=self.home, check=True)
+        got = self.run_cfq(
+            "settings", "get", "dialogLines", home=self.home, env={"CFQ_DIALOG_LINES": "7"}
+        ).stdout.strip()
+        self.assertEqual(got, "7", msg=f"env override dialogLines -> got '{got}'")
 
     # 5h. orchestratorModels: default, round-trip, env comma split, repo overrides global
     def test_05h_orchestrator_models(self):
@@ -1235,9 +1273,9 @@ class SettingsTest(CfqTestCase):
                 "workerModels", "workerEffort", "testerModel", "testerEffort",
                 "exploreEffort", "exploreEffortComplex",
             },
-            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead"},
+            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead", "dialogLines"},
             "implementation": {
-                "orchestratorMode", "strictWorkerReport", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
+                "orchestratorMode", "strictWorkerReport", "testerStrictReport", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
                 "implBlockedPlugins",
                 "phaseCommitCommand",
                 "batchReview", "batchReviewFindings", "requiredTools",

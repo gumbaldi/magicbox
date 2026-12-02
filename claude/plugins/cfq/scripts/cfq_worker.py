@@ -40,7 +40,9 @@ without a green report and its matching handover, and `TREE_CHANGED` when the in
 equals the stored `tree`. The ledger entry is the report without `commit`, plus `tester`, the
 object in `<batch-dir>/.tester-state.json` when that file parses. It prints the `phase commit`
 result with `verdict`: on `OK` also `triggers` and `report`, as `CONTINUE`/`ASK`, and the three
-handover files are removed; otherwise `STOP`, exit 1, the files kept.
+handover files are removed; otherwise `STOP`, exit 1, the files kept. A phase already
+`done` with a ledger commit sha, or a `phase commit` that printed nothing in that state, returns
+the result rebuilt from state with `recovered: true`.
 
 `verdict`'s report contract: `{"status": "green"|"red"|"question", "triggers": [...], "question":
 "..."}`; `"escalate"` (with a `handover` object) is the fourth status and returns `ESCALATE`.
@@ -59,12 +61,14 @@ the batch directory belongs to) `verdict` parks every `outOfScope` entry itself 
 note plan` and a malformed list fails `MALFORMED_REPORT`; with it off the list is ignored. A `green` report
 may also carry `checks`, a list of `{"check": ..., "status": "ran"|"skipped", "result": ...}`,
 one entry per command or live check the phase's `## Verification` names. A `skipped` entry also
-needs the non-empty strings `attempted` (the command that was tried, or the one that showed the
-environment cannot run it) and `reason` (the error, or why it is impossible). With
-`strictWorkerReport` on a malformed list or a `skipped` entry without both fails
-`MALFORMED_REPORT`, naming the check, before anything is parked, and every accepted `skipped` entry
-adds the trigger `skippedCheck` (so the verdict is `ASK`); the result's `skippedChecks` lists
-`{check, attempted, reason}` for each. A report without `checks` is accepted. The
+carries `attempted` (the command that was tried, or the one that showed the environment cannot run
+it) and `reason` (the error, or why it is impossible). With
+`strictWorkerReport` on a malformed list fails `MALFORMED_REPORT`, naming the check, before
+anything is parked. A `skipped` entry is listed in the result's `skippedChecks` as `{check,
+attempted, reason}` and as one `Check Skipped` warning line; it adds no trigger and fails nothing,
+and a missing `attempted` or `reason` is shown as `not stated`. A deferred phase's `TEST` result
+also carries `askBeforeCommit`, the entries not caused by a left-out CLAUDE.md edit. A report
+without `checks` is accepted. The
 `green` result carries `parkedPlanEntries` (the paths parked here, `[]` when none) and `commit`
 (the sha string or `null`).
 
@@ -86,7 +90,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import cfq_report  # noqa: E402
 from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
-from cfq_lib import errors, phase_state, render  # noqa: E402
+from cfq_lib import errors, left_out, phase_state, render, text  # noqa: E402
+from cfq_lib.paths import plan_dir  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -100,9 +105,8 @@ TESTER_STATE_FILE = ".tester-state.json"
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 GREEN_TRIGGERS = ("omitted", "dependency")
-# Derived by `verdict` from `checks`, never taken from the worker's own `triggers`.
-SKIPPED_CHECK_TRIGGER = "skippedCheck"
 CHECK_STATUSES = ("ran", "skipped")
+NOT_STATED = "not stated"
 VALID_STATUSES = ("green", "red", "question", "escalate")
 
 # Capability order, weakest first. Used only to find the next stronger entry among the allowed
@@ -217,28 +221,26 @@ def valid_checks(value):
     )
 
 
-def unproven_skip(checks):
-    """The name of the first `skipped` entry without a non-empty `attempted` and `reason` string,
-    `None` when every skip carries both."""
-    for e in checks:
-        if e["status"] == "skipped" and not all(
-            isinstance(e.get(k), str) and e[k].strip() for k in ("attempted", "reason")
-        ):
-            return e["check"]
-    return None
-
-
 def skipped_checks(value):
-    return [{k: e[k] for k in ("check", "attempted", "reason")}
+    """The `skipped` entries of `value` as `{check, attempted, reason}`; a missing or blank
+    `attempted`/`reason` is `NOT_STATED`."""
+    def field(e, k):
+        v = e.get(k)
+        return v.strip() if isinstance(v, str) and v.strip() else NOT_STATED
+    return [{"check": e["check"], "attempted": field(e, "attempted"), "reason": field(e, "reason")}
             for e in value if e["status"] == "skipped"]
 
 
-def green_triggers(report, skipped):
-    """The stop-rule triggers of a green report; `skipped` is its accepted skipped checks."""
-    triggers = [t for t in report.get("triggers") or [] if t in GREEN_TRIGGERS]
-    if skipped:
-        triggers.append(SKIPPED_CHECK_TRIGGER)
-    return triggers
+def skipped_check_lines(skipped):
+    """One `Check Skipped` warning status line per skipped check; none for `False` or `[]`."""
+    return [text.status_entry("Check Skipped", "warn", s["check"],
+                              sub=[f"attempted: {s['attempted']}", f"reason: {s['reason']}"])
+            for s in skipped or []]
+
+
+def green_triggers(report):
+    """The stop-rule triggers of a green report: the worker's own `omitted`/`dependency`."""
+    return [t for t in report.get("triggers") or [] if t in GREEN_TRIGGERS]
 
 
 def finding_slug(title):
@@ -246,17 +248,42 @@ def finding_slug(title):
     return re.sub(r"[^a-z0-9]+", "-", ascii_title).strip("-")[:60].strip("-") or "finding"
 
 
+def already_parked(repo_root, base_slug, body):
+    """True when a `plan/` or `plan/done/` entry for this slug (or its `-n` variant) starts with
+    `body`; an unreadable file is skipped."""
+    pattern = re.compile(r"^\d{4}-\d{2}-\d{2}-" + re.escape(base_slug[:50]))
+    for directory in (pathlib.Path(plan_dir(repo_root)), pathlib.Path(plan_dir(repo_root)) / "done"):
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            if path.suffix != ".md" or not pattern.match(path.name):
+                continue
+            try:
+                if path.read_text(encoding="utf-8").startswith(body):
+                    return True
+            except (OSError, UnicodeDecodeError):
+                continue
+    return False
+
+
 def park_out_of_scope(entries, batch_dir, phase):
     """One `note plan` call per finding; returns the printed paths. A slug that is taken gets `-2`,
-    `-3`, ... so two findings with the same title never collide."""
+    `-3`, ... so two findings with the same title never collide. A finding whose body an existing
+    `plan/` or `plan/done/` entry already starts with is not parked again."""
     batch_dir = pathlib.Path(batch_dir)
     root = repo_root_of(batch_dir)
     paths = []
+    pending = []
     for entry in entries:
         body = f"# {entry['title'].strip()}\n\n{entry['body'].strip()}\n"
         if "## Origin" not in body:
             body += f"\n## Origin\n\nBatch `{batch_dir.name}`, phase `{phase}`.\n"
         base = finding_slug(entry["title"])
+        # checked against the queue as it stands before this call, so two identical findings in
+        # one report still become two entries
+        if not already_parked(root, base, body):
+            pending.append((entry, base, body))
+    for entry, base, body in pending:
         for n in range(1, 50):
             slug = base if n == 1 else f"{base[:60 - len(str(n)) - 1].strip('-')}-{n}"
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as fh:
@@ -448,10 +475,6 @@ def validate_report(report, batch_dir):
         return False
     if checks is not None and not valid_checks(checks):
         errors.fail("MALFORMED_REPORT", detail="checks must be a list of {check, status ran|skipped, ...} entries")
-    unproven = unproven_skip(checks or [])
-    if unproven is not None:
-        errors.fail("MALFORMED_REPORT",
-                    detail=f"skipped check {unproven!r} needs non-empty attempted and reason strings")
     if out_of_scope is not None and not valid_out_of_scope(out_of_scope):
         errors.fail("MALFORMED_REPORT", detail="outOfScope must be a list of {title, body} non-empty strings")
     return True
@@ -514,6 +537,10 @@ def cmd_verdict(args):
     )
     if pending:
         result["verdict"] = "TEST"
+        result["askBeforeCommit"] = [
+            e for e in result.get("skippedChecks") or []
+            if not e["reason"].startswith(left_out.SKIP_REASON_PREFIX)
+        ]
         result["statusLines"] = []
     if args.from_file:
         result["report"] = report
@@ -562,11 +589,11 @@ def decide(report, batch_dir):
         commit = commit.get("sha")
     commit = commit if isinstance(commit, str) and commit else None
 
-    triggers = green_triggers(report, skipped)
+    triggers = green_triggers(report)
     verdict = "ASK" if triggers else "CONTINUE"
     return {
         "status": "OK", "verdict": verdict, "triggers": triggers, "question": None,
-        "statusLines": status_lines, "parkedPlanEntries": parked, "commit": commit,
+        "statusLines": status_lines + skipped_check_lines(skipped), "parkedPlanEntries": parked, "commit": commit,
         "skippedChecks": skipped,
     }
 
@@ -582,6 +609,35 @@ def read_handover(path):
     return data
 
 
+def recovered_commit(batch_dir, slug):
+    """The `phase commit` result rebuilt from state when `slug` is `done` and its newest ledger
+    entry carries a commit sha; None otherwise."""
+    try:
+        done = phase_state.load(batch_dir)["phases"].get(slug, {}).get("status") == "done"
+    except phase_state.PhaseStateError:
+        return None
+    if not done:
+        return None
+    try:
+        entries = json.loads((batch_dir / "report.json").read_text())["phases"]
+        sha = [e for e in entries if isinstance(e, dict) and e.get("phase") == slug][-1].get("commit")
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(sha, str) or not sha:
+        return None
+    repo = repo_root_of(batch_dir)
+    branch = proc_git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    pushed = proc_git(repo, "merge-base", "--is-ancestor", sha, "@{u}").returncode == 0
+    return {
+        "status": "OK", "sha": sha, "pushed": pushed, "branch": branch, "recovered": True,
+        "statusLines": [
+            text.status_entry("Commit", "done" if pushed else "warn",
+                              f"{branch} · {'pushed' if pushed else 'not pushed'} · recovered"),
+            cfq_report.phase_cost_line(str(batch_dir), slug),
+        ],
+    }
+
+
 def cmd_commit(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     report = read_handover(batch_dir / REPORT_FILE)
@@ -595,21 +651,26 @@ def cmd_commit(args):
     if current != stored:
         errors.fail("TREE_CHANGED", detail=f"staged tree {current} differs from the worker's {stored}")
 
-    phase_json = {k: v for k, v in report.items() if k != "commit"}
-    try:
-        phase_json["tester"] = json.loads((batch_dir / TESTER_STATE_FILE).read_text())
-    except (OSError, ValueError):
-        pass
-    with tempfile.TemporaryDirectory() as tmp:
-        phase_path = pathlib.Path(tmp) / "phase.json"
-        message_path = pathlib.Path(tmp) / "message.txt"
-        render.write_json(phase_path, phase_json)
-        message_path.write_text(message)
-        proc = cfq_run("phase", "commit", str(batch_dir), str(phase_path), str(message_path))
-    try:
-        result = json.loads(proc.stdout)
-    except ValueError:
-        errors.fail("COMMIT_FAILED", detail=f"phase commit printed no result: {proc.stderr.strip()}")
+    result = recovered_commit(batch_dir, report["phase"])
+    if result is None:
+        phase_json = {k: v for k, v in report.items() if k != "commit"}
+        try:
+            phase_json["tester"] = json.loads((batch_dir / TESTER_STATE_FILE).read_text())
+        except (OSError, ValueError):
+            pass
+        with tempfile.TemporaryDirectory() as tmp:
+            phase_path = pathlib.Path(tmp) / "phase.json"
+            message_path = pathlib.Path(tmp) / "message.txt"
+            render.write_json(phase_path, phase_json)
+            message_path.write_text(message)
+            proc = cfq_run("phase", "commit", str(batch_dir), str(phase_path), str(message_path))
+        try:
+            result = json.loads(proc.stdout)
+        except ValueError:
+            result = recovered_commit(batch_dir, report["phase"])
+            if result is None:
+                errors.fail("COMMIT_FAILED", detail=(
+                    f"phase commit printed no result (exit {proc.returncode}): {proc.stderr.strip()}"))
     if result.get("status") != "OK":
         print(render.dump_json({**result, "verdict": "STOP"}))
         sys.exit(1)
@@ -617,10 +678,13 @@ def cmd_commit(args):
     for name in (REPORT_FILE, COMMIT_FILE, TESTER_STATE_FILE):
         (batch_dir / name).unlink(missing_ok=True)
     # `verdict` already parked `outOfScope`; only the triggers are derived again.
-    skipped = strict_worker_report(batch_dir) and skipped_checks(report.get("checks") or [])
-    triggers = green_triggers(report, skipped)
+    skipped = []
+    if strict_worker_report(batch_dir) and valid_checks(report.get("checks")):
+        skipped = skipped_checks(report["checks"])
+    triggers = green_triggers(report)
     print(render.dump_json({
-        **result, "verdict": "ASK" if triggers else "CONTINUE", "triggers": triggers,
+        **result, "statusLines": [*result.get("statusLines", []), *skipped_check_lines(skipped)],
+        "verdict": "ASK" if triggers else "CONTINUE", "triggers": triggers,
         "report": report,
     }))
 

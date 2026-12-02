@@ -97,6 +97,30 @@ def _is_table_sep(line, columns):
     return "|" in s and bool(_MD_TABLE_SEP_RE.match(s)) and len(_table_cells(s)) == columns
 
 
+def _table_rows(lines, start, columns):
+    """Read the body rows of a table from `lines[start:]` (up to the first blank or pipe-less
+    line), padded or cut to `columns` cells. Returns `(rows, next_index)`."""
+    rows = []
+    i = start
+    while i < len(lines) and lines[i].strip() and "|" in lines[i]:
+        cells = _table_cells(lines[i])[:columns]
+        rows.append(cells + [""] * (columns - len(cells)))
+        i += 1
+    return rows, i
+
+
+def _table_html(header, rows):
+    thead = "".join(f"<th>{md_inline(esc(c))}</th>" for c in header)
+    html = f"<table><thead><tr>{thead}</tr></thead>"
+    if rows:
+        trs = "".join(
+            "<tr>" + "".join(f"<td>{md_inline(esc(c))}</td>" for c in row) + "</tr>"
+            for row in rows
+        )
+        html += f"<tbody>{trs}</tbody>"
+    return html + "</table>"
+
+
 def _render_list(lst):
     tag = lst["kind"]
     start = lst.get("start", 1)
@@ -119,7 +143,8 @@ def md_min(text, keep_h1=False):
     A fence opens at any indent; an indented fence under an open list belongs to the innermost
     item, and each of its code lines loses at most the fence's own indent. A list stays open
     across blank lines: a following item continues it, an indented line starts a paragraph inside
-    the innermost item, and anything else at column 0 closes it. An ordered list that does not
+    the innermost item, an indented table or block quote after a blank line becomes a table or
+    quote inside that item, and anything else at column 0 closes it. An ordered list that does not
     start at 1 renders `<ol start="N">`.
 
     `keep_h1=False` (the default, used for a `.batch-context.md` section body, which never
@@ -274,7 +299,38 @@ def md_min(text, keep_h1=False):
                 if indent == 0:
                     close_list()
                 else:
-                    stack[-1]["items"][-1]["text"] += f"<p>{md_inline(esc(body.strip()))}</p>"
+                    item = stack[-1]["items"][-1]
+                    m = _MD_QUOTE_RE.match(body)
+                    if m:
+                        # a quote after a blank line stays inside the item
+                        paras, cur = [], []
+                        qline = body
+                        while True:
+                            text = _MD_QUOTE_RE.match(qline).group(1).strip()
+                            if text:
+                                cur.append(text)
+                            elif cur:  # an empty `>` line separates paragraphs
+                                paras.append(" ".join(cur))
+                                cur = []
+                            if i < len(lines) and _MD_QUOTE_RE.match(lines[i].strip()):
+                                qline = lines[i].strip()
+                                i += 1
+                            else:
+                                break
+                        if cur:
+                            paras.append(" ".join(cur))
+                        inner = "".join(f"<p>{md_inline(esc(p))}</p>" for p in paras)
+                        item["text"] += f"<blockquote>{inner}</blockquote>"
+                        item_para_open = False
+                        continue
+                    if "|" in body and i < len(lines):
+                        header = _table_cells(body)
+                        if _is_table_sep(lines[i], len(header)):
+                            rows, i = _table_rows(lines, i + 1, len(header))
+                            item["text"] += _table_html(header, rows)
+                            item_para_open = False
+                            continue
+                    item["text"] += f"<p>{md_inline(esc(body.strip()))}</p>"
                     item_para_open = True
                     continue
         if (indent >= 4 and after_blank and not stack and not para_lines
@@ -312,21 +368,8 @@ def md_min(text, keep_h1=False):
             header = _table_cells(body)
             if _is_table_sep(lines[i], len(header)):
                 end_blocks()
-                i += 1
-                rows = []
-                while i < len(lines) and lines[i].strip() and "|" in lines[i]:
-                    cells = _table_cells(lines[i])[:len(header)]
-                    rows.append(cells + [""] * (len(header) - len(cells)))
-                    i += 1
-                thead = "".join(f"<th>{md_inline(esc(c))}</th>" for c in header)
-                html = f"<table><thead><tr>{thead}</tr></thead>"
-                if rows:
-                    trs = "".join(
-                        "<tr>" + "".join(f"<td>{md_inline(esc(c))}</td>" for c in row) + "</tr>"
-                        for row in rows
-                    )
-                    html += f"<tbody>{trs}</tbody>"
-                parts.append(html + "</table>")
+                rows, i = _table_rows(lines, i + 1, len(header))
+                parts.append(_table_html(header, rows))
                 continue
         m = _MD_ITEM_RE.match(body)
         if m:

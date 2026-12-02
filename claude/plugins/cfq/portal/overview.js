@@ -528,17 +528,15 @@
       row.appendChild(C.el(doc, "span", null, "sev " + level));
       var body = C.el(doc, "div");
       var t = C.el(doc, "div", null, "t");
-      if (item.phase) {
-        t.appendChild(batchLink(doc, ctx, item.batch, numberOf(item.batch)));
-        var pa = C.el(doc, "a", " / " + numberOf(item.phase) + " · " + phaseTitle(item.phase));
-        pa.setAttribute("href", href(ctx, "batch/" + item.batch + "/phase/" + item.phase));
-        t.appendChild(pa);
-      } else {
-        var name = titles[item.batch] || String(item.batch || "").replace(/^\d+-\d{4}-\d{2}-\d{2}-/, "").replace(/-/g, " ");
-        t.appendChild(batchLink(doc, ctx, item.batch, numberOf(item.batch) + " · " + name));
-      }
+      fillTitle(doc, ctx, t, item, titles);
       body.appendChild(t);
       body.appendChild(C.el(doc, "div", item.text, "sub"));
+      if (item.detail) body.appendChild(C.el(doc, "div", item.detail, "sub faint detail"));
+      if (item.ackable && queue.cli) {
+        var actions = C.el(doc, "div", null, "attn-actions");
+        actions.appendChild(C.copyButton(doc, C.cliCommand(queue.cli, "ack", ackArgs(item)), "Acknowledge"));
+        body.appendChild(actions);
+      }
       row.appendChild(body);
       row.appendChild(C.el(doc, "span", ATTENTION_PILL[item.code] || item.code, "pill " + level));
       list.appendChild(row);
@@ -548,7 +546,56 @@
       if (item.code === "more") list.appendChild(C.el(doc, "p", item.text, "empty-line muted more"));
     });
     sec.appendChild(list);
+    renderAcked(doc, sec, ctx, queue, titles);
     root.appendChild(sec);
+  }
+
+  // The title of an attention row: the batch link, then the phase link or the batch title.
+  function fillTitle(doc, ctx, t, item, titles) {
+    var C = core();
+    if (item.phase) {
+      t.appendChild(batchLink(doc, ctx, item.batch, numberOf(item.batch)));
+      var pa = C.el(doc, "a", " / " + numberOf(item.phase) + " · " + phaseTitle(item.phase));
+      pa.setAttribute("href", href(ctx, "batch/" + item.batch + "/phase/" + item.phase));
+      t.appendChild(pa);
+    } else {
+      var name = titles[item.batch] || String(item.batch || "").replace(/^\d+-\d{4}-\d{2}-\d{2}-/, "").replace(/-/g, " ");
+      t.appendChild(batchLink(doc, ctx, item.batch, numberOf(item.batch) + " · " + name));
+    }
+  }
+
+  // The arguments that name one warning for `flag ack` / `flag unack`.
+  function ackArgs(item) {
+    var args = [item.batch, "--code", item.code];
+    if (item.phase) args.push("--phase", item.phase);
+    return args;
+  }
+
+  // The grey "N acknowledged" line under the list; nothing without acknowledged warnings.
+  function renderAcked(doc, sec, ctx, queue, titles) {
+    var C = core();
+    var acked = (queue && queue.acked) || [];
+    if (!acked.length) return;
+    var box = C.el(doc, "details", null, "acked");
+    box.appendChild(C.el(doc, "summary", acked.length + " acknowledged"));
+    acked.forEach(function (item) {
+      var row = C.el(doc, "div", null, "item acked-item");
+      var body = C.el(doc, "div");
+      var t = C.el(doc, "div", null, "t");
+      fillTitle(doc, ctx, t, item, titles);
+      body.appendChild(t);
+      body.appendChild(C.el(doc, "div", item.text, "sub"));
+      if (item.detail) body.appendChild(C.el(doc, "div", item.detail, "sub faint"));
+      body.appendChild(C.el(doc, "div", "acknowledged " + C.fmtDmy(item.at) + (item.note ? " · " + item.note : ""), "sub faint"));
+      if (queue.cli) {
+        var actions = C.el(doc, "div", null, "attn-actions");
+        actions.appendChild(C.copyButton(doc, C.cliCommand(queue.cli, "unack", ackArgs(item)), "Undo"));
+        body.appendChild(actions);
+      }
+      row.appendChild(body);
+      box.appendChild(row);
+    });
+    sec.appendChild(box);
   }
 
   // Models of a byModel map, the one with the most output first.

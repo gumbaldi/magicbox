@@ -120,10 +120,11 @@ never its code. The worker reads its briefing from a file in the batch directory
 (`.worker-brief.json`, written by `bin/cfq worker brief`); the orchestrator passes only the path.
 The report comes back the same way: the worker stores it as `.worker-report.json` with
 `bin/cfq worker report`, and the orchestrator reads it with `bin/cfq worker verdict --from-file`, so
-a resumed worker's report arrives too. A planned check the report lists as skipped needs
-`attempted` (what was tried) and `reason`, and the orchestrator asks you before it goes on; the batch
-report counts the planned and the skipped checks. Setting `strictWorkerReport` (default on) to
-`false` turns off the evidence rule and that question; with the tester off it also turns off the
+a resumed worker's report arrives too. A planned check the report lists as skipped is shown as a
+`Check Skipped` warning line in the phase summary with `attempted` and `reason` (`not stated` when the
+worker gave none); it never asks and never stops the batch. The worker must run every planned check,
+and the batch report counts the planned and the skipped checks. Setting `strictWorkerReport` (default
+on) to `false` turns off reading the `checks` list and parking out-of-scope findings; with the tester off it also turns off the
 stored report, and the returned message is then the only report.
 When a worker is not allowed to make a planned `CLAUDE.md` edit, it reports the exact text and the
 orchestrator asks you; on **Apply it** the orchestrator makes the edit itself and commits it
@@ -134,8 +135,12 @@ The worker stops at a staged tree, and the `cfq-phase-tester` agent re-runs the 
 matches every planned step against the diff. A pass lets the orchestrator commit the phase
 (`bin/cfq worker commit`). On a finding the same worker gets one fix round, then the phase goes to
 the next stronger worker model; where there is none, or the phase was already escalated, you are
-asked. A tester that fails twice (no usable report, or a changed staged tree) asks you too: commit
-without a check, or stop the batch. With `testerModel off` the worker commits its own phase, with
+asked. A tester that fails twice (no usable report, or a changed staged tree) does not ask: the phase is
+committed unchecked, with a `Tester` warning line. A spec that fails in the tester's run is re-run
+once on its own; if it then passes it is noted as `flaky:` and does not count as a failure. The tester's report must cover the briefed steps and checks: a
+report that misses a step, lists fewer checks than briefed or fails without naming one is rejected
+and counted, and `testerStrictReport false` switches that off. A check the worker could not run for a
+held-back commit is shown as a `Check Skipped` warning line, not asked. With `testerModel off` the worker commits its own phase, with
 no check in between. Classic mode has no tester.
 
 In practice this means no `/clear`-and-`/model sonnet` cycle between phases: the
@@ -163,6 +168,13 @@ proof-read every phase planned for a model below the default worker (it runs on
 `planExploreModel`), and the planner corrects what it finds. Effort is set per role: `workerEffort`
 (a phase's `Effort:` line overrides it), `testerEffort`, `exploreEffort` for Explore agents that
 locate and `exploreEffortComplex` for those that judge.
+
+#### Long questions
+
+A question in a dialog is kept short. When `/pfq` or `/ifq` have more to ask than fits (many
+decisions, many queue entries, several skipped checks), they ask one question per item, several per
+dialog, and never shorten the list. `dialogLines` (default 15) sets the size of a question; a value
+below 1 turns the splitting off.
 
 #### Batch review
 
@@ -392,10 +404,9 @@ Progress is reported as status lines — one per step, printed as it happens:
 
 ```
 PRECHECKS
-✅ Model Gate       sonnet · implModels: sonnet, haiku
-✅ Batch            2026-08-13-cfq-plugin · 1 open phase
-➖ Failed Attempt   none
-⚠️ Security Diff    unavailable for this repo
+✅ Model Gate      checked against orchestratorModels
+✅ Batch           2026-08-13-cfq-plugin · only open batch · 1 phases · mode=orchestrator
+➖ Failed Attempt  none
 
 IMPLEMENTATION
 PHASE 06 DONE
@@ -444,7 +455,11 @@ locale.
 - **Overview** — what is running comes first: **Now** lists the running batches and the phase each
   is on, **Needs attention** lists the warnings of open batches and of the last ten finished ones
   (red phases, open questions, missing telemetry, undeclared files, language or security warnings)
-  plus batches waiting on an unknown dependency or the running audit, and **Last 10
+  plus batches waiting on an unknown dependency or the running audit. Each warning shows its cause
+  on a line of its own (which check was not run and why, which phase is red, which question is
+  open) and an **Acknowledge** button that copies a `bin/cfq flag ack …` command (see
+  [Acknowledging a warning](#acknowledging-a-warning)); acknowledged warnings leave the list and
+  every count and appear under a grey "N acknowledged" line, and on the batch page. **Last 10
   batches** shows planning and implementation side by side. Below sit the tabs Batches (sortable
   table with status, progress, dates, cost, deviations and flags), Trends (cost per batch, grouped
   by planning and implementation or by model, a size calibration of turns and output per phase
@@ -457,7 +472,7 @@ locale.
   context, Notes and Closing. Overview shows the batch's Background and Approach beside the list of
   phases and is the default when the batch has either; otherwise the page opens on Phases. Phases
   holds a timeline and the phase table; opening a phase shows its result (summary, verification,
-  deviations, observations, errors), its plan, its cost per model and layer, and its files with the
+  deviations, observations, errors, and its checks with status and reason), its plan, its cost per model and layer, and its files with the
   diffstat. The plan view leads with the summary and labels for size, model and dependencies,
   followed by the change steps, the affected files, the minor sections side by side and the context
   folded as "Technical context". Cost splits a batch into planning and implementation,
@@ -467,8 +482,11 @@ locale.
   written during the work; Closing shows the `finish` snapshot.
 - **Entry page** — the full text of one todo card or plan entry, with the batch and phase it
   came from and, for a plan entry, the batch it was parked into.
-- **Cross-repo index** (with `reportDir`) — one row per mirrored repo with its running batches and
-  attention count, sorted by last activity.
+- **Cross-repo index** (with `reportDir`) — one row per mirrored repo with the number of batches In
+  progress, Planned and Done, the open Todos and Inbox entries and the flags, sorted by last
+  activity; the running batch stays as a line under its row. The badges read "N problems" (the
+  warnings of "Needs attention") and "N audit running" (a plan's post-write audit has not finished);
+  both link to the repo's overview, and the problems badge lists the first three in its tooltip.
 
 Active time is shown next to calendar time wherever a batch, phase or part has it: the sum of the
 gaps of at most five minutes between the responses of the session and its sub-agents, so waiting
@@ -491,6 +509,28 @@ path" copies the file's path. The editor is a VS Code-family editor chosen by `e
 links always point at the repo's own folders, also when the page was opened from a
 `reportDir` copy. Changes show in the portal after the next sync, and `/ifq` lints the plans again
 at its start. The report link `/ifq` prints opens in the host's browser on WSL and native Windows.
+
+### Acknowledging a warning
+
+The portal is a set of static files and cannot write, so a warning you have accepted is
+acknowledged with a command; **Acknowledge** in "Needs attention" copies it ready to paste:
+
+```bash
+bin/cfq flag ack <repo-root> <batch> --code <code> [--phase <slug>] [--note <text>]
+bin/cfq flag unack <repo-root> <batch> --code <code> [--phase <slug>]
+bin/cfq flag list <repo-root> [--json]
+```
+
+`flag ack` stores the acknowledgement in the batch's `report.json` under `acks`; the next portal
+sync (every mutating verb triggers one) moves the warning out of the attention list, the badges,
+the Flags column and the Flagged filter. `flag unack` reverses it and `flag list` shows every
+acknowledgement. The acknowledgeable codes are `red-attempt`, `question`, `reopened`, `no-commit`,
+`no-telemetry`, `undeclared-files`, `checks-skipped`, `finish-errors` and `lang-issues`; a new
+security finding (`security-new`) cannot be acknowledged. An acknowledgement applies to one warning
+and lapses when the warning changes (its text, its cause line or its attempt number): a re-run
+phase or a changed cause brings the warning back. Nothing is deleted, so the batch page keeps
+showing acknowledged warnings with an acknowledged mark. The copied command holds the absolute
+`bin/cfq` path of the installed plugin version, which the next sync refreshes after a plugin update.
 
 ## Telemetry
 

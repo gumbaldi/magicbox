@@ -27,10 +27,12 @@ below.
 
 Applies with and without arguments. An inbox entry counts as covered when the plan's phases fix or
 build what the entry describes — not merely touch the same file or topic. Before any plan is
-written, the closing question lists the covered entries (title and date from `inbox.overview`) as
-"covered — moved to `plan/done/` when parked". An entry the planner is unsure about is listed
-separately as "possibly covered" and is consumed only when the user confirms it. The user strikes
-or adds entries in the free-text answer. At **Park**, every covered, non-struck entry is passed as
+written, the covered entries (title and date from `inbox.overview`) are questions of the closing
+question's layout (`interaction-policy.md`'s **Dialog Size**): a `multiSelect` per 4 entries, where
+a selection keeps the entry open and the others move to `plan/done/` when parked. An entry the
+planner is unsure about is "possibly covered": a second `multiSelect`, where a selection closes the
+entry with the batch, so it is consumed only when the user confirms it. The user adds an entry
+through "Other". At **Park**, every covered, non-struck entry is passed as
 one `--from-plan <path>` argument (paths from `bin/cfq note list "<repo-root>"` JSON or the entry
 paths in `inbox.detail`). An entry is never closed silently.
 

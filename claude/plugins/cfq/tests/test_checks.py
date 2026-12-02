@@ -308,6 +308,59 @@ x
         self.assertEqual(proc.returncode, 0, out)
         self.assertNotIn("summary-missing", out)
 
+    def test_fenced_summary_heading_does_not_count(self):
+        batch = self._changes_steps_batch(
+            "fencerepo1", "1. Show the layout:\n```markdown\n## Summary\nx\n```")
+        phase = batch / "01-a.md"
+        phase.write_text(phase.read_text().replace("## Summary\nDoes a thing in plain words.\n", ""))
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("warn: 01-a.md: summary-missing: no ## Summary section"), 1, out)
+
+    def test_fenced_out_of_scope_heading_does_not_count(self):
+        batch = self._filter_batch("bash tests/foo.sh")
+        phase = batch / "01-a.md"
+        phase.write_text(phase.read_text().replace(
+            "1. x\n", "1. x\n```markdown\n## Out of Scope\n```\n"))
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(_rule_count(out, "out-of-scope-missing"), 1, out)
+
+    def test_fenced_size_heading_does_not_count(self):
+        batch = self._filter_batch("bash tests/foo.sh")
+        phase = batch / "01-a.md"
+        phase.write_text(phase.read_text().replace(
+            "## Size\nM\n", "").replace("1. x\n", "1. x\n```markdown\n## Size\nM\n```\n"))
+        code, out = self._lint_out(batch)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("01-a.md: sections: missing Size heading", out)
+
+    def test_fenced_heading_does_not_end_extract_section(self):
+        from cfq_lint import extract_files_section, extract_section
+        text = (
+            "# P\n## Changes\n1. a\n```markdown\n## Example\nx\n```\n2. b\n## Verification\ny\n"
+        )
+        self.assertEqual(
+            extract_section(text, "Changes"), "1. a\n```markdown\n## Example\nx\n```\n2. b")
+        files = (
+            "## Affected Files\n- `/a`\n```markdown\n## Example\n```\n- `/b`\n## Changes\n"
+        )
+        self.assertEqual(
+            extract_files_section(files),
+            "## Affected Files\n- `/a`\n```markdown\n## Example\n```\n- `/b`\n## Changes",
+        )
+
+    def test_phase_without_a_fence_lints_as_before(self):
+        batch = self._filter_batch("bash tests/foo.sh")
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK 1 phases", out)
+        warns = sorted(line for line in out.splitlines() if line.startswith("warn: 01-a.md"))
+        self.assertEqual(warns, [
+            "warn: 01-a.md: out-of-scope-missing: no ## Out of Scope section",
+            "warn: 01-a.md: summary-missing: no ## Summary section",
+        ], out)
+
     def test_changes_prose_only_warns_but_exits_zero(self):
         batch = self._changes_steps_batch("stepsrepo2", "x")
         proc = self.run_cfq("lint", str(batch))
