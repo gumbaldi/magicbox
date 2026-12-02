@@ -23,9 +23,17 @@ test("one row per repo, linking to the repo's own overview, with todo and inbox 
   assert.equal(rows.length, 2);
   assert.match(collectText(rows[0]), /alpha/);
   assert.match(collectText(rows[1]), /beta/);
-  assert.match(collectText(rows[0]), /2 todos · 1 inbox/);
-  assert.match(collectText(rows[1]), /0 todos · 0 inbox/);
-  assert.deepEqual(links(root), ["#/alpha/", "#/beta-1a2b3c/"]);
+  const head = byClass(root, "repo-head");
+  assert.equal(head.length, 1);
+  assert.deepEqual(
+    byTag(head[0], "span").map((s) => s.textContent),
+    ["Repo", "In progress", "Planned", "Done", "Todos", "Inbox", "Problems", "Last active"],
+  );
+  const counts = (row) => byClass(row, "n").map((c) => c.textContent);
+  assert.deepEqual(counts(rows[0]), ["1", "2", "3", "2", "1"]);
+  assert.deepEqual(counts(rows[1]), ["0", "0", "5", "0", "0"]);
+  // alpha has a problem badge that links to the same overview
+  assert.deepEqual(links(root), ["#/alpha/", "#/alpha/", "#/beta-1a2b3c/"]);
   assert.deepEqual(byTag(root, "h1").map((h) => h.textContent), ["Repositories"]);
 });
 
@@ -49,10 +57,19 @@ test("a repo with a running batch shows its title and phases, an idle repo shows
 
 test("attention pills appear only for non-zero counts", () => {
   const rows = rowsOf(renderRepos(fixtureRepos()));
-  assert.deepEqual(byClass(rows[0], "pill").map((p) => p.textContent), ["⚠ 2", "1 review"]);
+  const pills = byClass(rows[0], "pill");
+  assert.deepEqual(pills.map((p) => p.textContent), ["⚠ 2 problems", "1 audit running"]);
+  assert.equal(pills[0].tagName.toLowerCase(), "a");
+  assert.equal(pills[0].attrs.href, "#/alpha/");
+  assert.equal(pills[0].attrs.title, "012 / 03 · phase is red\n012 · finish reported 1 error");
   assert.equal(byClass(rows[1], "pill").length, 0);
+  const one = rowsOf(renderRepos([{ name: "x", mirror: "x", counts: { attention: { warn: 1, plan: 0 } } }]));
+  assert.deepEqual(byClass(one[0], "pill").map((p) => p.textContent), ["⚠ 1 problem"]);
+  assert.equal(byClass(one[0], "pill")[0].attrs.title, "1 problem needs attention");
   const only = rowsOf(renderRepos([{ name: "x", mirror: "x", counts: { attention: { warn: 0, plan: 3 } } }]));
-  assert.deepEqual(byClass(only[0], "pill").map((p) => p.textContent), ["3 review"]);
+  assert.deepEqual(byClass(only[0], "pill").map((p) => p.textContent), ["3 audit running"]);
+  const notop = rowsOf(renderRepos([{ name: "x", mirror: "x", counts: { attention: { warn: 2, plan: 0 } } }]));
+  assert.equal(byClass(notop[0], "pill")[0].attrs.title, "2 problems need attention");
 });
 
 test("relDate covers today, yesterday, days ago and an older date against an injected now", () => {

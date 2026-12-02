@@ -192,14 +192,15 @@ test("statusPill renders icon and label for every status, raw text for an unknow
 test("flagBadges: counts from {warn, info} or a flag array, texts in the title", () => {
   const doc = fakeDoc();
   const counts = C.flagBadges(doc, { warn: 2, info: 0 });
-  assert.equal(collectText(counts), "⚠ 2");
+  assert.equal(collectText(counts), "⚠ 2 problems");
   const list = C.flagBadges(doc, [
     { level: "warn", text: "first" }, { level: "warn", text: "second" }, { level: "info", text: "note" },
   ]);
   const [warn, info] = byTag(list, "span").filter((s) => s.className.includes("flag-"));
-  assert.equal(warn.textContent, "⚠ 2");
+  assert.equal(warn.textContent, "⚠ 2 problems");
   assert.equal(warn.attrs.title, "first\nsecond");
-  assert.equal(info.textContent, "ℹ 1");
+  assert.equal(info.textContent, "ℹ 1 note");
+  assert.equal(collectText(C.flagBadges(doc, { warn: 1, info: 0 })), "⚠ 1 problem");
   assert.equal(C.flagBadges(doc, { warn: 0, info: 0 }).textContent, "–");
 });
 

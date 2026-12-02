@@ -534,7 +534,7 @@ export function fixtureRepos() {
       counts: {
         batches: { inProgress: 1, planned: 2, done: 3 }, todos: 2, planEntries: 1,
         now: { batch: "012-2026-11-20-alpha-work", number: "012", title: "Alpha work", status: "in_progress", phases: { done: 2, total: 5 } },
-        attention: { warn: 2, plan: 1 },
+        attention: { warn: 2, plan: 1, top: ["012 / 03 · phase is red", "012 · finish reported 1 error"] },
         lastActivity: "2026-11-22T10:00:00Z",
       },
     },

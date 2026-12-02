@@ -303,7 +303,9 @@
     [["warn", "⚠"], ["info", "ℹ"]].forEach(function (pair) {
       var level = pair[0];
       if (!counts[level]) return;
-      var badge = el(doc, "span", pair[1] + " " + counts[level], "flag flag-" + level);
+      var n = counts[level];
+      var noun = level === "warn" ? (n === 1 ? "problem" : "problems") : (n === 1 ? "note" : "notes");
+      var badge = el(doc, "span", pair[1] + " " + n + " " + noun, "flag flag-" + level);
       badge.setAttribute("title", texts[level].length ? texts[level].join("\n")
         : counts[level] + (level === "warn" ? " warning" : " note") + (counts[level] === 1 ? "" : "s"));
       wrap.appendChild(badge);

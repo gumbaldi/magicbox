@@ -58,12 +58,35 @@
     return cell;
   }
 
-  function pillsCell(doc, C, attention) {
+  function countCell(doc, C, value) {
+    return C.el(doc, "span", C.fmtInt(value || 0), "num n");
+  }
+
+  var HEAD_LABELS = ["Repo", "In progress", "Planned", "Done", "Todos", "Inbox", "Problems", "Last active"];
+
+  function headRow(doc, C) {
+    var head = C.el(doc, "div", null, "repo-head");
+    HEAD_LABELS.forEach(function (label) { head.appendChild(C.el(doc, "span", label)); });
+    return head;
+  }
+
+  function pillsCell(doc, C, attention, mirror) {
     var cell = C.el(doc, "div", null, "repo-pills");
     var warn = (attention && attention.warn) || 0;
     var plan = (attention && attention.plan) || 0;
-    if (warn) cell.appendChild(C.el(doc, "span", "⚠ " + C.fmtInt(warn), "pill warn"));
-    if (plan) cell.appendChild(C.el(doc, "span", C.fmtInt(plan) + " review", "pill plan"));
+    var top = (attention && Array.isArray(attention.top)) ? attention.top : [];
+    if (warn) {
+      var a = C.el(doc, "a", "⚠ " + C.fmtInt(warn) + (warn === 1 ? " problem" : " problems"), "pill warn");
+      a.setAttribute("href", "#/" + encodeURIComponent(mirror) + "/");
+      a.setAttribute("title", top.length ? top.join("\n")
+        : C.fmtInt(warn) + (warn === 1 ? " problem needs attention" : " problems need attention"));
+      cell.appendChild(a);
+    }
+    if (plan) {
+      var p = C.el(doc, "span", C.fmtInt(plan) + " audit running", "pill plan");
+      p.setAttribute("title", "The post-write audit of a plan is still running");
+      cell.appendChild(p);
+    }
     return cell;
   }
 
@@ -78,6 +101,7 @@
       return;
     }
 
+    root.appendChild(headRow(doc, C));
     var list = C.el(doc, "div", null, "list repos");
     sortRepos(repos).forEach(function (repo) {
       var counts = repo.counts || {};
@@ -90,13 +114,17 @@
       if (repo.source) name.appendChild(C.el(doc, "div", repo.source, "sub faint mono"));
       row.appendChild(name);
 
-      row.appendChild(nowCell(doc, C, counts.now));
-      row.appendChild(pillsCell(doc, C, counts.attention));
+      var b = counts.batches || {};
+      [b.inProgress, b.planned, b.done, counts.todos, counts.planEntries].forEach(function (v) {
+        row.appendChild(countCell(doc, C, v));
+      });
+      row.appendChild(pillsCell(doc, C, counts.attention, repo.mirror));
 
       var meta = C.el(doc, "div", null, "repo-meta muted");
       meta.appendChild(C.el(doc, "span", "last active " + relDate(counts.lastActivity, ctx.now), "when"));
-      meta.appendChild(C.el(doc, "span", C.fmtInt(counts.todos || 0) + " todos · " + C.fmtInt(counts.planEntries || 0) + " inbox", "sub"));
       row.appendChild(meta);
+
+      row.appendChild(nowCell(doc, C, counts.now));
 
       list.appendChild(row);
     });
