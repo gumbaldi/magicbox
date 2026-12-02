@@ -3,7 +3,10 @@
   status: parked
 - batchNumber: 74
   batch: 074-2026-12-02-report-overview-counts-badges-and-acknowledge
-  status: parked
+  branch: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
+  base: cfq/073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
+  started: 2026-12-02
+  status: in-progress
 - batchNumber: 73
   batch: 073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
   branch: cfq/073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
