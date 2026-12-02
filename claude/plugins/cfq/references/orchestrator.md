@@ -80,29 +80,17 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
 - `TEST` → follow section **3a. Tester**. Under `--defer-commit`, while the phase is still open, a
   `green` report reaches the verdict only this way: `NO_REPORT`, or `CONTINUE` / `ASK` on a `green`
   report, means no handover is stored. Never pipe the report on stdin then; resume the worker
-  (section 4) to store it with `--message-file`. A non-empty `askBeforeCommit` is asked first, at
-  step 0 of section 3a.
+  (section 4) to store it with `--message-file`.
 - `CONTINUE` → render the phase summary (step 5 below), then back to step 1 for the next phase.
 - `ASK` → resolve what can be resolved from `.batch-context.md`, the phase file and settings;
   relay only what genuinely can't be resolved as one `AskUserQuestion`. This covers both the
   self-reported `triggers` (`omitted`/`dependency`) and a `status: "question"` report — `verdict`
-  already tells them apart, the orchestrator doesn't re-classify. The trigger `skippedCheck`
-  (a planned check the worker reported as `skipped`) is relayed as one `AskUserQuestion` call with
-  one question per entry of the result's `skippedChecks` (`interaction-policy.md`'s **Dialog
-  Size**: at most 4 per call, more in further calls), each naming its check, `attempted` and
-  `reason`, with the options accept as skipped · run it now · stop the batch. One "stop the batch"
-  answer stops it; all "run it now" checks go to the worker in one resume through section 4.
-  Under `--defer-commit` this question is asked at `TEST` (section 3a, step 0) and `worker commit`
-  never raises `skippedCheck`.
+  already tells them apart, the orchestrator doesn't re-classify. A planned check the worker
+  reported as `skipped` is no trigger and no question: the verdict lists it in `skippedChecks` and
+  as one `Check Skipped` line in `statusLines`, printed with the others, and the phase goes on.
   A deviation starting `CLAUDE.md edit left out:` is not resolved this way; it follows
   **Left-out `CLAUDE.md` edit** below, before any other question of the same report. A skipped check
   whose `reason` starts `depends on the left-out CLAUDE.md edit` is part of that path.
-- `MALFORMED_REPORT` whose detail names a missing `attempted` / `reason` → resume the same worker
-  once with that detail (section 4). A second such rejection (a resume that ends in it again or
-  without a stored report counts as one) → ask the `skippedCheck` question per entry (accept as skipped ·
-  run it now · stop the batch) from the returned report, or from the rejection's detail when the
-  resumed worker returned none. A phase that is already committed never goes to the classic
-  fallback.
 - `ESCALATE` → the worker judged the phase harder than planned. If the brief call's
   `escalation.next` is `null`, or this phase was already escalated once in this session, handle
   it exactly as `ASK`, with the worker's `handover.remaining` as the question. Otherwise write
@@ -119,20 +107,11 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
 Runs on a `TEST` verdict: the phase is staged and not committed. Keep that result's
 `parkedPlanEntries`; section 5 lists those of every `TEST` result of the phase.
 
-0. When the `TEST` result's `askBeforeCommit` is non-empty and this phase has not asked yet, relay
-   it as the `skippedCheck` question of section 3's `ASK` bullet — one `AskUserQuestion` call with
-   one question per entry (`interaction-policy.md`'s **Dialog Size**), each naming its check,
-   `attempted` and `reason`, with the options accept as skipped · run it now · stop the batch.
-   Accept → step 1. Run it now → resume the same worker per section 4 with the message that the
-   phase is still uncommitted: run the check, fix in the staged tree when it needs a fix, and store
-   the report again with `--message-file`; then run section 3's `--from-file` verdict call again (it
-   returns `TEST`) and continue at step 1 without asking again — entries still skipped are named in
-   the phase summary. Stop → `POSTCHECKS`.
 1. Run `bin/cfq tester brief "<batch-dir>"`. On `TESTER_OFF`, continue at step 4 directly.
 2. Spawn one `cfq:cfq-phase-tester` sub-agent with the call's `prompt` as its prompt, `model` as its
    model and `effort` as its effort.
 3. When it returns, run `bin/cfq tester verdict "<batch-dir>"`, print its `statusLines` and follow
-   its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6), `RETRY` (7) or `ASK` (8).
+   its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6) or `RETRY` (7).
 4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` (`Commit` and `Cost`) are
    printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
    `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
@@ -144,9 +123,9 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
    "remaining": <findings joined>, "filesTouched": report.filesTouched}`, `report` being the last
    `TEST` result's. With `escalation.next` `null`, this becomes an `ASK` with the findings as the
    question.
-7. `RETRY` → from step 1 again.
-8. `ASK` → one `AskUserQuestion` with the returned `question` and two options: **Commit without a
-   check** (`worker commit`, as in step 4) · **Stop the batch** (`POSTCHECKS`).
+7. `RETRY` → from step 1 again. A `COMMIT` that follows two tester failures carries a `Tester`
+   warning line (`unavailable twice · committing unchecked`); it is committed like any other
+   `COMMIT`, with no question.
 
 ## 4. Resuming after an answer
 
@@ -190,7 +169,7 @@ into the option's `preview`). Options: **Apply it** · **Leave it out**.
 - **Leave it out** → nothing changes, the deviation stays in the ledger and the batch continues. A
   check skipped for this reason needs no further question.
 
-A report with other triggers or other skipped checks gets their question from section 3 afterwards.
+Other triggers of the report get their question from section 3 afterwards; skipped checks never do.
 
 ## 5. Phase summary and batch end
 

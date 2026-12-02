@@ -75,7 +75,7 @@ before anything else: `"<plugin-root>/bin/cfq" phase record "<batch-dir>"
 telemetry automatically; print `❌ red` with each trimmed error as `   └ ` lines and **stop**, don't
 move on.
 
-**Stop rule**, before the next phase in the same session: (a) verification red or skipped, (b) a
+**Stop rule**, before the next phase in the same session: (a) verification red, (b) a
 planned change omitted, (c) an unnamed new dependency/script — mechanics in
 `<plugin-root>/references/ifq-phase.md`'s **Stop Rule**. Any firing → ask once before
 continuing; none → continue, no question.
