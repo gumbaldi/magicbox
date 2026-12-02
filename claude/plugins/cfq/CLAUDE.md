@@ -83,7 +83,10 @@ to skills and references. `scripts/cfq_lib/` is the one exception — shared Pyt
 no noun of its own, imported by `cfq_*.py` implementations (`cfq_lib/paths.py` holds the canonical
 path helpers; `cfq_lib/proc.py` holds the shared `bin/cfq`/`git` subprocess helpers and `default_branch()`, the
 one default-branch resolution every script uses; `cfq_lib/text.py`
-holds the shared terminal-rendering helpers — padding, wrapping, aligned columns, icon lookup).
+holds the shared terminal-rendering helpers — padding, wrapping, aligned columns, icon lookup;
+`cfq_lib/sections.py` holds the fence-aware `## ` splitting for plans, batch contexts and entries,
+so a `## ` line inside a code fence never starts a section; `cfq_lib/left_out.py` holds the markers
+of a left-out `CLAUDE.md` edit that a worker records as a deviation).
 One further exception stays a direct filename call, commented at its call site:
 - **Inner-loop calls** (`cfq_batch_id.py`'s per-pair rename and per-orphan reserve,
   `cfq_scan.py`'s per-repo registry-add and per-repo settings-get): a dispatcher exec resolves
@@ -171,9 +174,11 @@ and `.worker-report.json` (written by `cfq worker report`, under `strictWorkerRe
 read by `cfq worker verdict --from-file`, which removes it unless the phase still waits for the tester), plus,
 while `testerModel` is not `off`, `.worker-commit.json` (written by `cfq worker report --message-file`,
 consumed by `cfq worker commit`), `.tester-brief.json`, `.tester-report.json` and `.tester-state.json`
-(copied into the ledger entry as `tester`) may sit in a batch directory next to `status.json`. `cfq worker verdict` parks the report's `outOfScope`
-findings as `plan/` entries and raises the `skippedCheck` trigger for a planned check the report lists
-as not run. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
+(copied into the ledger entry as `tester`; it also holds `rejectedReports`, the count of tester reports
+rejected for missing coverage) may sit in a batch directory next to `status.json`. The tester briefing carries `exempt`, `exemptChecks`
+and `leftOut`, which name the steps and checks exempt because a `CLAUDE.md` edit was left out on purpose. `cfq worker verdict` parks the report's `outOfScope`
+findings as `plan/` entries (a finding that an entry in `plan/` or `plan/done/` already holds is skipped) and raises the `skippedCheck` trigger for a planned check the report lists
+as not run; for a deferred phase it returns `askBeforeCommit` instead, so the question comes before `cfq worker commit`. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
 session and per phase) and `.maintenance` (the maintenance-run marker) stay at the queue root, not
 inside any of the three subdirectories — `.lock` is held by the currently running
 `implement-for-queue` session, liveness derived from the holder's transcript mtime. Apart from phase
@@ -387,7 +392,7 @@ total it writes; `merged` comes from Git: whether the batch's branch, or its las
 from the default branch, two Git calls per `sync`. The Markdown subset renderer (`cfq_lib/markdown.py`: headings, lists nested
 up to three levels that stay open across blank lines, `<ol start="N">` for an ordered list that
 does not start at 1, paragraphs, fenced code blocks (also inside list items) and indented code
-blocks, block quotes, pipe tables, `---` rules, `check:` lines,
+blocks, block quotes, pipe tables (quotes and tables also inside list items), `---` rules, `check:` lines,
 `**bold**`/`*emphasis*`/`` `code` ``; no links) produces the `…Html` fields,
 the only values the viewer inserts as HTML — every other value reaches the DOM through
 `textContent`. It is used by `cfq_portal.py` alone; `cfq_report.py`'s old Overview renderer was

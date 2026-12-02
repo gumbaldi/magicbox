@@ -1002,3 +1002,52 @@ words, roughly 3-5 % more planner output. It lives in `.batch-context.md` by the
 accepting a small extra input per worker phase in exchange for the worker seeing the why. The report
 opens on it when present.
 
+
+## ifq: why a skipped check is asked before the deferred commit
+
+Decided on 2026-12-01. With a held-back phase commit the question about a skipped check used to
+come after `worker commit`, so "run it now" had nothing left to change: the phase was already
+committed and pushed. `worker verdict` now returns `askBeforeCommit` for a deferred phase and the
+orchestrator asks before it commits, so the answer still decides whether the phase is committed;
+`worker commit` never raises `skippedCheck` itself. Rejected: giving the worker the commit command
+after "run it now", which bypasses the tester that checks the staged tree; and a reopen plus a second
+commit, which leaves two commits and a ledger entry marked `reopened` for one phase. A check that is
+still skipped after one "run it now" resume is not asked again; the phase summary names it.
+
+## ifq: why the tester briefing exempts left-out edits and its report is checked for coverage
+
+Decided on 2026-12-01. A planned `CLAUDE.md` edit a worker may not make is recorded as a deviation
+and the orchestrator applies it later, so a tester that expects the edit in the staged tree fails
+the phase for something that was left out on purpose. `tester brief` reads those deviations
+(`cfq_lib/left_out.py`) and names the exempt steps and checks in `exempt`, `exemptChecks` and
+`leftOut`; its `steps` already exclude them.
+
+A tester report was only checked for shape, so a report that skipped a step or a verification still
+passed. `tester report` now requires exactly the briefing's step numbers, at least as many `checks`
+as the briefing has `verifications`, and a failed check or a missing step behind every `fail`. Steps
+are compared exactly because they are numbered; checks are compared by count, never by command text,
+because a small flag difference in a command that was run correctly would reject a good report.
+
+`testerStrictReport` (default `true`) is the rollback switch: `false` keeps only the shape check. The
+comparison metric is `rejectedReports` per phase in the ledger's `tester` object. Review it after
+five batches, and switch the rule off if rejections mostly cost rounds without catching a false
+green.
+
+## cfq: why one helper splits every `## ` section
+
+Decided on 2026-12-01. A code example with a `## ` line inside a fence split a plan into wrong
+sections in the report, in plan lint, in the phase briefing and in the overlap check, each of which
+had its own split. `cfq_lib/sections.py` (`fence_flags`, `h2_matches`) is now the one definition of
+"a `## ` heading outside a code fence", and all of them use it. Fixing only the portal would have
+left two definitions of a section that disagree on the same file. `md_min()` keeps its own fence
+rule on purpose: it renders, it does not split, and its fence handling differs from the helper's
+four-backtick handling; aligning the two is not worth a second change to the renderer.
+
+## ifq: why a repeated out-of-scope finding is parked once, in the script
+
+Decided on 2026-12-01. A worker report that listed a finding already parked by an earlier report
+created a second entry for the same finding, and the inbox held duplicates. `worker verdict` now
+skips a finding when an entry in `plan/` or `plan/done/` already starts with the same body (title,
+text and origin). The check sits in the script because it is deterministic string work, and a
+prompt rule would cost tokens every session and still depend on the worker's memory of earlier
+reports. Entries that are already duplicates in a queue are not cleaned up.

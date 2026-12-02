@@ -135,7 +135,10 @@ matches every planned step against the diff. A pass lets the orchestrator commit
 (`bin/cfq worker commit`). On a finding the same worker gets one fix round, then the phase goes to
 the next stronger worker model; where there is none, or the phase was already escalated, you are
 asked. A tester that fails twice (no usable report, or a changed staged tree) asks you too: commit
-without a check, or stop the batch. With `testerModel off` the worker commits its own phase, with
+without a check, or stop the batch. The tester's report must cover the briefed steps and checks: a
+report that misses a step, lists fewer checks than briefed or fails without naming one is rejected
+and counted, and `testerStrictReport false` switches that off. A check the worker could not run for a
+held-back commit is asked before the commit, while the answer can still change the staged tree. With `testerModel off` the worker commits its own phase, with
 no check in between. Classic mode has no tester.
 
 In practice this means no `/clear`-and-`/model sonnet` cycle between phases: the
