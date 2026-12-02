@@ -925,7 +925,7 @@ class PortalTest(CfqTestCase):
         self.assertEqual(set(b), {
             "name", "status", "priority", "dependsOn", "branch", "base", "merged", "started", "finished",
             "outcome", "context", "planning", "implementation", "phases", "cost", "notes", "fromPlan", "closing",
-            "security", "flags",
+            "security", "flags", "acks", "cli",
         })
         self.assertEqual((b["name"], b["status"], b["outcome"]), (DONE_BATCH, "done", "MIXED"))
         self.assertEqual((b["branch"], b["base"], b["merged"]), (DONE_BRANCH, "main", None))
@@ -1396,7 +1396,7 @@ class PortalTest(CfqTestCase):
         self.assertIn("batches", row_a["counts"])
         for key in ("now", "attention", "lastActivity"):
             self.assertIn(key, row_a["counts"])
-        self.assertEqual(set(row_a["counts"]["attention"]), {"warn", "plan"})
+        self.assertEqual(set(row_a["counts"]["attention"]), {"warn", "plan", "top"})
         _k, queue_a = self._payload(self._data_dir(repo_a) / "queue.js")
         self.assertEqual(row_a["counts"], cfq_portal.repo_counts(queue_a))
 
@@ -1424,7 +1424,8 @@ class PortalTest(CfqTestCase):
                 {"batch": "003-c", "number": "003", "title": "Third", "status": "planned",
                  "phases": {"done": 0, "total": 1}, "current": None, "waitsOn": []},
             ],
-            "attention": [{"level": "warn"}],
+            "attention": [{"level": "warn", "code": "red-attempt", "batch": "047-2026-10-01-b",
+                           "phase": "01-a", "text": "phase is red"}],
             "attentionCounts": {"warn": 4, "plan": 1},
             "batches": [
                 {"name": "001-a", "started": "2026-11-01T08:00:00Z", "finished": "2026-11-02T09:30:00Z"},
@@ -1437,7 +1438,7 @@ class PortalTest(CfqTestCase):
             "batch": "002-b", "number": "002", "title": "Second", "status": "in_progress",
             "phases": {"done": 1, "total": 3},
         })
-        self.assertEqual(counts["attention"], {"warn": 4, "plan": 1})
+        self.assertEqual(counts["attention"], {"warn": 4, "plan": 1, "top": ["047 / 01 · phase is red"]})
         self.assertEqual(counts["lastActivity"], "2026-11-20T10:00:00+00:00")
         self.assertEqual(counts["todos"], 2)
         self.assertEqual(counts["planEntries"], 1)
@@ -1446,7 +1447,67 @@ class PortalTest(CfqTestCase):
         counts = cfq_portal.repo_counts({"totals": {}, "now": [], "batches": [], "attentionCounts": {"warn": 0, "plan": 0}})
         self.assertIsNone(counts["now"])
         self.assertEqual(counts["lastActivity"], "")
-        self.assertEqual(counts["attention"], {"warn": 0, "plan": 0})
+        self.assertEqual(counts["attention"], {"warn": 0, "plan": 0, "top": []})
+
+    def test_repo_counts_top(self):
+        items = [
+            {"level": "warn", "code": "red-attempt", "batch": "047-2026-10-01-b", "phase": "01-a", "text": "phase is red"},
+            {"level": "warn", "code": "unknown-dependency", "batch": "046-2026-09-01-c", "phase": None, "text": "text"},
+            {"level": "warn", "code": "question", "batch": "045-x", "phase": "02-b", "text": "open question"},
+            {"level": "warn", "code": "question", "batch": "044-x", "phase": "02-b", "text": "fourth"},
+        ]
+        counts = cfq_portal.repo_counts({"totals": {}, "now": [], "batches": [], "attention": items})
+        self.assertEqual(counts["attention"]["top"],
+                         ["047 / 01 · phase is red", "046 · text", "045 / 02 · open question"])
+
+    def test_cli_in_queue_and_batch_payloads(self):
+        repo = self._world()
+        expected = {"bin": str(PLUGIN_ROOT / "bin" / "cfq"), "repo": str(repo.resolve())}
+        self.assertEqual(self._load(repo, "queue")["cli"], expected)
+        for b in self._load(repo, "queue")["batches"]:
+            self.assertEqual(self._load(repo, f"batch/{b['name']}")["cli"], expected)
+
+    def test_ack_in_report_json_drops_the_warning(self):
+        repo = self._world()
+        flag = next(f for f in self._load(repo, f"batch/{OPEN_BATCH}")["flags"] if f["code"] == "no-telemetry")
+        before = self._load(repo, "queue")
+        report = self._cfq(repo) / "impl" / OPEN_BATCH / "report.json"
+        data = json.loads(report.read_text())
+        data["acks"] = [{"code": flag["code"], "phase": flag["phase"], "text": flag["text"],
+                         "detail": flag["detail"], "attempt": flag["attempt"], "at": "2026-12-02T10:00:00",
+                         "note": "seen"}]
+        report.write_text(json.dumps(data))
+        self._sync(repo)
+        after = self._load(repo, "queue")
+        got = next(f for f in self._load(repo, f"batch/{OPEN_BATCH}")["flags"] if f["code"] == "no-telemetry")
+        self.assertEqual(got["acked"], {"at": "2026-12-02T10:00:00", "note": "seen"})
+        key = lambda i: (i["code"], i["batch"])
+        self.assertIn(("no-telemetry", OPEN_BATCH), [key(i) for i in before["attention"]])
+        self.assertNotIn(("no-telemetry", OPEN_BATCH), [key(i) for i in after["attention"]])
+        self.assertEqual([(i["code"], i["batch"], i["at"], i["note"]) for i in after["acked"]],
+                         [("no-telemetry", OPEN_BATCH, "2026-12-02T10:00:00", "seen")])
+        self.assertEqual(self._row(repo, OPEN_BATCH)["flags"]["warn"],
+                         self._row_before_warn(before) - 1)
+        self.assertEqual(after["totals"]["flags"]["warn"], before["totals"]["flags"]["warn"] - 1)
+
+    def _row_before_warn(self, queue):
+        return next(b for b in queue["batches"] if b["name"] == OPEN_BATCH)["flags"]["warn"]
+
+    def test_batch_data_without_acks_or_cli_is_rebuilt(self):
+        repo = self.make_repo()
+        for name in ("2026-09-23-alpha", "2026-09-23-beta"):
+            self._build_batch(repo, name)
+        self._sync(repo)
+        beta = self._data_dir(repo) / "batch/2026-09-23-beta.js"
+        key, payload = self._payload(beta)
+        del payload["acks"], payload["cli"]
+        payload["outcome"] = "TAMPERED"
+        beta.write_text(cfq_portal.render_data_file(key, payload))
+        self._sync(repo, "--batch", "2026-09-23-alpha")
+        rebuilt = self._load(repo, "batch/2026-09-23-beta")
+        self.assertNotEqual(rebuilt["outcome"], "TAMPERED")
+        self.assertEqual(rebuilt["acks"], [])
+        self.assertIsNotNone(rebuilt["cli"])
 
     def test_filtered_sync_keeps_every_batch_in_mirror(self):
         repo = self.make_repo("alpha")

@@ -4,8 +4,8 @@ see `.batch-context.md`'s Decisions: "Triggers live inside existing mutating ver
 never calls `portal sync` itself." `sync(repo_root, batches=())` is the one call every mutating
 verb makes, once, after its own mutation has already succeeded: `cfq_park.py` (park), `cfq_batch_id.py`
 (`ready`), `cfq_lock.py` (`acquire`), `cfq_phase.py` (`record`/`commit`/`reopen`), `cfq_finish.py`,
-`cfq_note.py`'s mutating verbs, `cfq_trash.py` (`put`/`restore`), and `cfq_dash.py` (`render`, to
-catch a change made outside cfq, e.g. a merge).
+`cfq_flag.py` (`ack`/`unack`), `cfq_note.py`'s mutating verbs, `cfq_trash.py` (`put`/`restore`), and
+`cfq_dash.py` (`render`, to catch a change made outside cfq, e.g. a merge).
 
 `settle` runs first, so the portal sync that follows already shows settled numbers. Two off
 switches, both checked before any subprocess runs: `CFQ_PORTAL_SYNC=0` in the environment (the

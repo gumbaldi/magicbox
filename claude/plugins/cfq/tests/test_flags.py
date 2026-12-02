@@ -342,13 +342,28 @@ def wflag(code="red-attempt", phase_slug="01-a", level="warn"):
     return {"level": level, "code": code, "text": f"{code} text", "phase": phase_slug}
 
 
+def ackable_flag(**over):
+    flag = {"level": "warn", "code": "checks-skipped", "text": "1 planned check not run", "detail": "x",
+            "attempt": 1, "phase": "01-a"}
+    flag.update(over)
+    return flag
+
+
+def ack_of(flag, **over):
+    rec = {k: flag[k] for k in ("code", "phase", "text", "detail", "attempt")}
+    rec.update({"at": "2026-12-02T10:00:00", "note": "seen"})
+    rec.update(over)
+    return rec
+
+
 class AttentionItemsTest(unittest.TestCase):
     def test_done_batch_counts_only_inside_recent_names(self):
         done = ab("001-b", "done", [wflag()])
         self.assertEqual(F.attention_items([done], []), [])
         got = F.attention_items([done], ["001-b"])
         self.assertEqual(got, [{"level": "warn", "code": "red-attempt", "batch": "001-b",
-                                "phase": "01-a", "text": "red-attempt text", "detail": ""}])
+                                "phase": "01-a", "text": "red-attempt text", "detail": "",
+                                "ackable": True}])
 
     def test_items_carry_detail(self):
         with_detail = dict(wflag(), detail="d")
@@ -395,6 +410,48 @@ class AttentionItemsTest(unittest.TestCase):
         self.assertEqual(capped[-1], {"code": "more", "text": "5 more"})
         self.assertEqual(len(F.attention_items(batches, [], cap=None)), 25)
         self.assertEqual(len(F.attention_items(batches[:20], [])), 20)
+
+
+class AcknowledgeTest(unittest.TestCase):
+    def test_matching_ack_marks_the_flag(self):
+        flag = ackable_flag()
+        got = F.apply_acks([flag], [ack_of(flag)])
+        self.assertEqual(got[0]["acked"], {"at": "2026-12-02T10:00:00", "note": "seen"})
+
+    def test_any_changed_value_brings_it_back(self):
+        flag = ackable_flag()
+        for over in ({"text": "2 planned checks not run"}, {"detail": "y"}, {"attempt": 2}, {"phase": "02-b"}):
+            got = F.apply_acks([flag], [ack_of(flag, **over)])
+            self.assertNotIn("acked", got[0], over)
+
+    def test_only_ackable_warn_flags(self):
+        sec = ackable_flag(code="security-new")
+        info = ackable_flag(level="info")
+        got = F.apply_acks([sec, info], [ack_of(sec), ack_of(info)])
+        self.assertTrue(all("acked" not in f for f in got))
+
+    def test_malformed_acks_are_ignored(self):
+        flags = [ackable_flag()]
+        self.assertEqual(F.apply_acks(flags, None), flags)
+        self.assertEqual(F.apply_acks(flags, ["x", 3]), flags)
+
+    def test_attention_skips_acked_and_marks_ackable(self):
+        acked = dict(ackable_flag(), acked={"at": "t", "note": ""})
+        got = F.attention_items([ab("001-b", flags=[acked, ackable_flag(phase="02-b")]),
+                                 ab("002-b", "planned", unknownDeps=["x"])], [])
+        by_batch = {(i["batch"], i["phase"]): i for i in got}
+        self.assertNotIn(("001-b", "01-a"), by_batch)
+        self.assertIs(by_batch[("001-b", "02-b")]["ackable"], True)
+        self.assertIs(by_batch[("002-b", None)]["ackable"], False)
+
+    def test_acked_items(self):
+        acked = dict(ackable_flag(), acked={"at": "t", "note": "n"})
+        open_b = ab("001-b", flags=[acked, ackable_flag(phase="02-b")])
+        done_b = ab("002-b", "done", flags=[acked])
+        self.assertEqual(F.acked_items([open_b, done_b], []), [
+            {"level": "warn", "code": "checks-skipped", "batch": "001-b", "phase": "01-a",
+             "text": "1 planned check not run", "detail": "x", "at": "t", "note": "n"}])
+        self.assertEqual(len(F.acked_items([open_b, done_b], ["002-b"])), 2)
 
 
 def worker(model, *, output=100, agent_type="cfq:cfq-phase-worker"):

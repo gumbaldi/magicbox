@@ -335,32 +335,82 @@ def batch_flags(batch, base, repo_root):
     return sort_flags(flags)
 
 
+ACKABLE_CODES = frozenset({"red-attempt", "question", "reopened", "no-commit", "no-telemetry",
+                           "undeclared-files", "checks-skipped", "finish-errors", "lang-issues"})
+
+
+def _ack_key(record):
+    return (record.get("code"), record.get("phase"), record.get("text"), record.get("detail") or "",
+            record.get("attempt"))
+
+
+def _flag_key(flag):
+    return (flag.get("code"), flag.get("phase"), flag.get("text"), flag.get("detail") or "",
+            flag.get("attempt"))
+
+
+def apply_acks(flags, acks):
+    """Mark every acknowledgeable `warn` flag whose fingerprint `(code, phase, text, detail, attempt)`
+    matches a stored record with `acked={"at", "note"}`. Returns a new list; malformed `acks` change nothing."""
+    index = {_ack_key(a): a for a in acks if isinstance(a, dict)} if isinstance(acks, list) else {}
+    out = []
+    for flag in flags:
+        rec = index.get(_flag_key(flag)) if flag.get("level") == "warn" and flag.get("code") in ACKABLE_CODES else None
+        if rec is not None:
+            flag = dict(flag, acked={"at": rec.get("at", ""), "note": rec.get("note", "")})
+        out.append(flag)
+    return out
+
+
 def attention_items(batches, recent_names, cap=ATTENTION_CAP):
-    """What needs attention on the start page: every `warn` flag of a batch that is not done or is
-    in `recent_names`, plus one item per waiting batch (unknown dependency,
+    """What needs attention on the start page: every unacknowledged `warn` flag of a batch that is not
+    done or is in `recent_names`, plus one item per waiting batch (unknown dependency,
     post-write audit running). A batch is `{name, status, flags, unknownDeps, audit}`. Items are
-    `{level, code, batch, phase, text, detail}`, `warn` before `plan`, then batch name descending, then
-    phase. A `cap` cuts the list and appends one `{code: "more", text}` item; `None` keeps all."""
+    `{level, code, batch, phase, text, detail, ackable}`, `warn` before `plan`, then batch name
+    descending, then phase. A `cap` cuts the list and appends one `{code: "more", text}` item; `None`
+    keeps all."""
     recent = set(recent_names or [])
     items = []
     for b in batches:
         name = b.get("name", "")
         if b.get("status") != "done" or name in recent:
             for f in b.get("flags") or []:
-                if f.get("level") == "warn":
+                if f.get("level") == "warn" and not f.get("acked"):
                     items.append({"level": "warn", "code": f["code"], "batch": name,
                                   "phase": f.get("phase"), "text": f["text"],
-                                  "detail": f.get("detail") or ""})
+                                  "detail": f.get("detail") or "",
+                                  "ackable": f["code"] in ACKABLE_CODES})
         if b.get("unknownDeps"):
             items.append({"level": "warn", "code": "unknown-dependency", "batch": name, "phase": None,
-                          "text": "unknown dependency: " + ", ".join(b["unknownDeps"]), "detail": ""})
+                          "text": "unknown dependency: " + ", ".join(b["unknownDeps"]), "detail": "",
+                          "ackable": False})
         if b.get("audit"):
             items.append({"level": "plan", "code": "audit-running", "batch": name, "phase": None,
-                          "text": "post-write audit still running", "detail": ""})
+                          "text": "post-write audit still running", "detail": "", "ackable": False})
     items.sort(key=lambda i: (i["phase"] or "", i["code"]))
     items.sort(key=lambda i: i["batch"], reverse=True)
     items.sort(key=lambda i: i["level"] != "warn")
     if cap is not None and len(items) > cap:
         more = len(items) - cap
         items = items[:cap] + [{"code": "more", "text": f"{more} more"}]
+    return items
+
+
+def acked_items(batches, recent_names):
+    """The acknowledged `warn` flags of the batches `attention_items` looks at, one
+    `{level, code, batch, phase, text, detail, at, note}` each, batch name descending, then phase, then
+    code; no cap."""
+    recent = set(recent_names or [])
+    items = []
+    for b in batches:
+        name = b.get("name", "")
+        if b.get("status") == "done" and name not in recent:
+            continue
+        for f in b.get("flags") or []:
+            if f.get("level") == "warn" and f.get("acked"):
+                items.append({"level": "warn", "code": f["code"], "batch": name, "phase": f.get("phase"),
+                              "text": f["text"], "detail": f.get("detail") or "",
+                              "at": f["acked"].get("at", ""), "note": f["acked"].get("note", "")})
+    items.sort(key=lambda i: (i["phase"] or "", i["code"]))
+    items.sort(key=lambda i: i["batch"], reverse=True)
     return items

@@ -116,6 +116,29 @@ class PortalTriggersTest(CfqTestCase):
         self.assertEqual(closed["state"], "done")
         self.assertIn("done elsewhere", closed["closed"])
 
+    def test_flag_ack_triggers_a_portal_sync(self):
+        home = self._repos_dir / "home-flag"
+        home.mkdir()
+        repo = self.make_repo("repo-flag")
+        batch = "001-2026-12-01-demo"
+        impl = repo / ".claude" / "cfq" / "impl" / batch
+        (impl / "done").mkdir(parents=True)
+        (impl / "done" / "01-a.md").write_text("# A\n\n## Size\n\nS\n")
+        (impl / "report.json").write_text(json.dumps({
+            "repo": str(repo), "batch": batch, "started": "2026-12-01T09:00:00+00:00",
+            "phases": [{"phase": "01-a", "status": "green", "implemented": "x", "verification": "ok",
+                        "deviations": [], "errors": [], "triggers": [], "filesTouched": [],
+                        "parkedPlanEntries": [], "commit": "abc",
+                        "checks": [{"check": "e2e", "status": "skipped", "reason": "no browser"}]}],
+        }))
+        write_status(impl)
+        self.run_cfq("portal", "sync", str(repo), home=home, check=True)
+        self.run_cfq("flag", "ack", str(repo), batch, "--code", "checks-skipped", "--phase", "01-a",
+                     home=home, env=ON, check=True)
+        payload = self._payload(self._data(repo) / "batch" / f"{batch}.js")
+        flag = next(f for f in payload["flags"] if f["code"] == "checks-skipped")
+        self.assertIn("acked", flag)
+
     # ---- edge: htmlReport=false turns every automatic sync off, no reports/ at all -------------
 
     def test_edge_html_report_false_writes_nothing(self):
