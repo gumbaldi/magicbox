@@ -26,6 +26,35 @@ Expected: prints 1.
 
 COMMAND = 'python3 -c "print(1)"'
 
+LEFT_OUT_PHASE = """# Phase B
+
+## Summary
+
+Build the feature.
+
+## Changes
+
+1. Write `feature.txt`.
+2. Add a line to `CLAUDE.md` under the Notes heading.
+3. Update `sub/CLAUDE.md` with the new rule.
+
+## Verification
+
+```bash
+python3 -c "print(1)"
+```
+
+Expected: prints 1.
+
+```bash
+grep -c needle CLAUDE.md
+```
+
+Expected: prints 1.
+"""
+
+GREP_COMMAND = "grep -c needle CLAUDE.md"
+
 
 class TesterTest(CfqTestCase):
     """`tester brief|report|verdict`: what the checker gets, how its result is stored and what
@@ -161,6 +190,76 @@ class TesterTest(CfqTestCase):
         self.commit_file.unlink()
         self._assert_error(self._tester("brief", str(self.batch_dir)), "NO_HANDOVER")
         self.assertFalse(self.brief_file.exists())
+
+    def _left_out_worker_report(self, path=None, raw=None):
+        """A phase with three steps and two verifications, and a worker report that left a
+        `CLAUDE.md` edit out (`raw` replaces the report's text)."""
+        self.phase_file.write_text(LEFT_OUT_PHASE)
+        edit_path = path or f"{self.repo.resolve()}/CLAUDE.md"
+        report = {
+            "deviations": [
+                f"CLAUDE.md edit left out: {edit_path} — where: the Notes heading — "
+                "old: none — new: a line",
+                "an unrelated deviation",
+            ],
+            "checks": [
+                {"check": GREP_COMMAND, "status": "skipped", "attempted": "ran it",
+                 "reason": "depends on the left-out CLAUDE.md edit: file unchanged"},
+                {"check": COMMAND, "status": "ran", "result": "prints 1"},
+            ],
+        }
+        (self.batch_dir / ".worker-report.json").write_text(
+            raw if raw is not None else json.dumps(report))
+        return edit_path
+
+    def _brief_json(self):
+        self._brief()
+        return json.loads(self.brief_file.read_text())
+
+    def _step(self, number):
+        leads = {
+            1: "Write `feature.txt`.",
+            2: "Add a line to `CLAUDE.md` under the Notes heading.",
+            3: "Update `sub/CLAUDE.md` with the new rule.",
+        }
+        return {"step": number, "lead": leads[number]}
+
+    def test_brief_exempts_left_out_step_and_check(self):
+        edit_path = self._left_out_worker_report()
+        brief = self._brief_json()
+        self.assertEqual(brief["steps"], [self._step(1), self._step(3)])
+        self.assertEqual(brief["exempt"], [{**self._step(2), "path": edit_path}])
+        self.assertEqual(brief["verifications"], [{"command": COMMAND, "expected": "prints 1."}])
+        self.assertEqual(
+            brief["exemptChecks"], [{"command": GREP_COMMAND, "expected": "prints 1."}])
+        self.assertEqual(brief["leftOut"], [{"path": edit_path, "where": "the Notes heading"}])
+
+    def test_brief_path_boundary(self):
+        self._left_out_worker_report()
+        brief = self._brief_json()
+        self.assertIn(3, [s["step"] for s in brief["steps"]])
+        self.assertNotIn(3, [s["step"] for s in brief["exempt"]])
+
+    def test_brief_without_worker_report_is_unchanged(self):
+        self.phase_file.write_text(LEFT_OUT_PHASE)
+        brief = self._brief_json()
+        self.assertEqual((brief["exempt"], brief["exemptChecks"], brief["leftOut"]), ([], [], []))
+        self.assertEqual(brief["steps"], [self._step(1), self._step(2), self._step(3)])
+        self.assertEqual(len(brief["verifications"]), 2)
+
+    def test_brief_with_unreadable_worker_report_is_unchanged(self):
+        self._left_out_worker_report(raw="not json")
+        brief = self._brief_json()
+        self.assertEqual((brief["exempt"], brief["exemptChecks"], brief["leftOut"]), ([], [], []))
+        self.assertEqual(brief["steps"], [self._step(1), self._step(2), self._step(3)])
+        self.assertEqual(len(brief["verifications"]), 2)
+
+    def test_brief_unmatched_edit_exempts_nothing(self):
+        edit_path = self._left_out_worker_report(path=f"{self.repo.resolve()}/docs/OTHER.md")
+        brief = self._brief_json()
+        self.assertEqual(brief["leftOut"], [{"path": edit_path, "where": "the Notes heading"}])
+        self.assertEqual(brief["exempt"], [])
+        self.assertEqual(brief["steps"], [self._step(1), self._step(2), self._step(3)])
 
     # ---- report ----------------------------------------------------------------------------
 

@@ -14,6 +14,12 @@ one `{command, expected}` per fenced block of the phase's `## Verification` (`ex
 `testerReport` command -- removes an earlier `.tester-report.json` and prints `status`,
 `briefFile`, `prompt`, `model`, `effort` and `round`.
 
+A planned `CLAUDE.md` edit the worker left out (a `CLAUDE.md edit left out:` deviation of the stored
+`.worker-report.json`) is exempt: a step whose lead names the edit's path moves from `steps` to
+`exempt` (with its `path`, original step number kept), a block whose command contains a check the
+report lists as skipped for that reason moves from `verifications` to `exemptChecks`, and `leftOut`
+lists `{path, where}` per edit. A worker report that is missing or unreadable leaves all three empty.
+
 `<batch-dir>/.tester-state.json` is `{"rounds", "testerFailures", "verdict": null|"pass"|"fail"|
 "unavailable", "workerModel"}`; `worker commit` copies it into the ledger entry. Another worker
 model resets `rounds`, so that worker gets its own fix round; another phase starts a fresh state.
@@ -33,12 +39,13 @@ an unreadable one or a changed tree is a tester failure: `RETRY` once, then `ASK
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_brief import _section_lines, changes_steps  # noqa: E402
-from cfq_lib import errors, render, text as cfq_text  # noqa: E402
+from cfq_lib import errors, left_out, render, text as cfq_text  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -49,6 +56,7 @@ REPORT_FILE = ".tester-report.json"
 STATE_FILE = ".tester-state.json"
 WORKER_BRIEF = ".worker-brief.json"
 WORKER_COMMIT = ".worker-commit.json"
+WORKER_REPORT = ".worker-report.json"
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -100,6 +108,42 @@ def verifications(phase_text):
     return out
 
 
+def left_out_state(batch_dir):
+    """`(edits, skipped)` from the stored worker report: the `parse_deviation()` results of its
+    deviations and the `check` strings of its checks skipped because of a left-out edit. A report
+    that is missing or not a JSON object yields `([], [])`."""
+    try:
+        data = json.loads((batch_dir / WORKER_REPORT).read_text())
+    except (OSError, ValueError):
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
+    deviations = data.get("deviations")
+    checks = data.get("checks")
+    edits = [
+        edit for edit in map(left_out.parse_deviation, deviations if isinstance(deviations, list) else [])
+        if edit is not None
+    ]
+    skipped = [
+        c["check"] for c in (checks if isinstance(checks, list) else [])
+        if isinstance(c, dict) and c.get("status") == "skipped" and isinstance(c.get("check"), str)
+        and isinstance(c.get("reason"), str) and c["reason"].startswith(left_out.SKIP_REASON_PREFIX)
+    ]
+    return edits, skipped
+
+
+def names_path(lead, path, repo_root):
+    """True when `lead` names `path`, absolute or relative to `repo_root`, not as the tail of a
+    longer path."""
+    candidates = [path]
+    prefix = repo_root.rstrip("/") + "/"
+    if path.startswith(prefix):
+        candidates.append(path[len(prefix):])
+    return any(
+        re.search(r"(?<![\w./-])" + re.escape(candidate), lead) for candidate in candidates if candidate
+    )
+
+
 def cmd_brief(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     if not batch_dir.is_dir():
@@ -135,6 +179,23 @@ def cmd_brief(args):
 
     round_ = state["rounds"] + 1
     (batch_dir / REPORT_FILE).unlink(missing_ok=True)
+
+    edits, skipped = left_out_state(batch_dir)
+    steps, exempt = [], []
+    for i, s in enumerate(changes_steps(phase_text)):
+        entry = {"step": i + 1, "lead": s["lead"]}
+        hit = next((e for e in edits if names_path(s["lead"], e["path"], repo_root)), None)
+        if hit is None:
+            steps.append(entry)
+        else:
+            exempt.append({**entry, "path": hit["path"]})
+    checks, exempt_checks = [], []
+    for v in verifications(phase_text):
+        command = v["command"].strip()
+        if any(name.strip() and name.strip() in command for name in skipped):
+            exempt_checks.append(v)
+        else:
+            checks.append(v)
     render.write_json(brief_file, {
         "status": "OK",
         "batchDir": str(batch_dir),
@@ -144,10 +205,11 @@ def cmd_brief(args):
         "baseCommit": worker.get("baseCommit"),
         "diffCommand": "git diff --cached",
         "round": round_,
-        "verifications": verifications(phase_text),
-        "steps": [
-            {"step": i + 1, "lead": s["lead"]} for i, s in enumerate(changes_steps(phase_text))
-        ],
+        "verifications": checks,
+        "steps": steps,
+        "exempt": exempt,
+        "exemptChecks": exempt_checks,
+        "leftOut": edits,
         "commands": {
             "testerReport": f"{PLUGIN_ROOT}/bin/cfq tester report {batch_dir} <report-json-file>",
         },

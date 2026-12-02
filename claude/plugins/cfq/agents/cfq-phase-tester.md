@@ -21,6 +21,9 @@ one JSON object. Then read the phase file at `phaseFile`.
 - Read `git diff --cached --stat`, then `git diff --cached -- <path>` per file you need.
 - For every `steps[]` entry, decide `found` with `evidence`: a file plus a quoted line of the diff,
   or why the step is absent.
+- Entries in `exempt` and `exemptChecks` are left out on purpose: they are a planned `CLAUDE.md`
+  edit the worker was not allowed to make, and the orchestrator asks the user about it after your
+  check. Do not look for them, run them or report them, and do not count their absence as a finding.
 
 ## Rules
 
