@@ -208,8 +208,12 @@ batches**, planning and implementation side by side; the **Trends** tab holds th
 charts. A batch page opens with a result band and one card each for planning and implementation;
 its **Cost** tab splits tokens by planning and implementation, then by model, agent and phase, and
 marks a phase whose cost is far above the rolling baseline of its size with an info note. Times
-show calendar time and, where measured, active time. `/ifq` prints the link of the finished batch at its end, and `/cfq`
-names the portal path under `view reports`. Open batches, their unfinished phases and open inbox
+show calendar time and, where measured, active time. The repo list shows how many batches are In progress, Planned and Done per repo, and its badges
+read "N problems" and "N audit running". Every warning in **Needs attention** shows its cause, and
+its **Acknowledge** button copies a `bin/cfq flag ack …` command that removes the warning from the
+list and from every count until it changes; see the README's
+[Acknowledging a warning](../README.md#acknowledging-a-warning). `/ifq` prints the link of the
+finished batch at its end, and `/cfq` names the portal path under `view reports`. Open batches, their unfinished phases and open inbox
 entries carry "Open folder" and "Copy path" controls, so a plan can be edited before `/ifq`
 picks it up.
 

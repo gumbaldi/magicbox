@@ -267,6 +267,26 @@ without a full sync; the user preferred the mtime check to an unconditional rebu
 batches, a full rebuild took 0.24 s against 0.19 s filtered, so the check buys little speed and
 mainly keeps the sync cheap as the number of batches grows.
 
+## cfq: why acknowledging a warning is a CLI command that writes `report.json`
+
+A warning in "Needs attention" that the user has accepted should stop counting as a problem. The
+report is a set of static files read over `file://`, and a browser page cannot write them. The data
+layer already re-syncs the portal after every mutating verb, so a command plus a copy button gives
+acknowledgement without a server: **Acknowledge** copies `bin/cfq flag ack …`, the command stores
+the acknowledgement in the batch's `report.json` under `acks`, and the next sync marks the flag
+`acked` and leaves it out of the list, the badges, the Flags column and the Flagged filter. Nothing
+is deleted, the batch page keeps showing the acknowledged warning, and `flag unack` reverses it.
+
+The fingerprint of an acknowledgement is `(code, phase, text, detail, attempt)`: the text, the cause
+line and the attempt number are part of it, so a warning that changes or a phase that runs again is
+never hidden by an old acknowledgement. `security-new` is deliberately not acknowledgeable, and
+neither are the self-resolving states; a new security finding must be looked at, not dismissed.
+
+Two alternatives were rejected. A local server for one-click acknowledgement would break the
+file-only design of the portal for the same reasons as a local edit server (process lifecycle, write
+authorisation). Acknowledging a whole phase at once was rejected because it would hide a new warning
+of that phase behind an old decision; an acknowledgement applies to one warning.
+
 ## cfq: why phase state lives in `status.json` and the directories only mirror it
 
 Until now a phase's state was inferred from where its file lay: in the batch directory it was open,

@@ -453,7 +453,11 @@ locale.
 - **Overview** — what is running comes first: **Now** lists the running batches and the phase each
   is on, **Needs attention** lists the warnings of open batches and of the last ten finished ones
   (red phases, open questions, missing telemetry, undeclared files, language or security warnings)
-  plus batches waiting on an unknown dependency or the running audit, and **Last 10
+  plus batches waiting on an unknown dependency or the running audit. Each warning shows its cause
+  on a line of its own (which check was not run and why, which phase is red, which question is
+  open) and an **Acknowledge** button that copies a `bin/cfq flag ack …` command (see
+  [Acknowledging a warning](#acknowledging-a-warning)); acknowledged warnings leave the list and
+  every count and appear under a grey "N acknowledged" line, and on the batch page. **Last 10
   batches** shows planning and implementation side by side. Below sit the tabs Batches (sortable
   table with status, progress, dates, cost, deviations and flags), Trends (cost per batch, grouped
   by planning and implementation or by model, a size calibration of turns and output per phase
@@ -466,7 +470,7 @@ locale.
   context, Notes and Closing. Overview shows the batch's Background and Approach beside the list of
   phases and is the default when the batch has either; otherwise the page opens on Phases. Phases
   holds a timeline and the phase table; opening a phase shows its result (summary, verification,
-  deviations, observations, errors), its plan, its cost per model and layer, and its files with the
+  deviations, observations, errors, and its checks with status and reason), its plan, its cost per model and layer, and its files with the
   diffstat. The plan view leads with the summary and labels for size, model and dependencies,
   followed by the change steps, the affected files, the minor sections side by side and the context
   folded as "Technical context". Cost splits a batch into planning and implementation,
@@ -476,8 +480,11 @@ locale.
   written during the work; Closing shows the `finish` snapshot.
 - **Entry page** — the full text of one todo card or plan entry, with the batch and phase it
   came from and, for a plan entry, the batch it was parked into.
-- **Cross-repo index** (with `reportDir`) — one row per mirrored repo with its running batches and
-  attention count, sorted by last activity.
+- **Cross-repo index** (with `reportDir`) — one row per mirrored repo with the number of batches In
+  progress, Planned and Done, the open Todos and Inbox entries and the flags, sorted by last
+  activity; the running batch stays as a line under its row. The badges read "N problems" (the
+  warnings of "Needs attention") and "N audit running" (a plan's post-write audit has not finished);
+  both link to the repo's overview, and the problems badge lists the first three in its tooltip.
 
 Active time is shown next to calendar time wherever a batch, phase or part has it: the sum of the
 gaps of at most five minutes between the responses of the session and its sub-agents, so waiting
@@ -500,6 +507,28 @@ path" copies the file's path. The editor is a VS Code-family editor chosen by `e
 links always point at the repo's own folders, also when the page was opened from a
 `reportDir` copy. Changes show in the portal after the next sync, and `/ifq` lints the plans again
 at its start. The report link `/ifq` prints opens in the host's browser on WSL and native Windows.
+
+### Acknowledging a warning
+
+The portal is a set of static files and cannot write, so a warning you have accepted is
+acknowledged with a command; **Acknowledge** in "Needs attention" copies it ready to paste:
+
+```bash
+bin/cfq flag ack <repo-root> <batch> --code <code> [--phase <slug>] [--note <text>]
+bin/cfq flag unack <repo-root> <batch> --code <code> [--phase <slug>]
+bin/cfq flag list <repo-root> [--json]
+```
+
+`flag ack` stores the acknowledgement in the batch's `report.json` under `acks`; the next portal
+sync (every mutating verb triggers one) moves the warning out of the attention list, the badges,
+the Flags column and the Flagged filter. `flag unack` reverses it and `flag list` shows every
+acknowledgement. The acknowledgeable codes are `red-attempt`, `question`, `reopened`, `no-commit`,
+`no-telemetry`, `undeclared-files`, `checks-skipped`, `finish-errors` and `lang-issues`; a new
+security finding (`security-new`) cannot be acknowledged. An acknowledgement applies to one warning
+and lapses when the warning changes (its text, its cause line or its attempt number): a re-run
+phase or a changed cause brings the warning back. Nothing is deleted, so the batch page keeps
+showing acknowledged warnings with an acknowledged mark. The copied command holds the absolute
+`bin/cfq` path of the installed plugin version, which the next sync refreshes after a plugin update.
 
 ## Telemetry
 

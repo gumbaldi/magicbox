@@ -23,7 +23,7 @@ phase 04; `cfq_guard.py` (new) added as batch `019` phase 06; `cfq_portal.py` (n
 CLI-less `cfq_lib/markdown.py`, split out of `cfq_report.py`) added as batch `040` phase 01;
 the CLI-less `cfq_lib/flags.py` and `cfq_telemetry.py`'s `settle` verb added as batch `050`; the
 CLI-less `cfq_lib/phase_state.py` and `cfq_phase.py`'s `skip`/`unskip` verbs added as batch `051`;
-`cfq_tester.py` (new) added as batch `070`) —
+`cfq_tester.py` (new) added as batch `070`; `cfq_flag.py` (new) added as batch `074`) —
 `bin/cfq` itself stays shell by
 design, see Commands — three Markdown command aliases (`commands/`: `cfq`, `pfq`, `ifq`), and `evals/`, on-demand behavioural cases for the skill prose. No build step, no package
 manager; `bin/cfq doctor check` reports the host's dependency inventory (`bash`, `git` required,
@@ -398,11 +398,22 @@ the only values the viewer inserts as HTML — every other value reaches the DOM
 `textContent`. It is used by `cfq_portal.py` alone; `cfq_report.py`'s old Overview renderer was
 deleted as dead code (batch 047 phase 03). Each phase payload carries its plan file split into parts
 as `plan` (`summaryHtml`, `model`, `dependenciesHtml`, `files`, `sections`; `null` without a phase
-file) next to the whole-file `planHtml`, which the viewer renders for data that has no `plan`.
+file) next to the whole-file `planHtml`, which the viewer renders for data that has no `plan`. Every
+batch payload and the queue payload carry `cli` (`{bin, repo}`: the absolute `bin/cfq` path and the
+repo root, from which the viewer builds the command it copies), and a batch payload carries `acks`,
+the acknowledgements stored in the batch's `report.json` by `cfq flag ack`; `sync()` applies them
+with `cfq_lib/flags.py`'s `apply_acks()`, and `repo_counts()` adds `attention.top` (the first
+problems, for the badge tooltip).
 
 `cfq_lib/flags.py` derives the portal's flags (`warn`/`info`, thresholds as module constants, not
 settings) and the per-size baselines and calibration points in `queue.js` as pure functions over the
-batch payloads; `sync()` reads a batch outside the `--batch` filter back from its data file and only
+batch payloads. Every flag carries `detail` (the cause line, `""` when the data has none) and
+`attempt` (the phase attempt number or `null`); `ACKABLE_CODES` lists the codes a user may
+acknowledge (`red-attempt`, `question`, `reopened`, `no-commit`, `no-telemetry`,
+`undeclared-files`, `checks-skipped`, `finish-errors`, `lang-issues` — never `security-new`),
+`apply_acks()` marks a flag whose fingerprint `(code, phase, text, detail, attempt)` matches an
+acknowledgement with `acked = {at, note}`, and `acked_items()` lists those flags. An acknowledged
+flag is excluded from the attention list, every count, the badges and the Flags column. `sync()` reads a batch outside the `--batch` filter back from its data file and only
 recomputes its `flags`, unless a file in its batch directory is newer than that data file
 (`batch_newer_than()`, stat only) — then it is rebuilt, so hand edits show up. Every batch,
 written or not, is part of the `reportDir` mirror.
@@ -460,7 +471,8 @@ With `reportDir` set, `sync()` additionally mirrors every data file into
 `<reportDir>/<repo-basename>[-<hash>]/data/…`, writes `<reportDir>/data/repos.js` (the list of
 mirrored repos) and installs one global viewer shell at `reportDir` itself (batch 040 phase 03);
 every batch-affecting `bin/cfq` mutation (`park`, `phase` `record`/`commit`/`reopen`, `lock
-acquire`, `finish`, `batch ready`, `trash put`/`restore`, `note`'s mutating verbs, `dash render`)
+acquire`, `finish`, `batch ready`, `trash put`/`restore`, `note`'s mutating verbs, `flag
+ack`/`unack` (`cfq_flag.py`), `dash render`)
 fires `cfq_lib/portal_hook.py`'s `sync()` as a side effect after its own mutation succeeds — first
 `telemetry settle`, then the portal sync, the latter gated on `htmlReport` and neither touching
 the triggering verb's own exit code or stdout. The portal is the only HTML cfq produces; on demand,
