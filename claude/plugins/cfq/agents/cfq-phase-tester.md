@@ -17,7 +17,10 @@ one JSON object. Then read the phase file at `phaseFile`.
 - Run every `verifications[].command` exactly as written, from the repository root. Compare its
   output with `expected`, and record `observed` as one clause. An empty `expected` means the phase
   file's `## Verification` states the expectation after that block; when it states none, exit status
-  0 is expected.
+  0 is expected. When the output shows failing tests or specs, re-run only the failing ones, each on
+  its own through the runner's single-file or single-test option, once, before you judge. A check
+  that passes alone is `ok: true` with `observed` starting `flaky:` followed by the first failure in
+  one clause; one that fails alone is `ok: false`.
 - Read `git diff --cached --stat`, then `git diff --cached -- <path>` per file you need.
 - For every `steps[]` entry, decide `found` with `evidence`: a file plus a quoted line of the diff,
   or why the step is absent.
@@ -31,6 +34,8 @@ one JSON object. Then read the phase file at `phaseFile`.
 - Give no opinion on code quality or style.
 - Filter large output (`tail`, `grep`).
 - A command that cannot run counts as `ok: false`, with the error as `observed`.
+- Re-run nothing else: a passing check is never repeated, and a failing check gets exactly the one
+  single-spec re-run from Checks.
 
 ## Report
 

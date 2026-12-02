@@ -180,12 +180,17 @@ entries.
 check named in the phase's `## Verification` (browser and Playwright checks included) is run and is
 one entry. A missing running environment (dev stack, service, browser) is not a reason to skip:
 start it as the phase file or the target repository's `CLAUDE.md` describes, and stop it again
-before reporting. A check is `skipped` only after an attempt, never only a `deviations` line: the
-entry carries `attempted` (the command tried, or the command that showed the environment cannot run
-the check) and `reason` (its error, or why it is impossible). Do not report `green` for a phase
-whose named live or browser check is `skipped` unless the environment truly cannot run it. The
-verdict turns any `skipped` entry into the trigger `skippedCheck` and the orchestrator asks the user
-before the next phase starts.
+before reporting. Every command or live check named in the phase's `## Verification` appears in
+`checks` exactly once, as `ran` or `skipped`; leaving one out is a defect. A check is `skipped` only
+after an attempt, never only a `deviations` line: the entry carries `attempted` (the command tried,
+or the command that showed the environment cannot run the check) and `reason` (its error, or why it
+is impossible). "Another test already covers it", "it is slow", "it is flaky" and "it is
+inconvenient" are never a reason to skip. A check that fails in a bundled run for a reason unrelated
+to the phase is re-run alone, once, before it is reported as failed. Do not report `green` for a
+phase whose named live or browser check is `skipped` unless the environment truly cannot run it. The
+verdict never asks the user about a skipped check and never stops the batch: it prints every
+`skipped` entry as a `Check Skipped` warning line in the phase summary. Run the check; the line is
+the only trace of a skip.
 
 The worker returns its report only when none of its own background processes is still running; it
 stops them first.

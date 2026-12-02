@@ -76,6 +76,12 @@ form as `verification-filter`.
 A `## Verification` check that needs a running environment names the command that starts it and how
 to see that it is ready.
 
+**Exception: live and browser specs.** A check that drives a real browser, a running server or
+another shared live environment gets one command per spec file, each with its own `Expected:` line,
+not one bundled run: spec runs that share a login or other state fail on races unrelated to the
+phase, and the tester then reports the whole bundle as failed. Plain unit and fixture tests keep the
+single bundled command.
+
 ## 5. Size reflects verify-the-reuse work, not just new lines
 
 The three letters, anchored on the files a phase touches:
