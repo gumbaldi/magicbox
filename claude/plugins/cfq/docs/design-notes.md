@@ -821,7 +821,22 @@ parks each `outOfScope` finding as a `plan/` entry and gives the verdict `ASK` w
 `observations` and `deviations`: it misses what is worded differently and flags what is not a finding.
 `strictWorkerReport` (default on) is the rollback; off, the fields are read and nothing is acted on.
 The flags counter reports two numbers, the findings parked by the verdict and the skipped checks of the
-latest attempt.
+latest attempt. The question described here was removed later; see the next entry.
+
+## ifq: why a skipped check and a failed tester no longer ask
+
+The `skippedCheck` trigger asked once per skipped check, and in one batch it interrupted the user for a
+check that another spec already covered. Now the verdict lists the check as a `Check Skipped` warning
+line with its `attempted` and `reason` (`not stated` when the worker gave none) and the batch goes on:
+no resume round, no red phase. Rejected: resuming the worker until the check ran, which never ends or
+turns red when the environment cannot run the check, and a new setting, because the effect is only a
+line and `strictWorkerReport` plus the skipped-checks count in the batch report already give rollback
+and comparison. The worker must run every planned check and may not skip one because another test
+covers it. The tester re-runs a failing spec once on its own and notes `flaky:` when it then passes; a
+tester that is unavailable twice commits the phase unchecked with a `Tester` warning line. Planners
+write live and browser specs as one command each, so a single failure is isolated. `worker commit`
+rebuilds its result from state when the phase is already done, because the cause of one empty `phase
+commit` output was not found and recovery works whatever the cause.
 
 ## ifq: why a pre-existing failure is proven at the batch base commit
 

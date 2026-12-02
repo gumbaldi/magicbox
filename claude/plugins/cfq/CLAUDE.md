@@ -173,12 +173,11 @@ carries `baseCommit`, the commit a pre-existing failure is proven against)
 and `.worker-report.json` (written by `cfq worker report`, under `strictWorkerReport` or a deferred commit,
 read by `cfq worker verdict --from-file`, which removes it unless the phase still waits for the tester), plus,
 while `testerModel` is not `off`, `.worker-commit.json` (written by `cfq worker report --message-file`,
-consumed by `cfq worker commit`), `.tester-brief.json`, `.tester-report.json` and `.tester-state.json`
+consumed by `cfq worker commit`; called again for a phase that is already `done` with a commit sha in the ledger, or after a `phase commit` that printed nothing in that state, `cfq worker commit` rebuilds its result from `status.json` and the ledger (`recovered: true`) instead of failing), `.tester-brief.json`, `.tester-report.json` and `.tester-state.json`
 (copied into the ledger entry as `tester`; it also holds `rejectedReports`, the count of tester reports
 rejected for missing coverage) may sit in a batch directory next to `status.json`. The tester briefing carries `exempt`, `exemptChecks`
 and `leftOut`, which name the steps and checks exempt because a `CLAUDE.md` edit was left out on purpose. `cfq worker verdict` parks the report's `outOfScope`
-findings as `plan/` entries (a finding that an entry in `plan/` or `plan/done/` already holds is skipped) and raises the `skippedCheck` trigger for a planned check the report lists
-as not run; for a deferred phase it returns `askBeforeCommit` instead, so the question comes before `cfq worker commit`. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
+findings as `plan/` entries (a finding that an entry in `plan/` or `plan/done/` already holds is skipped) and lists a planned check the report names as not run in `skippedChecks` and as one `Check Skipped` status line each; it raises no trigger and asks nothing; for a deferred phase it returns `askBeforeCommit` instead, so the question comes before `cfq worker commit`. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
 session and per phase) and `.maintenance` (the maintenance-run marker) stay at the queue root, not
 inside any of the three subdirectories — `.lock` is held by the currently running
 `implement-for-queue` session, liveness derived from the holder's transcript mtime. Apart from phase

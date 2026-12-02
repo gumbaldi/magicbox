@@ -120,10 +120,11 @@ never its code. The worker reads its briefing from a file in the batch directory
 (`.worker-brief.json`, written by `bin/cfq worker brief`); the orchestrator passes only the path.
 The report comes back the same way: the worker stores it as `.worker-report.json` with
 `bin/cfq worker report`, and the orchestrator reads it with `bin/cfq worker verdict --from-file`, so
-a resumed worker's report arrives too. A planned check the report lists as skipped needs
-`attempted` (what was tried) and `reason`, and the orchestrator asks you before it goes on; the batch
-report counts the planned and the skipped checks. Setting `strictWorkerReport` (default on) to
-`false` turns off the evidence rule and that question; with the tester off it also turns off the
+a resumed worker's report arrives too. A planned check the report lists as skipped is shown as a
+`Check Skipped` warning line in the phase summary with `attempted` and `reason` (`not stated` when the
+worker gave none); it never asks and never stops the batch. The worker must run every planned check,
+and the batch report counts the planned and the skipped checks. Setting `strictWorkerReport` (default
+on) to `false` turns off reading the `checks` list and parking out-of-scope findings; with the tester off it also turns off the
 stored report, and the returned message is then the only report.
 When a worker is not allowed to make a planned `CLAUDE.md` edit, it reports the exact text and the
 orchestrator asks you; on **Apply it** the orchestrator makes the edit itself and commits it
@@ -134,11 +135,12 @@ The worker stops at a staged tree, and the `cfq-phase-tester` agent re-runs the 
 matches every planned step against the diff. A pass lets the orchestrator commit the phase
 (`bin/cfq worker commit`). On a finding the same worker gets one fix round, then the phase goes to
 the next stronger worker model; where there is none, or the phase was already escalated, you are
-asked. A tester that fails twice (no usable report, or a changed staged tree) asks you too: commit
-without a check, or stop the batch. The tester's report must cover the briefed steps and checks: a
+asked. A tester that fails twice (no usable report, or a changed staged tree) does not ask: the phase is
+committed unchecked, with a `Tester` warning line. A spec that fails in the tester's run is re-run
+once on its own; if it then passes it is noted as `flaky:` and does not count as a failure. The tester's report must cover the briefed steps and checks: a
 report that misses a step, lists fewer checks than briefed or fails without naming one is rejected
 and counted, and `testerStrictReport false` switches that off. A check the worker could not run for a
-held-back commit is asked before the commit, while the answer can still change the staged tree. With `testerModel off` the worker commits its own phase, with
+held-back commit is shown as a `Check Skipped` warning line, not asked. With `testerModel off` the worker commits its own phase, with
 no check in between. Classic mode has no tester.
 
 In practice this means no `/clear`-and-`/model sonnet` cycle between phases: the
