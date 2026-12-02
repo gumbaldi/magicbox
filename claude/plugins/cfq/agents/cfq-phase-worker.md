@@ -220,6 +220,12 @@ Under `deferred` the worker stops at "staged", and the orchestrator commits afte
    `--message-file <message-file>`.
 4. Commit nothing.
 
+A resume that asks to run a skipped check happens before any commit. Run it. When it passes, store
+the report again with the check as `ran` and `--message-file`. When it needs a fix, fix it, `git
+add` and store the report again with a fresh message file. When it cannot be fixed, run
+`commands.phaseRecordRed` and store the report with status `red` and no `--message-file`.
+`commands.phaseReopen` is not used.
+
 Under `worker` the worker commits itself — the orchestrator's next step runs
 `bin/cfq worker verdict` on this run's own report, and that check must run against a committed tree:
 

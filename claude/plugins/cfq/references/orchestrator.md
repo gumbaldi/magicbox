@@ -80,7 +80,8 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
 - `TEST` → follow section **3a. Tester**. Under `--defer-commit`, while the phase is still open, a
   `green` report reaches the verdict only this way: `NO_REPORT`, or `CONTINUE` / `ASK` on a `green`
   report, means no handover is stored. Never pipe the report on stdin then; resume the worker
-  (section 4) to store it with `--message-file`.
+  (section 4) to store it with `--message-file`. A non-empty `askBeforeCommit` is asked first, at
+  step 0 of section 3a.
 - `CONTINUE` → render the phase summary (step 5 below), then back to step 1 for the next phase.
 - `ASK` → resolve what can be resolved from `.batch-context.md`, the phase file and settings;
   relay only what genuinely can't be resolved as one `AskUserQuestion`. This covers both the
@@ -91,6 +92,8 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
   Size**: at most 4 per call, more in further calls), each naming its check, `attempted` and
   `reason`, with the options accept as skipped · run it now · stop the batch. One "stop the batch"
   answer stops it; all "run it now" checks go to the worker in one resume through section 4.
+  Under `--defer-commit` this question is asked at `TEST` (section 3a, step 0) and `worker commit`
+  never raises `skippedCheck`.
   A deviation starting `CLAUDE.md edit left out:` is not resolved this way; it follows
   **Left-out `CLAUDE.md` edit** below, before any other question of the same report. A skipped check
   whose `reason` starts `depends on the left-out CLAUDE.md edit` is part of that path.
@@ -116,6 +119,15 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
 Runs on a `TEST` verdict: the phase is staged and not committed. Keep that result's
 `parkedPlanEntries`; section 5 lists those of every `TEST` result of the phase.
 
+0. When the `TEST` result's `askBeforeCommit` is non-empty and this phase has not asked yet, relay
+   it as the `skippedCheck` question of section 3's `ASK` bullet — one `AskUserQuestion` call with
+   one question per entry (`interaction-policy.md`'s **Dialog Size**), each naming its check,
+   `attempted` and `reason`, with the options accept as skipped · run it now · stop the batch.
+   Accept → step 1. Run it now → resume the same worker per section 4 with the message that the
+   phase is still uncommitted: run the check, fix in the staged tree when it needs a fix, and store
+   the report again with `--message-file`; then run section 3's `--from-file` verdict call again (it
+   returns `TEST`) and continue at step 1 without asking again — entries still skipped are named in
+   the phase summary. Stop → `POSTCHECKS`.
 1. Run `bin/cfq tester brief "<batch-dir>"`. On `TESTER_OFF`, continue at step 4 directly.
 2. Spawn one `cfq:cfq-phase-tester` sub-agent with the call's `prompt` as its prompt, `model` as its
    model and `effort` as its effort.

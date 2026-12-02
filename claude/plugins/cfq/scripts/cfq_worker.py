@@ -64,7 +64,9 @@ environment cannot run it) and `reason` (the error, or why it is impossible). Wi
 `strictWorkerReport` on a malformed list or a `skipped` entry without both fails
 `MALFORMED_REPORT`, naming the check, before anything is parked, and every accepted `skipped` entry
 adds the trigger `skippedCheck` (so the verdict is `ASK`); the result's `skippedChecks` lists
-`{check, attempted, reason}` for each. A report without `checks` is accepted. The
+`{check, attempted, reason}` for each. A deferred phase asks at `TEST` instead: that result's
+`askBeforeCommit` holds the entries not caused by a left-out CLAUDE.md edit, and `worker commit`
+never raises `skippedCheck`. A report without `checks` is accepted. The
 `green` result carries `parkedPlanEntries` (the paths parked here, `[]` when none) and `commit`
 (the sha string or `null`).
 
@@ -86,7 +88,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import cfq_report  # noqa: E402
 from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
-from cfq_lib import errors, phase_state, render  # noqa: E402
+from cfq_lib import errors, left_out, phase_state, render  # noqa: E402
 from cfq_lib.paths import plan_dir  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
@@ -540,6 +542,10 @@ def cmd_verdict(args):
     )
     if pending:
         result["verdict"] = "TEST"
+        result["askBeforeCommit"] = [
+            e for e in result.get("skippedChecks") or []
+            if not e["reason"].startswith(left_out.SKIP_REASON_PREFIX)
+        ]
         result["statusLines"] = []
     if args.from_file:
         result["report"] = report
@@ -643,7 +649,7 @@ def cmd_commit(args):
     for name in (REPORT_FILE, COMMIT_FILE, TESTER_STATE_FILE):
         (batch_dir / name).unlink(missing_ok=True)
     # `verdict` already parked `outOfScope`; only the triggers are derived again.
-    skipped = strict_worker_report(batch_dir) and skipped_checks(report.get("checks") or [])
+    skipped = []  # the skipped-check question was asked at TEST, before this commit
     triggers = green_triggers(report, skipped)
     print(render.dump_json({
         **result, "verdict": "ASK" if triggers else "CONTINUE", "triggers": triggers,
