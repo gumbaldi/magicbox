@@ -21,14 +21,17 @@ report lists as skipped for that reason moves from `verifications` to `exemptChe
 lists `{path, where}` per edit. A worker report that is missing or unreadable leaves all three empty.
 
 `<batch-dir>/.tester-state.json` is `{"rounds", "testerFailures", "verdict": null|"pass"|"fail"|
-"unavailable", "workerModel"}`; `worker commit` copies it into the ledger entry. Another worker
+"unavailable", "workerModel", "rejectedReports"}`; `worker commit` copies it into the ledger entry. Another worker
 model resets `rounds`, so that worker gets its own fix round; another phase starts a fresh state.
 
 `report` stores the checker's JSON object (`-` is standard input) as `.tester-report.json` and adds
 `treeChanged`, true when the staged tree no longer equals the handed-over one. It refuses with
 `MALFORMED_REPORT`, writing nothing, an object without `phase`, `verdict` (`pass`|`fail`),
 `checks` (`{command, expected, observed, ok}`) and `steps` (`{step, found, evidence}`), and a
-`pass` holding a failed check or a missing step.
+`pass` holding a failed check or a missing step. While `testerStrictReport` is on it also refuses,
+and counts in `rejectedReports`, a report whose step numbers are not exactly the briefing's `steps`,
+one with fewer `checks` than the briefing's `verifications`, and a `fail` that names no failed check
+or missing step.
 
 `verdict` reads and removes the stored report (`NO_HANDOVER` without a briefing and state) and
 returns `COMMIT` on a pass; on a fail `FIX` once, then `ESCALATE`, both with `findings`. No report,
@@ -172,9 +175,13 @@ def cmd_brief(args):
     except (OSError, ValueError):
         state = None
     if state is None:
-        state = {"rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": worker["model"]}
+        state = {
+            "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": worker["model"],
+            "rejectedReports": 0,
+        }
     elif state.get("workerModel") != worker["model"]:
         state.update(rounds=0, workerModel=worker["model"])
+    state.setdefault("rejectedReports", 0)
     render.write_json(batch_dir / STATE_FILE, state)
 
     round_ = state["rounds"] + 1
@@ -251,6 +258,37 @@ def report_error(report):
     return None
 
 
+def strict_report(repo_root):
+    """False only when the `testerStrictReport` setting reads `false`; any failure means True."""
+    got = cfq_run("settings", "get", "--repo", repo_root, "testerStrictReport")
+    return not (got.returncode == 0 and got.stdout.strip().lower() == "false")
+
+
+def coverage_error(report, brief):
+    """Why a well-formed report does not cover its briefing, or None."""
+    want = sorted(s["step"] for s in brief.get("steps", []))
+    got = sorted(s["step"] for s in report["steps"])
+    if got != want:
+        return f"steps must report exactly the briefed steps {want}, got {got}"
+    need = len(brief.get("verifications", []))
+    if len(report["checks"]) < need:
+        return f"checks must hold at least {need} entries (one per briefed verification), got {len(report['checks'])}"
+    if report["verdict"] == "fail" and all(c["ok"] for c in report["checks"]) and all(
+        s["found"] for s in report["steps"]
+    ):
+        return "a fail must name a failed check (ok false) or a missing step (found false)"
+    return None
+
+
+def count_rejection(batch_dir):
+    try:
+        state = json.loads((batch_dir / STATE_FILE).read_text())
+        state["rejectedReports"] = state.get("rejectedReports", 0) + 1
+        render.write_json(batch_dir / STATE_FILE, state)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def cmd_report(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     try:
@@ -261,6 +299,15 @@ def cmd_report(args):
     problem = report_error(report)
     if problem:
         errors.fail("MALFORMED_REPORT", detail=problem)
+    if strict_report(repo_root_of(batch_dir)):
+        try:
+            brief = json.loads((batch_dir / BRIEF_FILE).read_text())
+            problem = coverage_error(report, brief) if isinstance(brief, dict) else None
+        except (OSError, ValueError, KeyError, TypeError):
+            problem = None
+        if problem:
+            count_rejection(batch_dir)
+            errors.fail("MALFORMED_REPORT", detail=problem)
     handover = read_object(batch_dir / WORKER_COMMIT, "tree")
     report["treeChanged"] = staged_tree(repo_root_of(batch_dir)) != handover["tree"]
     report_file = batch_dir / REPORT_FILE

@@ -46,5 +46,7 @@ standard input:
 }
 ```
 
-`verdict` is `pass` only when every check is `ok` and every step is `found`. A rejected report names
-what is wrong: correct it and store it again. Then reply with one line.
+`verdict` is `pass` only when every check is `ok` and every step is `found`. The report lists every
+number of `steps` in the briefing and at least one check per `verifications` entry; a `fail` names the
+failed check or the missing step. A rejected report names what is wrong: correct it and store it
+again. Then reply with one line.

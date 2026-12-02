@@ -197,6 +197,7 @@ class SettingsTest(CfqTestCase):
             "implModels": "sonnet,haiku",
             "orchestratorMode": "true",
             "strictWorkerReport": "true",
+            "testerStrictReport": "true",
             "baseBranchStrategy": "chainTip",
             "orchestratorModels": "sonnet",
             "planExploreModel": "haiku",
@@ -358,6 +359,20 @@ class SettingsTest(CfqTestCase):
                                env={"CFQ_STRICT_WORKER_REPORT": "1"}).stdout.strip()
             self.assertEqual(got, "true")
         proc = self.run_cfq("settings", "set", "strictWorkerReport", "yes", home=self.home)
+        self.assertNotEqual(proc.returncode, 0)
+
+    # 5g3. testerStrictReport: default true, repo round-trip, env, bool validation
+    def test_05g3_tester_strict_report(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "testerStrictReport").stdout.strip()
+        self.assertEqual(got, "true")
+        with tempfile.TemporaryDirectory() as fixture_s:
+            self.run_cfq("settings", "set", "--repo", fixture_s, "testerStrictReport", "false", home=self.home, check=True)
+            self.assertEqual(self.run_cfq(
+                "settings", "get", "--repo", fixture_s, "testerStrictReport", home=self.home).stdout.strip(), "false")
+            got = self.run_cfq("settings", "get", "testerStrictReport", home=self.home,
+                               env={"CFQ_TESTER_STRICT_REPORT": "0"}).stdout.strip()
+            self.assertEqual(got, "false")
+        proc = self.run_cfq("settings", "set", "testerStrictReport", "yes", home=self.home)
         self.assertNotEqual(proc.returncode, 0)
 
     # 5i. batchReview / batchReviewFindings: default, every allowed value (global and repo),
@@ -1260,7 +1275,7 @@ class SettingsTest(CfqTestCase):
             },
             "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead", "dialogLines"},
             "implementation": {
-                "orchestratorMode", "strictWorkerReport", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
+                "orchestratorMode", "strictWorkerReport", "testerStrictReport", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
                 "implBlockedPlugins",
                 "phaseCommitCommand",
                 "batchReview", "batchReviewFindings", "requiredTools",
