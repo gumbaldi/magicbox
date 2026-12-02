@@ -539,6 +539,7 @@
       }
       body.appendChild(t);
       body.appendChild(C.el(doc, "div", item.text, "sub"));
+      if (item.detail) body.appendChild(C.el(doc, "div", item.detail, "sub faint detail"));
       row.appendChild(body);
       row.appendChild(C.el(doc, "span", ATTENTION_PILL[item.code] || item.code, "pill " + level));
       list.appendChild(row);

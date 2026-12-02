@@ -263,6 +263,58 @@ class BatchFlagsTest(unittest.TestCase):
             (None, "info", "provisional"),
         ])
 
+    def test_flags_carry_detail_and_attempt(self):
+        p = phase(attempts=[attempt("red"), attempt("red", observations=["x"])])
+        got = F.phase_flags(p, {}, ROOT)
+        self.assertTrue(got)
+        for f in got:
+            self.assertEqual(f["attempt"], 2)
+            self.assertIn("detail", f)
+        b = batch([], closing={"errors": ["telemetry: x"], "lang": {}, "security": {}})
+        flags = F.batch_flags(b, {}, ROOT)
+        self.assertEqual([f["code"] for f in flags], ["finish-errors"])
+        self.assertIsNone(flags[0]["attempt"])
+
+    def test_skipped_checks_detail(self):
+        checks = [
+            {"check": "browser", "status": "skipped", "reason": "no browser"},
+            {"check": "playwright", "status": "skipped", "reason": "not started"},
+            {"check": "third", "status": "skipped"},
+            {"check": "ok", "status": "ran", "result": "ok"},
+        ]
+        got = F.phase_flags(phase(attempts=[attempt(checks=checks)]), {}, ROOT)
+        f = [x for x in got if x["code"] == "checks-skipped"][0]
+        self.assertEqual(f["text"], "3 planned checks not run")
+        self.assertEqual(f["detail"], "browser \u2014 no browser; playwright \u2014 not started +1 more")
+        one = F.phase_flags(phase(attempts=[attempt(checks=[{"check": "x", "status": "skipped"}])]), {}, ROOT)
+        self.assertEqual([x["detail"] for x in one if x["code"] == "checks-skipped"], ["x"])
+        res = F.phase_flags(
+            phase(attempts=[attempt(checks=[{"check": "y", "status": "skipped", "result": "not run"}])]), {}, ROOT)
+        self.assertEqual([x["detail"] for x in res if x["code"] == "checks-skipped"], ["y \u2014 not run"])
+
+    def test_red_detail(self):
+        def red_detail(attempts):
+            got = F.phase_flags(phase(attempts=attempts), {}, ROOT)
+            return [f["detail"] for f in got if f["code"] == "red-attempt"]
+        self.assertEqual(red_detail([attempt("red", errors=["boom: failed\nsecond line"])]), ["boom: failed"])
+        self.assertEqual(red_detail([attempt("red", errors=[])]), [""])
+        self.assertEqual(red_detail([attempt("red"), attempt("green")]), [""])
+
+    def test_question_detail(self):
+        got = F.phase_flags(phase(attempts=[attempt("question", question="Use A or B?")]), {}, ROOT)
+        self.assertEqual([f["detail"] for f in got if f["code"] == "question"], ["Use A or B?"])
+        long = F.phase_flags(phase(attempts=[attempt("question", question="q" * 300)]), {}, ROOT)
+        detail = [f["detail"] for f in long if f["code"] == "question"][0]
+        self.assertEqual(len(detail), 160)
+        self.assertTrue(detail.endswith("\u2026"))
+
+    def test_finish_errors_detail(self):
+        def detail(errors):
+            got = F.batch_flags(batch([], closing={"errors": errors, "lang": {}, "security": {}}), {}, ROOT)
+            return [f["detail"] for f in got if f["code"] == "finish-errors"]
+        self.assertEqual(detail(["telemetry: x", "report: y"]), ["telemetry: x (+1 more)"])
+        self.assertEqual(detail(["telemetry: x"]), ["telemetry: x"])
+
     def test_closing_flags_negatives(self):
         clean = {"errors": [], "lang": {"issues": 0}, "security": {"new": {}}}
         self.assertEqual(F.batch_flags(batch([], closing=clean), {}, ROOT), [])
@@ -296,7 +348,14 @@ class AttentionItemsTest(unittest.TestCase):
         self.assertEqual(F.attention_items([done], []), [])
         got = F.attention_items([done], ["001-b"])
         self.assertEqual(got, [{"level": "warn", "code": "red-attempt", "batch": "001-b",
-                                "phase": "01-a", "text": "red-attempt text"}])
+                                "phase": "01-a", "text": "red-attempt text", "detail": ""}])
+
+    def test_items_carry_detail(self):
+        with_detail = dict(wflag(), detail="d")
+        got = F.attention_items([ab("001-b", flags=[with_detail, wflag("question", None)])], [])
+        self.assertEqual({i["code"]: i["detail"] for i in got}, {"red-attempt": "d", "question": ""})
+        waiting = F.attention_items([ab("002-b", "planned", unknownDeps=["x"]), ab("003-c", "planning", audit=True)], [])
+        self.assertEqual([i["detail"] for i in waiting], ["", ""])
 
     def test_info_flags_are_not_listed(self):
         self.assertEqual(F.attention_items([ab("001-b", flags=[wflag("cost-outlier", level="info")])], []), [])

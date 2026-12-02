@@ -362,7 +362,7 @@ export function fixtureQueue() {
       haiku: { phases: 1, firstAttemptGreen: 1, escalated: 0, testerChecked: 1, testerFound: 0, turnsMedian: 14, outputMedian: 90, billableMedian: 3000 },
     },
     attention: [
-      { level: "warn", code: "red-attempt", batch: "047-2026-10-01-gamma-progress", phase: "01-a", text: "phase is red" },
+      { level: "warn", code: "red-attempt", batch: "047-2026-10-01-gamma-progress", phase: "01-a", text: "phase is red", detail: "tests failed: 2 red" },
       { level: "plan", code: "audit-running", batch: "049-2026-10-05-epsilon-planned", phase: null, text: "plan audit running" },
     ],
     attentionCounts: { warn: 1, plan: 1 },
@@ -466,6 +466,7 @@ export function fixtureBatch(kind = "done") {
         attempt({ status: "red", summary: "", errors: ["AssertionError: boom"], commit: "", diffstat: null, time: { from: "2026-10-01T09:00:00Z", until: "2026-10-01T09:20:00Z", wallclock_s: 1200, active_s: 900 } }),
         attempt({
           deviations: ["Touched an extra file"], observations: ["The helper is duplicated"],
+          checks: [{ check: "browser smoke", status: "skipped", reason: "no browser" }, { check: "unit suite", status: "ran", result: "ok" }],
           parkedPlanEntries: ["plan/2026-10-01-follow-up.md"], settled: false,
           time: { from: "2026-10-01T10:00:00Z", until: "2026-10-01T10:40:00Z", wallclock_s: 2400, active_s: null },
         }),

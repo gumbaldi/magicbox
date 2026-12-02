@@ -203,6 +203,8 @@ test("Needs attention: warn and plan items link to their batch and phase; the em
   assert.deepEqual(links(items[0]), ["#/batch/047-2026-10-01-gamma-progress", "#/batch/047-2026-10-01-gamma-progress/phase/01-a"]);
   assert.match(collectText(byClass(items[0], "t")[0]), /047\s+\/ 01 · A/);
   assert.equal(collectText(byClass(items[0], "sub")[0]).trim(), "phase is red");
+  assert.equal(collectText(byClass(items[0], "detail")[0]).trim(), "tests failed: 2 red");
+  assert.equal(byClass(items[1], "detail").length, 0);
   assert.equal(collectText(byClass(items[0], "pill")[0]), "red");
   assert.deepEqual(links(items[1]), ["#/batch/049-2026-10-05-epsilon-planned"]);
   assert.match(collectText(byClass(items[1], "t")[0]), /049 · epsilon planned/);

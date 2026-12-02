@@ -475,6 +475,23 @@
     return n + (n === 1 ? " file" : " files") + " · +" + (stat.insertions || 0) + " −" + (stat.deletions || 0);
   }
 
+  function checksList(doc, checks) {
+    var C = core();
+    var ul = C.el(doc, "ul", null, "plain-list checks");
+    checks.forEach(function (c) {
+      if (!c || typeof c !== "object") return;
+      var li = C.el(doc, "li");
+      var skipped = c.status === "skipped";
+      li.appendChild(C.el(doc, "span", skipped ? "not run" : "ran", skipped ? "pill pill-question" : "pill ok"));
+      li.appendChild(C.text(doc, " "));
+      li.appendChild(C.inlineCode(doc, String(c.check || "unnamed check")));
+      var why = String(c.reason || c.result || "");
+      if (why) li.appendChild(C.el(doc, "span", " \u2014 " + why, "faint"));
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+
   function renderResult(doc, root, ctx, phase, attempt) {
     var C = core();
     if (!attempt) {
@@ -492,6 +509,7 @@
     defRow(doc, dl, "Verification", attempt.verification ? prewrap(doc, attempt.verification) : none(doc));
     defRow(doc, dl, "Deviations", textList(doc, attempt.deviations));
     defRow(doc, dl, "Observations", textList(doc, attempt.observations));
+    if (Array.isArray(attempt.checks) && attempt.checks.length) defRow(doc, dl, "Checks", checksList(doc, attempt.checks));
 
     var errors = attempt.errors || [];
     if (errors.length) {

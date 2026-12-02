@@ -192,7 +192,7 @@ test("opening a row shows sub-tabs and the Result of the latest attempt", () => 
   assert.deepEqual(byClass(panel, "subtab").map((b) => b.textContent), ["Result", "Plan", "Cost", "Files"]);
   assert.equal(byClass(panel, "subtab active")[0]?.textContent ?? byClass(panel, "active")[0].textContent, "Result");
   const text = collectText(panel);
-  for (const label of ["Implemented", "Verification", "Deviations", "Observations", "Mode", "Diffstat", "Commit"]) {
+  for (const label of ["Implemented", "Verification", "Deviations", "Observations", "Checks", "Mode", "Diffstat", "Commit"]) {
     assert.match(text, new RegExp(label));
   }
   assert.match(text, /Built it\./);
@@ -201,6 +201,10 @@ test("opening a row shows sub-tabs and the Result of the latest attempt", () => 
   assert.match(text, /2 files · \+30 −4/);
   assert.match(text, /provisional/);
   assert.match(text, /orchestrator/);
+  assert.match(text, /browser smoke/);
+  assert.match(text, /not run/);
+  assert.match(text, /no browser/);
+  assert.match(text, /unit suite/);
   assert.doesNotMatch(text, /Errors/);
   assert.doesNotMatch(text, /Triggers/);
   assert.ok(links(panel).includes("#/entry/plan-2026-10-01-follow-up"));
@@ -210,6 +214,15 @@ test("opening a row shows sub-tabs and the Result of the latest attempt", () => 
   // Closing hides the detail again without touching the hash.
   fire(toggle, "click");
   assert.equal(toggle.attrs["aria-expanded"], "false");
+});
+
+test("a phase whose attempt has no checks renders no Checks row", () => {
+  const { root } = draw(fixtureBatch("done"));
+  const toggle = rowToggles(root)[0];
+  fire(toggle, "click");
+  const panel = byClass(root, "phase-detail")[0];
+  assert.deepEqual(byTag(panel, "dt").map((d) => d.textContent).filter((t) => t === "Checks"), []);
+  assert.doesNotMatch(collectText(panel), /Checks/);
 });
 
 test("commit is plain text without a commit URL; clean attempts say none", () => {
