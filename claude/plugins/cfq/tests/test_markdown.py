@@ -173,6 +173,45 @@ class MarkdownListBlocksTest(unittest.TestCase):
         self.assertEqual(md_min("```\nx\n```"), "<pre><code>x</code></pre>")
 
 
+class MarkdownListTableQuoteTest(unittest.TestCase):
+    def test_table_after_blank_line_stays_inside_the_item(self):
+        out = md_min("- a\n\n  | h |\n  |---|\n  | v |")
+        self.assertEqual(
+            out,
+            "<ul><li>a<table><thead><tr><th>h</th></tr></thead>"
+            "<tbody><tr><td>v</td></tr></tbody></table></li></ul>",
+        )
+
+    def test_quote_after_blank_line_stays_inside_the_item(self):
+        self.assertEqual(
+            md_min("- a\n\n  > q1\n  > q2"),
+            "<ul><li>a<blockquote><p>q1 q2</p></blockquote></li></ul>",
+        )
+        self.assertEqual(
+            md_min("- a\n\n  > q1\n  >\n  > q2"),
+            "<ul><li>a<blockquote><p>q1</p><p>q2</p></blockquote></li></ul>",
+        )
+
+    def test_text_after_the_block_still_joins_the_item(self):
+        out = md_min("- a\n\n  > q\n\n  more")
+        self.assertEqual(out.count("<li>"), 1)
+        self.assertIn("<blockquote><p>q</p></blockquote><p>more</p></li>", out)
+
+    def test_top_level_table_after_blank_line_still_closes_the_list(self):
+        out = md_min("- a\n\n| h |\n|---|\n| v |")
+        self.assertTrue(out.startswith("<ul><li>a</li></ul><table>"))
+
+    def test_indented_pipe_text_without_separator_stays_a_paragraph(self):
+        self.assertEqual(
+            md_min("- a\n\n  | not | a table"),
+            "<ul><li>a<p>| not | a table</p></li></ul>",
+        )
+
+    def test_nested_item_gets_the_block(self):
+        out = md_min("- a\n  - b\n\n    > q")
+        self.assertIn("<li>b<blockquote><p>q</p></blockquote></li>", out)
+
+
 class MarkdownTableTest(unittest.TestCase):
     def test_header_separator_and_body_rows(self):
         out = md_min("| Name | Note |\n|---|---|\n| **a** | `x` |\n| b | c |\n")
