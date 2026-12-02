@@ -1,3 +1,9 @@
+- batchNumber: 75
+  batch: 075-2026-12-02-ifq-no-questions-about-skipped-checks
+  status: parked
+- batchNumber: 74
+  batch: 074-2026-12-02-report-overview-counts-badges-and-acknowledge
+  status: parked
 - batchNumber: 73
   batch: 073-2026-12-01-inbox-cleanup-worker-tester-markdown-docs
   status: parked
