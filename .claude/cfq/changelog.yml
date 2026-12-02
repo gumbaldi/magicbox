@@ -3,7 +3,27 @@
   branch: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks
   base: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
   started: 2026-12-02
-  status: in-progress
+  status: done
+  finished: 2026-12-02
+  phases:
+    - phase: "01-verdict-reports-skipped-checks-without-asking"
+      status: "green"
+      summary: "verdict and worker commit list skipped checks as Check Skipped warning lines with no trigger; missing attempted/reason shown as not stated"
+    - phase: "02-tester-outage-commits-without-asking"
+      status: "green"
+      summary: "cmd_verdict returns COMMIT with a warn Tester line after the second tester failure instead of ASK with a question; the test for it now expects COMMIT; docstring sentence updated"
+    - phase: "03-worker-commit-recovers-a-lost-result"
+      status: "green"
+      summary: "recovered_commit() in cfq_worker.py rebuilds the phase commit result from status.json and the ledger sha; cmd_commit uses it up front and after an empty phase commit output; three tests added"
+    - phase: "04-orchestrator-and-classic-stop-asking-about-checks"
+      status: "green"
+      summary: "orchestrator.md, ifq-phase.md and ifq-classic.md no longer ask about skipped checks, missing evidence or a twice-failed tester; Check Skipped line documented in the Phase Summary"
+    - phase: "05-worker-and-tester-rules-run-every-check"
+      status: "green"
+      summary: "Worker Report rule (every check listed once, no skip for being covered, Check Skipped warning line), tester single-spec re-run with flaky: marker plus Rules bullet, and the live/browser-spec exception in phase-quality rule 4"
+    - phase: "06-document-the-rule-and-release"
+      status: "green"
+      summary: "Documented the Check Skipped warning line, tester re-run/unchecked commit and worker commit recovery in README, CLAUDE.md, configuration.md and design-notes.md; bumped plugin version 0.55.0 to 0.56.0"
 - batchNumber: 74
   batch: 074-2026-12-02-report-overview-counts-badges-and-acknowledge
   branch: cfq/074-2026-12-02-report-overview-counts-badges-and-acknowledge
