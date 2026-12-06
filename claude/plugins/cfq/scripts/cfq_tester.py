@@ -21,22 +21,28 @@ report lists as skipped for that reason moves from `verifications` to `exemptChe
 lists `{path, where}` per edit. A worker report that is missing or unreadable leaves all three empty.
 
 `<batch-dir>/.tester-state.json` is `{"rounds", "testerFailures", "verdict": null|"pass"|"fail"|
-"unavailable", "workerModel", "rejectedReports"}`; `worker commit` copies it into the ledger entry. Another worker
-model resets `rounds`, so that worker gets its own fix round; another phase starts a fresh state.
+"plan-error"|"unavailable", "workerModel", "rejectedReports"}` plus `planErrors` (the proven
+`{item, proof}` entries, present only once something was proven) and `escalated` (`1` after the
+`ESCALATE` result); `worker commit` copies it into the ledger entry. Another worker model resets
+`rounds` and `escalated`, so that worker gets its own fix round; another phase starts a fresh state.
 
 `report` stores the checker's JSON object (`-` is standard input) as `.tester-report.json` and adds
 `treeChanged`, true when the staged tree no longer equals the handed-over one. It refuses with
-`MALFORMED_REPORT`, writing nothing, an object without `phase`, `verdict` (`pass`|`fail`),
-`checks` (`{command, expected, observed, ok}`) and `steps` (`{step, found, evidence}`), and a
-`pass` holding a failed check or a missing step. While `testerStrictReport` is on it also refuses,
+`MALFORMED_REPORT`, writing nothing, an object without `phase`, `verdict`
+(`pass`|`fail`|`plan-error`), `checks` (`{command, expected, observed, ok}`) and `steps`
+(`{step, found, evidence}`), a `planError` that is not a non-empty string or sits on a passing check
+or a found step, a `plan-error` without a failed item or with a failed item lacking `planError`, and
+a `pass` holding a failed check or a missing step. While `testerStrictReport` is on it also refuses,
 and counts in `rejectedReports`, a report whose step numbers are not exactly the briefing's `steps`,
 one with fewer `checks` than the briefing's `verifications`, and a `fail` that names no failed check
-or missing step.
+or missing step without `planError`.
 
 `verdict` reads and removes the stored report (`NO_HANDOVER` without a briefing and state) and
-returns `COMMIT` on a pass; on a fail `FIX` once, then `ESCALATE`, both with `findings`. No report,
-an unreadable one or a changed tree is a tester failure: `RETRY` once, then `COMMIT` with a warning
-`Tester` line. Every result carries one `Tester` entry in `statusLines`.
+returns `COMMIT` on a pass or a plan error; on a fail `FIX` once, then `ESCALATE` once, then `ASK`,
+each with `findings` (the failed items without `planError`). Every result carries the state's
+`planErrors` while it holds any. No report, an unreadable one or a changed tree is a tester
+failure: `RETRY` once, then `COMMIT` with a warning `Tester` line. Every result carries one
+`Tester` entry in `statusLines`.
 """
 
 import argparse
@@ -63,7 +69,7 @@ WORKER_REPORT = ".worker-report.json"
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-VERDICTS = ("pass", "fail")
+VERDICTS = ("pass", "fail", "plan-error")
 CHECK_FIELDS = {"command": str, "expected": str, "observed": str, "ok": bool}
 STEP_FIELDS = {"step": int, "found": bool, "evidence": str}
 
@@ -181,6 +187,7 @@ def cmd_brief(args):
         }
     elif state.get("workerModel") != worker["model"]:
         state.update(rounds=0, workerModel=worker["model"])
+        state.pop("escalated", None)
     state.setdefault("rejectedReports", 0)
     render.write_json(batch_dir / STATE_FILE, state)
 
@@ -251,6 +258,21 @@ def report_error(report):
         return "checks must be a list of {command, expected, observed: string, ok: bool}"
     if not _entries_match(report.get("steps"), STEP_FIELDS):
         return "steps must be a list of {step: int, found: bool, evidence: string}"
+    for entry, passed in (
+        [(c, c["ok"]) for c in report["checks"]] + [(s, s["found"]) for s in report["steps"]]
+    ):
+        if "planError" not in entry:
+            continue
+        if not isinstance(entry["planError"], str) or not entry["planError"].strip():
+            return "planError must be a non-empty string"
+        if passed:
+            return "planError belongs on a failed check or a missing step"
+    if report["verdict"] == "plan-error":
+        failed = [c for c in report["checks"] if not c["ok"]] + [
+            s for s in report["steps"] if not s["found"]
+        ]
+        if not failed or not all("planError" in e for e in failed):
+            return "plan-error needs at least one failed item and a planError on every failed item"
     if report["verdict"] == "pass" and not (
         all(c["ok"] for c in report["checks"]) and all(s["found"] for s in report["steps"])
     ):
@@ -273,10 +295,8 @@ def coverage_error(report, brief):
     need = len(brief.get("verifications", []))
     if len(report["checks"]) < need:
         return f"checks must hold at least {need} entries (one per briefed verification), got {len(report['checks'])}"
-    if report["verdict"] == "fail" and all(c["ok"] for c in report["checks"]) and all(
-        s["found"] for s in report["steps"]
-    ):
-        return "a fail must name a failed check (ok false) or a missing step (found false)"
+    if report["verdict"] == "fail" and not findings_of(report):
+        return "a fail must name an unproven failed check or missing step"
     return None
 
 
@@ -334,11 +354,24 @@ def take_report(report_file):
 
 
 def findings_of(report):
+    """The failed checks and missing steps that carry no `planError` proof."""
     return [
         f"check failed: {c['command']} — expected {c['expected']}, observed {c['observed']}"
-        for c in report["checks"] if not c["ok"]
+        for c in report["checks"] if not c["ok"] and "planError" not in c
     ] + [
-        f"step {s['step']} not found: {s['evidence']}" for s in report["steps"] if not s["found"]
+        f"step {s['step']} not found: {s['evidence']}"
+        for s in report["steps"] if not s["found"] and "planError" not in s
+    ]
+
+
+def proven_of(report):
+    """`{item, proof}` for each failed check or missing step that carries a `planError`."""
+    return [
+        {"item": f"check: {c['command']}", "proof": c["planError"]}
+        for c in report["checks"] if not c["ok"] and "planError" in c
+    ] + [
+        {"item": f"step {s['step']}", "proof": s["planError"]}
+        for s in report["steps"] if not s["found"] and "planError" in s
     ]
 
 
@@ -355,18 +388,32 @@ def cmd_verdict(args):
         else:
             state["verdict"] = "unavailable"
             verdict, icon, detail = "COMMIT", "warn", "unavailable twice · committing unchecked"
-    elif report["verdict"] == "pass":
-        state["verdict"] = "pass"
-        verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"
     else:
-        extra["findings"] = findings_of(report)
-        count = len(extra["findings"])
-        if state["rounds"] == 0:
-            state["rounds"] = 1
-            verdict, icon, detail = "FIX", "warn", f"{count} findings · fix round"
+        proven = state.setdefault("planErrors", []) if proven_of(report) else []
+        have = {p["item"] for p in proven}
+        proven.extend(p for p in proven_of(report) if p["item"] not in have)
+        if report["verdict"] == "pass":
+            state["verdict"] = "pass"
+            verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"
+        elif report["verdict"] == "plan-error":
+            state["verdict"] = "plan-error"
+            verdict, icon, detail = (
+                "COMMIT", "warn", f"plan error · {len(state['planErrors'])} proven · committing")
         else:
-            state["verdict"] = "fail"
-            verdict, icon, detail = "ESCALATE", "warn", f"{count} findings again"
+            extra["findings"] = findings_of(report)
+            count = len(extra["findings"])
+            if state["rounds"] == 0:
+                state["rounds"] = 1
+                verdict, icon, detail = "FIX", "warn", f"{count} findings · fix round"
+            elif not state.get("escalated"):
+                state["verdict"] = "fail"
+                state["escalated"] = 1
+                verdict, icon, detail = "ESCALATE", "warn", f"{count} findings again"
+            else:
+                state["verdict"] = "fail"
+                verdict, icon, detail = "ASK", "warn", f"{count} findings after the decision round"
+    if state.get("planErrors"):
+        extra["planErrors"] = state["planErrors"]
     render.write_json(batch_dir / STATE_FILE, state)
     print(render.dump_json({
         "status": "OK", "verdict": verdict, **extra,
