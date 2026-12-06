@@ -1,3 +1,9 @@
+- batchNumber: 76
+  batch: 076-2026-12-06-tester-plan-errors-and-verification-rules
+  branch: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
+  base: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks
+  started: 2026-12-06
+  status: in-progress
 - batchNumber: 75
   batch: 075-2026-12-02-ifq-no-questions-about-skipped-checks
   branch: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks
