@@ -448,6 +448,91 @@ class TesterTest(CfqTestCase):
     def test_verdict_without_a_briefing_fails(self):
         self._assert_error(self._tester("verdict", str(self.batch_dir)), "NO_HANDOVER")
 
+    # ---- plan errors and the decision round --------------------------------------------------
+
+    PROOF = "same 3 hits at HEAD, none in an affected file"
+
+    def _proven_check(self, **extra):
+        return [{
+            "command": COMMAND, "expected": "prints 1.", "observed": "2", "ok": False,
+            "planError": self.PROOF, **extra,
+        }]
+
+    def test_report_accepts_a_plan_error_with_proof(self):
+        self._brief()
+        proc = self._report("plan-error", checks=self._proven_check())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(self.report_file.read_text())["verdict"], "plan-error")
+
+    def test_report_refuses_a_plan_error_without_proof(self):
+        self._brief()
+        check = self._proven_check()
+        del check[0]["planError"]
+        self._assert_error(self._report("plan-error", checks=check), "MALFORMED_REPORT")
+        check[0]["planError"] = ""
+        self._assert_error(self._report("plan-error", checks=check), "MALFORMED_REPORT")
+        self.assertFalse(self.report_file.exists())
+
+    def test_report_refuses_a_plan_error_with_an_unproven_failure(self):
+        self._brief()
+        self._assert_error(
+            self._report("plan-error", found=False, checks=self._proven_check()),
+            "MALFORMED_REPORT")
+
+    def test_report_refuses_a_plan_error_on_a_passing_item(self):
+        self._brief()
+        checks = [{
+            "command": COMMAND, "expected": "prints 1.", "observed": "1", "ok": True,
+            "planError": self.PROOF,
+        }]
+        self._assert_error(self._report("fail", found=False, checks=checks), "MALFORMED_REPORT")
+
+    def test_verdict_commits_a_plan_error_and_records_it(self):
+        self._brief()
+        self._report("plan-error", checks=self._proven_check())
+        result = self._verdict()
+        expected = [{"item": "check: " + COMMAND, "proof": self.PROOF}]
+        self.assertEqual(result["verdict"], "COMMIT")
+        self.assertEqual(result["planErrors"], expected)
+        self.assertEqual(result["statusLines"][0]["icon"], "warn")
+        self.assertEqual(result["statusLines"][0]["detail"], "plan error · 1 proven · committing")
+        self.assertEqual(self._state()["verdict"], "plan-error")
+        self.assertEqual(self._state()["planErrors"], expected)
+
+    def test_fail_with_a_proven_and_a_real_failure_lists_only_the_real_one(self):
+        self._brief()
+        proc = self._report("fail", found=False, checks=self._proven_check())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = self._verdict()
+        self.assertEqual(result["verdict"], "FIX")
+        self.assertEqual(result["findings"], ["step 2 not found: index is empty"])
+        self.assertEqual(result["planErrors"], [{"item": "check: " + COMMAND, "proof": self.PROOF}])
+
+    def test_verdict_asks_after_the_escalation_round(self):
+        results = []
+        for _ in range(3):
+            self._brief()
+            self._fail_report()
+            results.append(self._verdict())
+        self.assertEqual([r["verdict"] for r in results], ["FIX", "ESCALATE", "ASK"])
+        self.assertEqual(results[2]["findings"], results[0]["findings"])
+        self.assertEqual(results[2]["statusLines"][0]["icon"], "warn")
+        self.assertEqual(results[2]["statusLines"][0]["detail"], "2 findings after the decision round")
+        self.assertEqual(self._state()["escalated"], 1)
+        self.assertEqual(self._state()["verdict"], "fail")
+
+    def test_a_new_worker_model_resets_the_escalation(self):
+        for expected in ("FIX", "ESCALATE"):
+            self._brief()
+            self._fail_report()
+            self.assertEqual(self._verdict()["verdict"], expected)
+        self._worker_brief("sonnet")
+        self._brief()
+        self.assertEqual(self._state()["rounds"], 0)
+        self.assertNotIn("escalated", self._state())
+        self._fail_report()
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+
 
 if __name__ == "__main__":
     unittest.main()

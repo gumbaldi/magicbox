@@ -111,21 +111,30 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
 2. Spawn one `cfq:cfq-phase-tester` sub-agent with the call's `prompt` as its prompt, `model` as its
    model and `effort` as its effort.
 3. When it returns, run `bin/cfq tester verdict "<batch-dir>"`, print its `statusLines` and follow
-   its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6) or `RETRY` (7).
+   its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6), `RETRY` (7) or `ASK` (8).
 4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` (`Commit` and `Cost`) are
    printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
    `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
-   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`.
+   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`. A `COMMIT` whose
+   result carries `planErrors` is committed like any other `COMMIT`, with no question.
 5. `FIX` → send the `findings` to the same worker per section 4 (`SendMessage`, a follow-up that
    stores the report again). After its completion, run section 3's `--from-file` verdict call again;
    it returns `TEST` again.
 6. `ESCALATE` → like section 3's `ESCALATE`. The handover is `{"done": report.implemented,
    "remaining": <findings joined>, "filesTouched": report.filesTouched}`, `report` being the last
-   `TEST` result's. With `escalation.next` `null`, this becomes an `ASK` with the findings as the
-   question.
+   `TEST` result's. With `escalation.next` `null`, or when this phase was already escalated once in
+   this session, run one decision round instead: send the findings to the same worker per section 4
+   (`SendMessage`) with the instruction to fix them and store the report again, or, only when a fix
+   needs a decision from the user that `.batch-context.md`, the phase file and the settings cannot
+   give, to end with a `question` report. The worker never discards a finding. After its
+   completion, run section 3's `--from-file` verdict call again: `TEST` continues at the tester,
+   `ASK` is relayed as the worker's question.
 7. `RETRY` → from step 1 again. A `COMMIT` that follows two tester failures carries a `Tester`
    warning line (`unavailable twice · committing unchecked`); it is committed like any other
    `COMMIT`, with no question.
+8. `ASK` → the tester failed again after the decision round. Relay the `findings` as one
+   `AskUserQuestion` per section 3's `ASK` rules, framed with the findings and the question whether
+   to accept the phase, send it back or stop the batch.
 
 ## 4. Resuming after an answer
 
@@ -175,7 +184,7 @@ Other triggers of the report get their question from section 3 afterwards; skipp
 
 Render the worker's report as `<plugin-root>/references/ifq-phase.md`'s existing **Phase Summary**
 block (`implemented`/`verification`/`deviations`/`observations` map onto
-`Implemented`/`Verification`/`Deviation`/`Observation` directly), adding one line per path in `parkedPlanEntries` — the verdict's (the worker's `outOfScope` findings it parked) and the worker's own framework entries — then print the verdict's `statusLines` entries
+`Implemented`/`Verification`/`Deviation`/`Observation` directly), adding one line per path in `parkedPlanEntries` — the verdict's (the worker's `outOfScope` findings it parked) and the worker's own framework entries, and one `Deviation` line per entry of the `tester verdict` result's `planErrors`, written `plan error: <item> — <proof>` — then print the verdict's `statusLines` entries
 below the block, each `text` exactly as returned. Batch end — `nextPhase: null` —
 follows `implement-for-queue/SKILL.md`'s **Batch Done** in full.
 

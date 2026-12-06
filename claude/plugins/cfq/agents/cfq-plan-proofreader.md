@@ -18,6 +18,9 @@ Read each listed phase as the implementer who must follow it without asking. Rep
    open.
 2. Every named file, function, heading, setting or `bin/cfq` verb that does not exist in the
    repository.
+3. Every `## Verification` command that must match nothing and uses the shell's `grep` instead of
+   `git grep`, and every command that needs an environment variable it does not set itself. Report
+   each as kind `guess`.
 
 Three things are not missing under the second point, because they do not exist yet:
 
