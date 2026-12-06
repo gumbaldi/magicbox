@@ -1181,28 +1181,26 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
 
-    def test_skipped_check_is_asked_before_the_commit(self):
+    def test_skipped_check_is_listed_but_not_asked_before_the_commit(self):
         self._hand_over(checks=[self.SKIPPED])
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "TEST")
-        self.assertEqual(body["askBeforeCommit"], [
-            {"check": "npx playwright test", "attempted": "npx playwright test",
-             "reason": "Playwright not started"},
-        ])
+        self.assertNotIn("askBeforeCommit", body)
+        self.assertEqual([e["check"] for e in body["skippedChecks"]], ["npx playwright test"])
 
     def test_left_out_dependent_skip_is_not_asked(self):
         skipped = dict(self.SKIPPED, reason="depends on the left-out CLAUDE.md edit: the file is unchanged")
         self._hand_over(checks=[skipped])
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "TEST")
-        self.assertEqual(body["askBeforeCommit"], [])
+        self.assertNotIn("askBeforeCommit", body)
         self.assertEqual([e["check"] for e in body["skippedChecks"]], ["npx playwright test"])
 
     def test_no_skipped_check_asks_nothing_before_the_commit(self):
         self._hand_over(checks=[{"check": "unit", "status": "ran", "result": "ok"}])
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "TEST")
-        self.assertEqual(body["askBeforeCommit"], [])
+        self.assertNotIn("askBeforeCommit", body)
 
     def test_commit_does_not_raise_skipped_check_again(self):
         self._hand_over(checks=[self.SKIPPED])
@@ -1218,7 +1216,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(body["verdict"], "ASK")
         self.assertEqual(body["triggers"], ["omitted"])
 
-    def test_skipped_check_without_tester_still_asks_from_the_verdict(self):
+    def test_skipped_check_without_tester_continues_from_the_verdict(self):
         source = self._repos_dir / "plain.json"
         source.write_text(json.dumps({"phase": "01-a", "status": "green", "checks": [self.SKIPPED]}))
         self.assertEqual(self._worker("report", str(self.batch_dir), str(source)).returncode, 0)
@@ -1226,7 +1224,6 @@ class WorkerDeferredCommitTest(CfqTestCase):
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(body["triggers"], [])
-        self.assertNotIn("askBeforeCommit", body)
 
     def test_failed_phase_commit_stops_and_keeps_the_handover(self):
         self.assertEqual(self._report().returncode, 0)  # nothing staged

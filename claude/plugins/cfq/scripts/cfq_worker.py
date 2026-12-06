@@ -66,8 +66,7 @@ it) and `reason` (the error, or why it is impossible). With
 `strictWorkerReport` on a malformed list fails `MALFORMED_REPORT`, naming the check, before
 anything is parked. A `skipped` entry is listed in the result's `skippedChecks` as `{check,
 attempted, reason}` and as one `Check Skipped` warning line; it adds no trigger and fails nothing,
-and a missing `attempted` or `reason` is shown as `not stated`. A deferred phase's `TEST` result
-also carries `askBeforeCommit`, the entries not caused by a left-out CLAUDE.md edit. A report
+and a missing `attempted` or `reason` is shown as `not stated`. A report
 without `checks` is accepted. The
 `green` result carries `parkedPlanEntries` (the paths parked here, `[]` when none) and `commit`
 (the sha string or `null`).
@@ -90,7 +89,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import cfq_report  # noqa: E402
 from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
-from cfq_lib import errors, left_out, phase_state, render, text  # noqa: E402
+from cfq_lib import errors, phase_state, render, text  # noqa: E402
 from cfq_lib.paths import plan_dir  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
@@ -537,10 +536,6 @@ def cmd_verdict(args):
     )
     if pending:
         result["verdict"] = "TEST"
-        result["askBeforeCommit"] = [
-            e for e in result.get("skippedChecks") or []
-            if not e["reason"].startswith(left_out.SKIP_REASON_PREFIX)
-        ]
         result["statusLines"] = []
     if args.from_file:
         result["report"] = report

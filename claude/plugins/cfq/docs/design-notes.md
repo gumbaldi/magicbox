@@ -1047,7 +1047,9 @@ orchestrator asks before it commits, so the answer still decides whether the pha
 `worker commit` never raises `skippedCheck` itself. Rejected: giving the worker the commit command
 after "run it now", which bypasses the tester that checks the staged tree; and a reopen plus a second
 commit, which leaves two commits and a ledger entry marked `reopened` for one phase. A check that is
-still skipped after one "run it now" resume is not asked again; the phase summary names it.
+still skipped after one "run it now" resume is not asked again; the phase summary names it. The
+question described here was removed later, together with the `askBeforeCommit` field; see "ifq: why
+a skipped check and a failed tester no longer ask" above.
 
 ## ifq: why the tester briefing exempts left-out edits and its report is checked for coverage
 
