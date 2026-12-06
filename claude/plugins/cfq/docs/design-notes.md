@@ -1115,3 +1115,17 @@ skips a finding when an entry in `plan/` or `plan/done/` already starts with the
 text and origin). The check sits in the script because it is deterministic string work, and a
 prompt rule would cost tokens every session and still depend on the worker's memory of earlier
 reports. Entries that are already duplicates in a queue are not cleaned up.
+
+## plan: why a must-match-nothing check is a git grep and carries its own environment
+
+Decided on 2026-12-06. In the Claude Code shell `grep` is a shell function, not `/usr/bin/grep`. At
+the repository root it prints paths without a `./` prefix, so a filter such as `grep -v '^\./'` never
+matches, and it finds other hits than the system tool (22 against 51 for one term). A "must match
+nothing" check therefore gave different results depending on how it was run. The planning rules now
+write such a check as `git grep` with `':(exclude)…'` pathspecs. Its blind spot is untracked files; a
+new file counts once it is staged, which the worker does before the tester runs. Environment settings
+go inline in the command (`FOO=1 <command>`), because the tester runs each command exactly as written
+and does not know the worker's shell; in batch 142 the tester ran restored specs without the worker's
+settings and rejected the phase. Rejected: `command grep` with a manual exclusion list (it sees caches
+and administration folders, and every exclusion has to be right by hand) and a new briefing field for
+the environment (a larger change to worker, report and tester for a case an inline assignment covers).
