@@ -1119,7 +1119,9 @@ class WorkerDeferredCommitTest(CfqTestCase):
 
     def test_f_commit_closes_the_phase_and_removes_the_handover(self):
         self._hand_over(commit=None)
-        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "haiku"}
+        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "haiku",
+                  "planErrors": [{"item": "step 2", "proof": "file exists at HEAD"}],
+                  "escalated": 1}
         (self.batch_dir / ".tester-state.json").write_text(json.dumps(tester))
         proc = self._commit()
         self.assertEqual(proc.returncode, 0, proc.stderr)

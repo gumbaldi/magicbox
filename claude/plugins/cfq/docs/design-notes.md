@@ -1070,6 +1070,33 @@ comparison metric is `rejectedReports` per phase in the ledger's `tester` object
 five batches, and switch the rule off if rejections mostly cost rounds without catching a false
 green.
 
+## ifq: why the tester proves a plan error instead of failing the phase
+
+Decided on 2026-12-06 from cfq 0.56.0 observations: a check that cannot hold when the phase runs, a
+search that matches unrelated live code, and a step with a false premise (a file the plan calls new
+already exists). Another worker round cannot fix any of these, so each one cost fix rounds and a
+question to the user. The tester now has a third verdict, `plan-error`, which it may use only with a
+proof per item: the same failing result on `HEAD`, outside the files the phase touches, or a false
+premise shown with git. Both conditions count: the item fails the same way on `HEAD` and lies
+outside the phase's Affected Files. `HEAD` is the state before the phase, not the batch base
+commit: the base predates the batch's earlier phases, and a check that should turn green fails
+there too. A failure alone is no proof.
+
+`cfq tester verdict` returns `COMMIT` for such a report and lists the items in `planErrors`; the
+orchestrator commits and prints one `Deviation` line per item. There is no question and no setting
+by the user's decision: the comparison metric is the `planErrors` list in the ledger's `tester`
+object. Review it after five batches, and tighten the proof if a proven item hid a real defect.
+
+The user wants few interruptions during implementation, so a defect that is not a proven plan
+error and survives `FIX` and `ESCALATE` (or has no stronger model to escalate to) goes to the same
+worker once more in a decision round. The worker fixes it, or ends with a `question` report for a
+decision that `.batch-context.md`, the phase file and the settings cannot give. The user is asked
+after a third failing report or on that `question`.
+
+Rejected: asking once per batch (user decision), the orchestrator judging the evidence itself (it
+costs the context the later phases need), and letting the worker discard a finding without proof
+(the tester loses its independence).
+
 ## cfq: why one helper splits every `## ` section
 
 Decided on 2026-12-01. A code example with a `## ` line inside a fence split a plan into wrong
