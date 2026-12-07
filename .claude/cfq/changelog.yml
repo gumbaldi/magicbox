@@ -1,3 +1,23 @@
+- batchNumber: 76
+  batch: 076-2026-12-06-tester-plan-errors-and-verification-rules
+  branch: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
+  base: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks
+  started: 2026-12-06
+  status: done
+  finished: 2026-12-06
+  phases:
+    - phase: "01-remove-ask-before-commit"
+      status: "green"
+      summary: "Removed the askBeforeCommit field from cmd_verdict, its docstring and docs; tests now assert its absence; added a removed-later note to the old design-notes section"
+    - phase: "02-tester-plan-error-verdict"
+      status: "green"
+      summary: "plan-error verdict with mandatory planError proof, planErrors in tester state and result, FIX/ESCALATE/ASK sequence with escalated reset on a new worker model, docstring and tester agent definition updated"
+    - phase: "03-orchestrator-commits-plan-errors"
+      status: "green"
+      summary: "Orchestrator section 3a commits proven plan errors without a question, adds the decision round and the ASK step 8, section 5 prints plan-error Deviation lines; ledger test pins planErrors and escalated; CLAUDE.md and design notes updated"
+    - phase: "04-verification-rules-git-grep-and-env"
+      status: "green"
+      summary: "Added git grep and inline-environment rules to phase-quality rule 4, a proofreader Task item 3, a design-notes section and the 0.57.0 version bump"
 - batchNumber: 75
   batch: 075-2026-12-02-ifq-no-questions-about-skipped-checks
   branch: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks

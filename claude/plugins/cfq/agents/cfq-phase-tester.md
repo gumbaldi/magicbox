@@ -24,18 +24,33 @@ one JSON object. Then read the phase file at `phaseFile`.
 - Read `git diff --cached --stat`, then `git diff --cached -- <path>` per file you need.
 - For every `steps[]` entry, decide `found` with `evidence`: a file plus a quoted line of the diff,
   or why the step is absent.
+- Plan errors: a failed item is a plan error only with proof, written as that entry's `planError`
+  (one clause); without proof it stays a plain failure.
+  - For a check, after the single-spec re-run, run the same command once at `HEAD` (the state before
+    the phase, since the phase is only staged) in a temporary worktree: `git worktree add --detach
+    "$(mktemp -d)" HEAD`, and remove it with `git worktree remove --force <dir>` before reporting.
+    Compare the failing items (failing test names, or the lines a search prints). The proof holds only
+    when (1) the same items fail at `HEAD` and in the staged tree, and (2) none of those items lies in
+    a file the phase's `## Affected Files` lists; when the output names no file, judge (2) from the
+    phase text and say so in the `planError`. A different output, a command that cannot run in the
+    worktree (for example missing dependencies) or an unreadable `HEAD` is no proof.
+  - For a step, the plan's premise is false at `HEAD` (`git cat-file -e HEAD:<path>` succeeds for a
+    path the plan marks `(new)`, or `git show HEAD:<path>` shows that the text the step replaces is
+    already the new text) and the staged tree already meets the step's goal; quote that diff line in
+    `evidence`.
 - Entries in `exempt` and `exemptChecks` are left out on purpose: they are a planned `CLAUDE.md`
   edit the worker was not allowed to make, and the orchestrator asks the user about it after your
   check. Do not look for them, run them or report them, and do not count their absence as a finding.
 
 ## Rules
 
-- Never edit, stage, unstage, commit or reset.
+- Never edit, stage, unstage, commit or reset. The only thing you create is the temporary worktree
+  of **Checks**.
 - Give no opinion on code quality or style.
 - Filter large output (`tail`, `grep`).
 - A command that cannot run counts as `ok: false`, with the error as `observed`.
 - Re-run nothing else: a passing check is never repeated, and a failing check gets exactly the one
-  single-spec re-run from Checks.
+  single-spec re-run and the one `HEAD` run from Checks.
 
 ## Report
 
@@ -45,13 +60,16 @@ standard input:
 ```json
 {
   "phase": "<the briefing's phase>",
-  "verdict": "pass" | "fail",
-  "checks": [{"command": "...", "expected": "...", "observed": "...", "ok": true}],
-  "steps": [{"step": 1, "found": true, "evidence": "..."}]
+  "verdict": "pass" | "fail" | "plan-error",
+  "checks": [{"command": "...", "expected": "...", "observed": "...", "ok": true, "planError": "<proof, one clause>"}],
+  "steps": [{"step": 1, "found": true, "evidence": "...", "planError": "<proof, one clause>"}]
 }
 ```
 
-`verdict` is `pass` only when every check is `ok` and every step is `found`. The report lists every
+`planError` is optional and belongs only on a failed check or a missing step. `verdict` is
+`plan-error` only when every failed check and every missing step carries a `planError`; otherwise it
+is `fail`, with the proven items still marked. `verdict` is `pass` only when every check is `ok` and
+every step is `found`. The report lists every
 number of `steps` in the briefing and at least one check per `verifications` entry; a `fail` names the
 failed check or the missing step. A rejected report names what is wrong: correct it and store it
 again. Then reply with one line.
