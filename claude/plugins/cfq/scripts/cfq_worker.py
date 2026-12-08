@@ -88,8 +88,9 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import cfq_report  # noqa: E402
-from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
+from cfq_brief import parse_phase_body, phase_num, phase_total, render_phase  # noqa: E402
 from cfq_lib import errors, phase_state, render, text  # noqa: E402
+from cfq_lib.models import allowed_models, default_model, resolve_model  # noqa: E402
 from cfq_lib.paths import plan_dir  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
@@ -112,34 +113,6 @@ VALID_STATUSES = ("green", "red", "question", "escalate")
 # worker models when a worker escalates; a name missing here is never an escalation target.
 MODEL_RANK = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-
-
-def default_model(settings):
-    """The model a phase runs on when its heading names none: the first worker model, else the
-    first orchestrator model, else the first implementation model."""
-    for key in ("workerModels", "orchestratorModels", "implModels"):
-        models = settings.get(key) or []
-        if models:
-            return models[0]
-    return None
-
-
-def allowed_models(settings):
-    """The models a phase heading or an override may name: workerModels, else implModels."""
-    return list(settings.get("workerModels") or settings.get("implModels") or [])
-
-
-def resolve_model(phase_model, settings, failed_attempt_found):
-    """(model, source) the worker is spawned on. A phase heading wins only when that model is an
-    allowed worker model and the phase has no recorded failed attempt."""
-    default = default_model(settings)
-    if not phase_model:
-        return default, "default"
-    if failed_attempt_found:
-        return default, "default-after-failure"
-    if phase_model not in allowed_models(settings):
-        return default, "default-not-allowed"
-    return phase_model, "phase"
 
 
 def next_stronger(model, settings):
@@ -447,7 +420,9 @@ def cmd_brief(args):
         "model": model,
         "effort": effort,
         "escalation": {"next": next_stronger(model, settings)},
-        "announcement": render_phase(phase_num(phase_file), fields),
+        "announcement": render_phase(
+            phase_num(phase_file), fields, phase_total(batch_dir), worker=model,
+        ),
     }))
 
 

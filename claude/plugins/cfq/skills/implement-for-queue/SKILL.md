@@ -84,23 +84,15 @@ phase files in full here, that's **Implementation**'s job. `contextGate.verdict`
 
 ### Batch Briefing
 
-`bin/cfq brief <batch-dir> --overview` renders the batch overview the start gate shows — the
-aligned-monospace batch-overview block: header, phase count with done/red breakdown, the labelled,
-untruncated `.batch-context.md` block (`Goal`, `Decisions`, `Invariants`, `Cross-Phase Contracts`,
-`Non-Goals`, each only when present), then the phase table with a `done`/`open`/`red` status
-column, each row followed by that phase's own `## Context` excerpt and a `→ <file>` pointer
-(`done/<file>` for a finished phase), a closing `Plans` line naming the batch directory so a hand
-edit knows exactly where to reach in, and a `Portal` line when the report portal is on. A phase
-file without `## Size` counts as `M`; one without `## Context` shows its title alone — an
-incomplete plan is worth showing, not worth aborting over.
+`bin/cfq brief "<batch-dir>" --overview` renders the batch header (goal, phase counts, report
+link); `--list` adds the phase table. Copy the block into your reply, never leave it in the tool
+output, which the user does not see.
 
 ### Start Gate
 
-Fires before the lock — a declined batch must leave nothing to release, not even a lock. What is
-printed, in order: the briefing warnings **Briefing Warnings** already defines, then `bin/cfq
-brief "<batch-dir>" --overview` (the aligned-monospace batch-overview block from **Batch
-Briefing**), then `selection.queueText` (already resolved by the preflight, no new call), each
-rendered exactly as returned — no rewording, nothing between them but a blank line.
+Fires before the lock — a declined batch must leave nothing to release. Reply with, in order: the
+**Briefing Warnings**, the `--overview --list` block, then the preflight's `selection.queueText`,
+each exactly as returned, with only a blank line between them.
 
 **The question** may take a second call, because `AskUserQuestion` caps at four options and a repo
 may hold more than two other open batches — but only when another batch is actually selectable:
@@ -147,8 +139,8 @@ never starts something new silently, it falls back to the normal gate instead.
 **When it does not fire**: `startGate.fire` is `false` — `--intent start` always, or `--intent
 resume` with a batch already in progress. Print the preflight's own `Start Gate` status line (in
 `statusLines`, already worded `skipped · resume · <batch>` / `skipped · start · <batch>`) and go
-straight to **Lock Acquisition** — the briefing warnings and the batch overview above are still
-printed either way, so the user sees what is starting even without being asked.
+straight to **Lock Acquisition** — still reply with the briefing warnings and the `--overview` block
+(no `--list`).
 
 **The one case it does not fire regardless of `--intent`**: `selection.selectable` is empty and
 there is no in-progress batch, i.e. the session is already ending via

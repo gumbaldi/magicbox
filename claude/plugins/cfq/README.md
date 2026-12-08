@@ -67,9 +67,11 @@ the rejected alternative and a roadmap of the phases), written in plain prose fo
 
 Gates on the model, picks the next batch in order (or the one named) and briefs it, then shows the
 batch overview and the full queue and asks — Start or cancel, plus pick a different batch when
-another one is selectable — before touching anything. Phase announcements list the planned change steps. Once confirmed, it takes a repo lock, creates the batch branch, works one
-phase at a time, commits and pushes every
-green phase immediately, and hands the session off when the capacity threshold (`stopUsed`) fires —
+another one is selectable — before touching anything. The batch header shows the goal, the phase
+counts and a link to the report; each phase announcement names only the title, the size and, in
+orchestrator mode, the worker model. Once confirmed, it takes a repo lock, creates the batch branch,
+works one phase at a time, commits and pushes every green phase immediately, and hands the session
+off when the capacity threshold (`stopUsed`) fires —
 a full context window genuinely can't continue. Crossing a rate-limit threshold (`stopFiveHourPct` /
 `stopSevenDayPct`) or failing to read context usage at all only produces a `WARN`: the next phase
 is offered with the warning attached, and the user decides whether to continue or hand off.

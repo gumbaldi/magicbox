@@ -11,7 +11,7 @@ import unittest
 
 from cfq_testlib import CfqTestCase, PhaseDirsStatus, write_status
 
-from cfq_brief import parse_phase_body  # noqa: E402
+from cfq_brief import parse_phase_body, render_phase  # noqa: E402
 
 POSIX_HOST = {"CFQ_HOST_PLATFORM": "posix"}
 
@@ -78,56 +78,18 @@ class BriefTest(PhaseDirsStatus, CfqTestCase):
 
     def test_phase_announcement_mode(self):
         out = self.run_cfq("brief", str(self.batch), "--phase", "01", check=True).stdout.rstrip("\n")
-        expected = (
-            "PHASE 01 · Complete phase · Size S\n"
-            "  Goal     First context line. Second context line.\n"
-            "  Files    foo.sh, bar.sh\n"
-            "  Check    bash tests/test-foo.sh"
-        )
-        self.assertEqual(out, expected, f"--phase 01 block wrong: {out}")
+        self.assertEqual(out, "PHASE 01/02 · Complete phase\n  Size S", f"--phase 01 block wrong: {out}")
 
-    def test_phase_announcement_defaults_size_and_omits_check(self):
-        out = self.run_cfq("brief", str(self.batch), "--phase", "02", check=True).stdout
-        lines = out.splitlines()
-        self.assertIn(
-            "PHASE 02 · Incomplete phase · Size M", lines, f"--phase 02 header wrong: {out}",
-        )
-        self.assertIn("  Files    only.sh", lines, f"--phase 02 files line wrong: {out}")
-        self.assertFalse(
-            any(l.startswith("  Check") for l in lines),
-            f"--phase 02 should omit Check line entirely: {out}",
+    def test_phase_announcement_names_the_worker_when_given(self):
+        fields = parse_phase_body((self.batch / "01-complete.md").read_text())
+        self.assertEqual(
+            render_phase("01", fields, 2, worker="haiku"),
+            "PHASE 01/02 · Complete phase\n  Size S · Worker haiku",
         )
 
-    def test_phase_announcement_wraps_long_goal_across_lines(self):
-        batch = self._repos_dir / "2026-01-05-longgoal"
-        batch.mkdir(parents=True)
-        long_context = " ".join(f"word{i:03d}" for i in range(60))
-        (batch / "01-longcontext.md").write_text(
-            "# Long context phase\n\n## Context\n\n" + long_context + "\n\n"
-            "## Affected Files\n\n- `/tmp/example/only.sh`\n"
-        )
-        out = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout
-        lines = out.splitlines()
-        self.assertFalse(any(l.endswith(" ") for l in lines), f"trailing whitespace in: {out}")
-        goal_lines = [l for l in lines if l.startswith("  Goal     ") or l.startswith(" " * 11)]
-        self.assertGreater(len(goal_lines), 1, f"long context should wrap to several lines: {out}")
-        self.assertLessEqual(len(goal_lines), 4, f"Goal block must not exceed 4 lines: {out}")
-        self.assertTrue(goal_lines[0].startswith("  Goal     "), f"first Goal line missing prefix: {out}")
-        for continuation in goal_lines[1:]:
-            self.assertTrue(
-                continuation.startswith(" " * 11) and not continuation.startswith("  Goal"),
-                f"continuation line must be indented, not re-labelled: {out}",
-            )
-        self.assertTrue(goal_lines[-1].endswith("…"), f"truncated Goal block must end in an ellipsis: {out}")
-
-    def test_phase_announcement_no_context_omits_goal_line(self):
-        out = self.run_cfq("brief", str(self.batch), "--phase", "02", check=True).stdout
-        lines = out.splitlines()
-        self.assertFalse(
-            any(l.startswith("  Goal") for l in lines),
-            f"--phase 02 has no ## Context, Goal line must be omitted entirely: {out}",
-        )
-        self.assertFalse(any(l.endswith(" ") for l in lines), f"trailing whitespace in: {out}")
+    def test_phase_announcement_defaults_size(self):
+        out = self.run_cfq("brief", str(self.batch), "--phase", "02", check=True).stdout.rstrip("\n")
+        self.assertEqual(out, "PHASE 02/02 · Incomplete phase\n  Size M", f"--phase 02 block wrong: {out}")
 
     def _summary_phase(self, name, summary):
         batch = self._repos_dir / name
@@ -139,78 +101,11 @@ class BriefTest(PhaseDirsStatus, CfqTestCase):
         )
         return batch
 
-    def test_phase_announcement_prefers_summary(self):
-        batch = self._summary_phase("2026-01-06-sum", "Alpha beta.\nGamma.")
-        out = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout
-        self.assertIn("  Goal     Alpha beta. Gamma.", out.splitlines())
-        self.assertNotIn("Context text", out)
-
-    def test_phase_announcement_summary_wraps_to_six_lines(self):
-        batch = self._summary_phase("2026-01-07-sumlong", " ".join(f"w{i:03d}" for i in range(150)))
-        out = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout
-        goal_lines = [l for l in out.splitlines() if l.startswith("  Goal     ") or l.startswith(" " * 11)]
-        self.assertGreater(len(goal_lines), 4, out)
-        self.assertLessEqual(len(goal_lines), 6, out)
-
     def test_batch_listing_prefers_summary(self):
         batch = self._summary_phase("2026-01-08-sumlist", "Plain words here.")
         out = self.run_cfq("brief", str(batch), check=True).stdout
         self.assertTrue(any(l.startswith("01  Summary phase  [S]  Plain words here.") for l in out.splitlines()), out)
         self.assertNotIn("Context text", out)
-
-    def _steps_phase(self, name, changes):
-        batch = self._repos_dir / name
-        batch.mkdir(parents=True)
-        (batch / "01-steps.md").write_text(
-            "# Steps phase\n\n## Context\n\nCtx line.\n\n"
-            "## Affected Files\n\n- `/tmp/example/only.sh`\n\n"
-            f"## Changes\n\n{changes}\n\n"
-            "## Verification\n\n```bash\necho done\n```\n"
-        )
-        return batch
-
-    def test_phase_announcement_prints_steps_between_files_and_check(self):
-        batch = self._steps_phase(
-            "2026-01-07-threesteps",
-            "1. First step.\n   - nested detail\n2. Second step.\n3. Third step.",
-        )
-        out = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout.rstrip("\n")
-        expected = (
-            "PHASE 01 · Steps phase · Size M\n"
-            "  Goal     Ctx line.\n"
-            "  Files    only.sh\n"
-            "  Steps    1. First step.\n"
-            "           2. Second step.\n"
-            "           3. Third step.\n"
-            "  Check    echo done"
-        )
-        self.assertEqual(out, expected)
-
-    def test_phase_announcement_caps_steps_at_ten(self):
-        batch = self._steps_phase(
-            "2026-01-08-twelvesteps", "\n".join(f"{i}. Step number {i}." for i in range(1, 13)),
-        )
-        lines = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout.splitlines()
-        steps = [l for l in lines if l.startswith("  Steps") or l.startswith(" " * 11)]
-        self.assertEqual(len(steps), 11, lines)
-        self.assertEqual(steps[-1], "           … +2 more steps")
-        self.assertEqual(steps[-2], "           10. Step number 10.")
-        self.assertFalse(any(l.endswith(" ") for l in lines))
-
-    def test_phase_announcement_without_step_list_has_no_steps_label(self):
-        batch = self._steps_phase("2026-01-09-prosechanges", "Just prose describing the change.")
-        out = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout
-        self.assertNotIn("  Steps  ", out)
-
-    def test_phase_announcement_long_step_lead_ends_in_ellipsis(self):
-        long_lead = " ".join(f"word{i:03d}" for i in range(40))
-        batch = self._steps_phase("2026-01-10-longstep", f"1. {long_lead}\n2. Short.")
-        lines = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout.splitlines()
-        idx = next(i for i, l in enumerate(lines) if l.startswith("  Steps    1. "))
-        self.assertTrue(lines[idx + 1].startswith(" " * 14), lines)
-        self.assertTrue(lines[idx + 1].endswith("…"), lines)
-        self.assertEqual(lines[idx + 2], "           2. Short.")
-        self.assertFalse(any(l.endswith(" ") for l in lines))
 
     def test_phase_announcement_unknown_number(self):
         proc = self.run_cfq("brief", str(self.batch), "--phase", "99")
@@ -224,7 +119,7 @@ class BriefTest(PhaseDirsStatus, CfqTestCase):
         (self.batch / "01-complete.md").rename(done / "01-complete.md")
         out = self.run_cfq("brief", str(self.batch), "--phase", "01", check=True).stdout
         self.assertIn(
-            "PHASE 01 · Complete phase · Size S", out.splitlines(),
+            "PHASE 01/02 · Complete phase", out.splitlines(),
             f"--phase should find a phase already moved to done/: {out}",
         )
 
@@ -232,10 +127,9 @@ class BriefTest(PhaseDirsStatus, CfqTestCase):
         write_status(self.batch, **{"01_complete": "skipped"})
         out = self.run_cfq("brief", str(self.batch), "--phase", "01", check=True).stdout
         self.assertIn(
-            "PHASE 01 · Complete phase · Size S", out.splitlines(),
+            "PHASE 01/02 · Complete phase", out.splitlines(),
             f"--phase should find a phase lying in skipped/: {out}",
         )
-
     def test_default_brief_counts_open_and_error_phases_only(self):
         batch = self._repos_dir / "2026-01-05-states"
         batch.mkdir(parents=True)
@@ -421,7 +315,7 @@ class BriefOrchestratorGateTest(PhaseDirsStatus, CfqTestCase):
         self._set_orchestrator_mode("false")
         proc = self.run_cfq("brief", str(self.batch), "--phase", "01", home=self.home)
         self.assertEqual(proc.returncode, 0, f"mode off should exit 0: {proc.stderr}")
-        self.assertIn("PHASE 01 · First phase · Size S", proc.stdout, f"announcement missing: {proc.stdout}")
+        self.assertIn("PHASE 01/01 · First phase\n  Size S", proc.stdout, f"announcement missing: {proc.stdout}")
 
     def test_blocked_case_mode_on_refuses(self):
         self._set_orchestrator_mode("true")
@@ -438,7 +332,7 @@ class BriefOrchestratorGateTest(PhaseDirsStatus, CfqTestCase):
         )
         self.assertEqual(proc.returncode, 0, f"--classic-fallback should exit 0: {proc.stderr}")
         self.assertIn(
-            "PHASE 01 · First phase · Size S", proc.stdout, f"announcement missing: {proc.stdout}",
+            "PHASE 01/01 · First phase\n  Size S", proc.stdout, f"announcement missing: {proc.stdout}",
         )
 
     def test_unaffected_case_batch_mode_ignores_gate(self):
@@ -459,7 +353,7 @@ class BriefOrchestratorGateTest(PhaseDirsStatus, CfqTestCase):
         self.assertEqual(
             proc.returncode, 0, f"unresolvable repo root must never gate: {proc.stderr}",
         )
-        self.assertIn("PHASE 01 · First phase", proc.stdout, f"announcement missing: {proc.stdout}")
+        self.assertIn("PHASE 01/01 · First phase", proc.stdout, f"announcement missing: {proc.stdout}")
 
 
 class BriefUntitledPhaseTest(PhaseDirsStatus, CfqTestCase):
@@ -492,7 +386,7 @@ class BriefUntitledPhaseTest(PhaseDirsStatus, CfqTestCase):
             """))
 
     def test_overview_shows_stem_for_untitled_phase(self):
-        out = self.run_cfq("brief", str(self.batch), "--overview", check=True).stdout
+        out = self.run_cfq("brief", str(self.batch), "--overview", "--list", check=True).stdout
         self.assertIn("02-untitled-step", out, f"overview row for 02 must show the stem fallback: {out}")
         self.assertNotIn("None", out, f"overview must never print the literal None: {out}")
 
@@ -506,7 +400,7 @@ class BriefUntitledPhaseTest(PhaseDirsStatus, CfqTestCase):
             "brief", str(self.batch), "--phase", "02", "--classic-fallback", check=True,
         ).stdout
         self.assertIn(
-            "PHASE 02 · 02-untitled-step", out, f"--phase announcement must show the stem fallback: {out}",
+            "PHASE 02/02 · 02-untitled-step", out, f"--phase announcement must show the stem fallback: {out}",
         )
 
     def test_normal_phase_title_regression(self):
@@ -514,368 +408,162 @@ class BriefUntitledPhaseTest(PhaseDirsStatus, CfqTestCase):
             "brief", str(self.batch), "--phase", "01", "--classic-fallback", check=True,
         ).stdout
         self.assertIn(
-            "PHASE 01 · Normal step", out, f"normal phase's own `# ` title regressed: {out}",
+            "PHASE 01/02 · Normal step", out, f"normal phase's own `# ` title regressed: {out}",
         )
 
 
 class BriefOverviewTest(PhaseDirsStatus, CfqTestCase):
-    """`bin/cfq brief <batch-dir> --overview` -- the shared batch-overview block `ifq`'s start
-    gate (phase 04) and `pfq`'s final report (phase 05) both render, see
-    .claude/cfq/impl/035-.../02-batch-overview-block.md."""
-    def _phase(self, batch, filename, title, size=None):
+    """`bin/cfq brief <batch-dir> --overview [--list]` -- the short batch header `ifq` prints when
+    it starts or resumes a batch, plus the phase table shown at its start gate."""
+    def _phase(self, batch, filename, title, size=None, model=None):
         body = f"# {title}\n"
         if size is not None:
             body += f"\n## Size\n\n{size}\n"
-        body += "\n## Affected Files\n"
+        if model is not None:
+            body += f"\n## Model\n\n{model}\n"
+        body += "\n## Context\n\nCtx line.\n\n## Affected Files\n"
         (batch / filename).write_text(body)
 
-    def test_overview_mixed_batch_counts_done_error_and_open(self):
-        batch = self._repos_dir / "007-2026-02-01-overview"
-        done_dir = batch / "done"
-        done_dir.mkdir(parents=True)
+    def _batch(self, name):
+        batch = self._repos_dir / name
+        batch.mkdir(parents=True)
+        return batch
+
+    def _queue_batch(self, repo_name, batch_name, settings=None):
+        repo = self._repos_dir / repo_name
+        batch = repo / ".claude" / "cfq" / "impl" / batch_name
+        batch.mkdir(parents=True)
+        if settings is not None:
+            (repo / ".claude" / "cfq" / "settings.json").write_text(json.dumps(settings))
+        return repo, batch
+
+    def _overview(self, batch, *extra):
+        return self.run_cfq(
+            "brief", str(batch), "--overview", *extra, env=POSIX_HOST, check=True,
+        ).stdout.rstrip("\n")
+
+    def test_header_goal_and_phase_counts_without_the_dropped_blocks(self):
+        batch = self._batch("007-2026-02-01-overview")
+        (batch / "done").mkdir()
         self._phase(batch, "done/01-first.md", "First phase", "S")
         self._phase(batch, "02-second.md", "Second phase", "M")
         self._phase(batch, "03-third.md", "Third phase", "L")
-        write_status(batch, **{"02_second": "error"})
+        (batch / ".batch-context.md").write_text(
+            "# Batch Context\n\n## Goal\n\nDo the thing well.\n\n"
+            "## Decisions\n\n- A decision.\n\n## Invariants\n\n- An invariant.\n"
+        )
 
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 007 · 2026-02-01 · overview",
-            "3 phases planned · 1 done · 1 error",
-            "  #   Phase         Size  Status",
-            "  01  First phase   S     done",
-            "      → done/01-first.md",
-            "  02  Second phase  M     error",
-            "      → 02-second.md",
-            "  03  Third phase   L     open",
-            "      → 03-third.md",
-            "",
-            f"  Plans    {batch.resolve()}",
-        ])
-        self.assertEqual(out, expected, f"mixed overview block wrong: {out}")
+        out = self._overview(batch)
+        self.assertEqual(out, "\n".join([
+            "BATCH 007 · overview",
+            "  Goal     Do the thing well.",
+            "  Phases   3 · 1 done · 2 open",
+        ]))
+        for dropped in ("Decisions", "Invariants", "Plans", "→"):
+            self.assertNotIn(dropped, self._overview(batch, "--list"))
 
-    def test_overview_shows_every_state_and_names_error_and_skipped_counts(self):
-        batch = self._repos_dir / "008-2026-02-02-states"
-        batch.mkdir(parents=True)
+    def test_error_and_skipped_are_named_only_when_present_and_list_adds_the_table(self):
+        batch = self._batch("008-2026-02-02-states")
         for name, title in (("01-a", "A"), ("02-b", "B"), ("03-c", "C"), ("04-d", "D")):
             self._phase(batch, f"{name}.md", f"Phase {title}", "S")
         write_status(batch, **{
             "01_a": "done", "02_b": {"status": "skipped", "reason": "obsolete"}, "03_c": "error",
         })
 
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 008 · 2026-02-02 · states",
-            "4 phases planned · 1 done · 1 error · 1 skipped",
+        self.assertEqual(self._overview(batch, "--list"), "\n".join([
+            "BATCH 008 · states",
+            "  Phases   4 · 1 done · 2 open · 1 error · 1 skipped",
+            "",
             "  #   Phase    Size  Status",
             "  01  Phase A  S     done",
-            "      → done/01-a.md",
             "  02  Phase B  S     skipped",
-            "      → skipped/02-b.md",
             "  03  Phase C  S     error",
-            "      → 03-c.md",
             "  04  Phase D  S     open",
-            "      → 04-d.md",
-            "",
-            f"  Plans    {batch.resolve()}",
-        ])
-        self.assertEqual(out, expected, f"every-state overview block wrong: {out}")
+        ]))
 
-    def test_overview_without_status_file_fails(self):
+    def test_goal_wraps_to_at_most_three_lines(self):
+        batch = self._batch("010-2026-02-04-longgoal")
+        self._phase(batch, "01-x.md", "X phase")
+        long_goal = " ".join(f"word{i}" for i in range(80))
+        (batch / ".batch-context.md").write_text(f"# Batch Context\n\n## Goal\n\n{long_goal}\n")
+
+        lines = self._overview(batch).splitlines()
+        self.assertEqual(len(lines), 5, lines)
+        self.assertTrue(lines[1].startswith("  Goal     word0 "), lines)
+        for continuation in lines[2:4]:
+            self.assertTrue(continuation.startswith(" " * 11 + "word"), lines)
+        self.assertTrue(lines[3].endswith("…"), lines)
+        self.assertEqual(lines[4], "  Phases   1 · 0 done · 1 open")
+        self.assertFalse(any(len(l) > 79 or l.endswith(" ") for l in lines), lines)
+
+    def test_legacy_unnumbered_batch_name(self):
+        batch = self._batch("2026-01-06-legacyoverview")
+        self._phase(batch, "01-y.md", "Y phase")
+
+        out = self._overview(batch)
+        self.assertEqual(out.splitlines()[0], "BATCH 2026-01-06-legacyoverview", out)
+        self.assertNotIn("None", out)
+
+    def test_without_status_file_fails(self):
         self.auto_status = False
-        batch = self._repos_dir / "009-2026-02-03-nostatus"
-        batch.mkdir(parents=True)
+        batch = self._batch("009-2026-02-03-nostatus")
         self._phase(batch, "01-a.md", "A", "S")
 
         proc = self.run_cfq("brief", str(batch), "--overview")
         self.assertEqual(proc.returncode, 1, msg=f"stderr = {proc.stderr!r}")
         self.assertIn("status.json", proc.stderr, msg=f"stderr = {proc.stderr!r}")
 
-    def test_overview_all_open_no_report_json_omits_red_clause(self):
-        batch = self._repos_dir / "008-2026-02-02-noreport"
-        batch.mkdir(parents=True)
-        self._phase(batch, "01-alpha.md", "Alpha phase")
-        self._phase(batch, "02-beta.md", "Beta phase", "S")
+    def test_list_names_the_resolved_worker_per_phase(self):
+        _, batch = self._queue_batch(
+            "workerrepo", "018-2026-02-12-workers", {"workerModels": ["sonnet", "haiku"]},
+        )
+        self._phase(batch, "01-a.md", "Phase a", "S", "haiku")
+        self._phase(batch, "02-b.md", "Phase b", "M")
+        self._phase(batch, "03-c.md", "Phase c", "S", "haiku")
+        write_status(batch, **{"03_c": "error"})
 
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 008 · 2026-02-02 · noreport",
-            "2 phases planned · 0 done",
-            "  #   Phase        Size  Status",
-            "  01  Alpha phase  M     open",
-            "      → 01-alpha.md",
-            "  02  Beta phase   S     open",
-            "      → 02-beta.md",
-            "",
-            f"  Plans    {batch.resolve()}",
+        self.assertEqual(self._overview(batch, "--list").splitlines()[-4:], [
+            "  #   Phase    Size  Worker  Status",
+            "  01  Phase a  S     haiku   open",
+            "  02  Phase b  M     sonnet  open",
+            "  03  Phase c  S     sonnet  error",
         ])
-        self.assertEqual(
-            out, expected,
-            f"no-report.json overview block wrong (must not raise, must omit red clause): {out}",
+
+    def test_list_has_no_worker_column_without_orchestrator_mode(self):
+        _, batch = self._queue_batch(
+            "classicrepo", "019-2026-02-13-classic", {"orchestratorMode": False},
         )
+        self._phase(batch, "01-a.md", "Phase a", "S", "haiku")
 
-    def test_overview_missing_batch_context_omits_context_block(self):
-        batch = self._repos_dir / "009-2026-02-03-nogoal"
-        batch.mkdir(parents=True)
-        self._phase(batch, "01-only.md", "Only phase")
+        out = self._overview(batch, "--list")
+        self.assertIn("  #   Phase    Size  Status", out.splitlines(), out)
+        self.assertNotIn("Worker", out)
+        self.assertNotIn("haiku", out)
 
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        lines = out.splitlines()
-        self.assertEqual(lines[0], "BATCH 009 · 2026-02-03 · nogoal", f"header wrong: {out}")
-        self.assertEqual(lines[1], "1 phases planned · 0 done", f"count line wrong: {out}")
-        self.assertEqual(
-            lines[2], "  #   Phase       Size  Status",
-            f"table must start right after the count line, no context block or blank lines: {out}",
-        )
-        self.assertEqual(lines[4], "      → 01-only.md", f"pointer line missing: {out}")
+    def test_report_line_only_with_html_report_on(self):
+        repo, batch = self._queue_batch("reportrepo", "028-2026-03-01-report")
+        self._phase(batch, "01-a.md", "Phase a")
+        url = f"file://{repo}/.claude/cfq/reports/index.html#/batch/028-2026-03-01-report"
 
-    def test_overview_long_goal_is_never_cut(self):
-        batch = self._repos_dir / "010-2026-02-04-longgoal"
-        batch.mkdir(parents=True)
-        self._phase(batch, "01-x.md", "X phase")
-        long_goal = " ".join(f"word{i}" for i in range(80))
-        (batch / ".batch-context.md").write_text(
-            f"# Batch Context\n\n## Goal\n\n{long_goal}\n\n## Decisions\n\n- irrelevant\n"
-        )
+        self.assertEqual(self._overview(batch).splitlines()[-1], f"  Report   {url}")
+        (repo / ".claude" / "cfq" / "settings.json").write_text('{"htmlReport": false}\n')
+        self.assertNotIn("Report", self._overview(batch))
 
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        self.assertNotIn("…", out, f"the goal must not be cut: {out}")
-        self.assertIn("word79", out, f"the last goal word must survive: {out}")
-        lines = out.splitlines()
-        self.assertEqual(lines[2], "", f"blank line before the context block: {out}")
-        self.assertEqual(lines[3], "  Goal", f"labelled Goal block expected: {out}")
-        self.assertIn("  Decisions", lines)
-        self.assertIn("    - irrelevant", lines)
-        table_idx = lines.index("  #   Phase    Size  Status")
-        self.assertEqual(lines[table_idx - 1], "", f"blank line after the context block: {out}")
+    def test_list_requires_overview(self):
+        batch = self._batch("011-2026-02-05-listalone")
+        self._phase(batch, "01-a.md", "A phase")
 
-    def test_overview_legacy_unnumbered_batch_name(self):
-        batch = self._repos_dir / "2026-01-06-legacyoverview"
-        batch.mkdir(parents=True)
-        self._phase(batch, "01-y.md", "Y phase")
-
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 2026-01-06-legacyoverview",
-            "1 phases planned · 0 done",
-            "  #   Phase    Size  Status",
-            "  01  Y phase  M     open",
-            "      → 01-y.md",
-            "",
-            f"  Plans    {batch.resolve()}",
-        ])
-        self.assertEqual(out, expected, f"legacy unnumbered overview block wrong: {out}")
-        self.assertNotIn("None", out, f"legacy header must never print 'None': {out}")
-
-    def test_overview_red_then_green_ledger_entry_never_shows_red(self):
-        batch = self._repos_dir / "011-2026-02-05-redthengreen"
-        batch.mkdir(parents=True)
-        self._phase(batch, "04-x.md", "X phase")
-        (batch / "report.json").write_text(json.dumps({
-            "phases": [
-                {"phase": "04-x", "status": "red"},
-                {"phase": "04-x", "status": "green"},
-            ],
-        }))
-
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 011 · 2026-02-05 · redthengreen",
-            "1 phases planned · 0 done",
-            "  #   Phase    Size  Status",
-            "  04  X phase  M     open",
-            "      → 04-x.md",
-            "",
-            f"  Plans    {batch.resolve()}",
-        ])
-        self.assertEqual(
-            out, expected,
-            f"a phase whose latest ledger entry is green must never render as red: {out}",
-        )
+        for extra in ((), ("--with-done",), ("--phase", "01")):
+            proc = self.run_cfq("brief", str(batch), "--list", *extra)
+            self.assertEqual(proc.returncode, 2, f"{extra}: {proc.stdout}{proc.stderr}")
+            self.assertEqual(proc.stdout, "", extra)
 
     def test_overview_and_with_done_are_mutually_exclusive(self):
-        batch = self._repos_dir / "012-2026-02-06-mutex"
-        batch.mkdir(parents=True)
+        batch = self._batch("012-2026-02-06-mutex")
         self._phase(batch, "01-a.md", "A phase")
 
         proc = self.run_cfq("brief", str(batch), "--overview", "--with-done")
         self.assertNotEqual(proc.returncode, 0, "--overview and --with-done together should exit non-zero")
-
-
-class BriefOverviewDecisionsAndPathTest(PhaseDirsStatus, CfqTestCase):
-    """`--overview`'s three additions: `.batch-context.md`'s `## Decisions`, each phase's own `##
-    Context` excerpt under its table row, and a closing `Plans` line naming the batch directory --
-    see .claude/cfq/impl/044-.../08-overview-with-decisions-summaries-path.md."""
-    def _phase(self, batch, filename, title, size=None, context_lines=None):
-        body = f"# {title}\n"
-        if size is not None:
-            body += f"\n## Size\n\n{size}\n"
-        if context_lines is not None:
-            body += "\n## Context\n\n" + "\n".join(context_lines) + "\n"
-        body += "\n## Affected Files\n"
-        (batch / filename).write_text(body)
-
-    def test_routine_decisions_context_excerpts_and_plans_path(self):
-        batch = self._repos_dir / "013-2026-02-07-decisions"
-        batch.mkdir(parents=True)
-        (batch / ".batch-context.md").write_text(
-            "# Batch Context\n\n"
-            "## Goal\n\nDo the thing well.\n\n"
-            "## Decisions\n\n"
-            "- First decision bullet about something.\n"
-            "- Second decision bullet about something else.\n"
-        )
-        self._phase(
-            batch, "01-first.md", "First phase", "S",
-            context_lines=["First phase context line one.", "First phase context line two."],
-        )
-        self._phase(
-            batch, "02-second.md", "Second phase", "M",
-            context_lines=["Second phase context line one.", "Second phase context line two."],
-        )
-
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 013 · 2026-02-07 · decisions",
-            "2 phases planned · 0 done",
-            "",
-            "  Goal",
-            "    Do the thing well.",
-            "  Decisions",
-            "    - First decision bullet about something.",
-            "    - Second decision bullet about something else.",
-            "",
-            "  #   Phase         Size  Status",
-            "  01  First phase   S     open",
-            "      First phase context line one. First phase context line two.",
-            "      → 01-first.md",
-            "  02  Second phase  M     open",
-            "      Second phase context line one. Second phase context line two.",
-            "      → 02-second.md",
-            "",
-            f"  Plans    {batch.resolve()}",
-        ])
-        self.assertEqual(out, expected, f"routine decisions/excerpts/path overview block wrong: {out}")
-        self.assertNotIn("Portal", out, f"a batch outside a queue layout has no portal line: {out}")
-        self.assertFalse(
-            any(l.endswith(" ") for l in out.splitlines()),
-            f"no overview line may end in a space: {out!r}",
-        )
-
-    def test_no_decisions_section_omits_decisions_label(self):
-        batch = self._repos_dir / "014-2026-02-08-nodecisions"
-        batch.mkdir(parents=True)
-        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\n\nJust a goal.\n")
-        self._phase(batch, "01-first.md", "First phase")
-
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 014 · 2026-02-08 · nodecisions",
-            "1 phases planned · 0 done",
-            "",
-            "  Goal",
-            "    Just a goal.",
-            "",
-            "  #   Phase        Size  Status",
-            "  01  First phase  M     open",
-            "      → 01-first.md",
-            "",
-            f"  Plans    {batch.resolve()}",
-        ])
-        self.assertEqual(out, expected, f"no-Decisions overview block wrong: {out}")
-
-    def test_phase_without_context_omits_excerpt_line_not_blank(self):
-        batch = self._repos_dir / "015-2026-02-09-nocontext"
-        batch.mkdir(parents=True)
-        self._phase(batch, "01-first.md", "First phase", "S")
-
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        expected = "\n".join([
-            "BATCH 015 · 2026-02-09 · nocontext",
-            "1 phases planned · 0 done",
-            "  #   Phase        Size  Status",
-            "  01  First phase  S     open",
-            "      → 01-first.md",
-            "",
-            f"  Plans    {batch.resolve()}",
-        ])
-        self.assertEqual(
-            out, expected,
-            f"a phase without ## Context must have no excerpt line and no stray blank line: {out}",
-        )
-
-    def test_twenty_decision_bullets_are_never_cut(self):
-        batch = self._repos_dir / "016-2026-02-10-longdecisions"
-        batch.mkdir(parents=True)
-        long_decisions = "\n".join(f"- decisionword{i} decisionword{i}" for i in range(20))
-        (batch / ".batch-context.md").write_text(f"# Batch Context\n\n## Decisions\n\n{long_decisions}\n")
-        self._phase(batch, "01-first.md", "First phase")
-
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout.rstrip("\n")
-        lines = out.splitlines()
-        self.assertEqual(
-            len([l for l in lines if l.startswith("    - ")]), 20,
-            f"20 decision bullets must produce 20 bullet lines: {out}",
-        )
-        self.assertFalse(any(l.endswith("…") for l in lines), f"no line may be cut: {out}")
-        self.assertFalse(
-            any(l.endswith(" ") for l in lines),
-            f"no overview line may end in a space: {out!r}",
-        )
-
-    def test_batch_in_queue_layout_ends_with_portal_line_unless_html_report_off(self):
-        repo = self._repos_dir / "portalrepo"
-        batch = repo / ".claude" / "cfq" / "impl" / "018-2026-02-12-portal"
-        batch.mkdir(parents=True)
-        self._phase(batch, "01-first.md", "First phase")
-
-        out = self.run_cfq("brief", str(batch), "--overview", env=POSIX_HOST, check=True).stdout.rstrip("\n")
-        lines = out.splitlines()
-        self.assertEqual(lines[-2], f"  Plans    {batch.resolve()}", out)
-        self.assertEqual(
-            lines[-1],
-            f"  Portal   file://{repo}/.claude/cfq/reports/index.html#/batch/018-2026-02-12-portal",
-            out,
-        )
-
-        (repo / ".claude" / "cfq" / "settings.json").write_text('{"htmlReport": false}\n')
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout
-        self.assertNotIn("Portal", out)
-        self.assertIn("  Plans    ", out)
-
-    def test_html_report_false_drops_portal_line(self):
-        repo = self._repos_dir / "noportalrepo"
-        batch = repo / ".claude" / "cfq" / "impl" / "028-2026-03-01-noportal"
-        batch.mkdir(parents=True)
-        self._phase(batch, "01-a.md", "Phase a")
-        (repo / ".claude" / "cfq" / "settings.json").write_text('{"htmlReport": false}\n')
-        out = self.run_cfq("brief", str(batch), "--overview", env=POSIX_HOST, check=True).stdout
-        self.assertNotIn("Portal", out)
-        self.assertIn("  Plans    ", out)
-        (repo / ".claude" / "cfq" / "settings.json").write_text('{"htmlReport": true}\n')
-        out = self.run_cfq("brief", str(batch), "--overview", env=POSIX_HOST, check=True).stdout
-        self.assertIn(
-            f"  Portal   file://{repo}/.claude/cfq/reports/index.html#/batch/028-2026-03-01-noportal", out)
-
-    def test_with_done_and_phase_modes_unaffected_by_decisions_and_context(self):
-        batch = self._repos_dir / "017-2026-02-11-unaffected"
-        done_dir = batch / "done"
-        done_dir.mkdir(parents=True)
-        (batch / ".batch-context.md").write_text(
-            "# Batch Context\n\n## Goal\n\nGoal text.\n\n## Decisions\n\n- Some decision.\n"
-        )
-        self._phase(batch, "done/01-first.md", "First phase", context_lines=["Context line."])
-        self._phase(batch, "02-second.md", "Second phase", context_lines=["Context line."])
-
-        with_done_out = self.run_cfq("brief", str(batch), "--with-done", check=True).stdout
-        self.assertNotIn("Decisions", with_done_out, f"--with-done must not gain the Decisions block: {with_done_out}")
-        self.assertNotIn("Plans", with_done_out, f"--with-done must not gain the Plans line: {with_done_out}")
-
-        phase_out = self.run_cfq(
-            "brief", str(batch), "--phase", "02", "--classic-fallback", check=True,
-        ).stdout
-        self.assertNotIn("Decisions", phase_out, f"--phase must not gain the Decisions block: {phase_out}")
-        self.assertNotIn("Plans", phase_out, f"--phase must not gain the Plans line: {phase_out}")
 
 
 class BriefRemovedFlagsTest(PhaseDirsStatus, CfqTestCase):
@@ -1440,8 +1128,8 @@ if __name__ == "__main__":
 
 
 class PhaseModelHeadingTest(PhaseDirsStatus, CfqTestCase):
-    """The optional `## Model` heading: parsed like `## Size`, rendered in the phase header and the
-    overview's size cell; classic-mode `--phase` shows it as not applied."""
+    """The optional `## Model` heading: parsed like `## Size`; the announcement names only the
+    worker model its caller resolved."""
 
     def _batch(self, name, model_block):
         batch = self._repos_dir / name
@@ -1452,26 +1140,19 @@ class PhaseModelHeadingTest(PhaseDirsStatus, CfqTestCase):
         )
         return batch
 
-    def test_routine_model_parses_and_renders_in_header_and_overview(self):
+    def test_routine_model_parses_and_is_not_part_of_the_announcement(self):
         fields = parse_phase_body("# P\n\n## Size\n\nS\n\n## Model\n\nhaiku\n\n## Context\n\nx\n")
         self.assertEqual(fields["model"], "haiku")
-        from cfq_brief import render_phase
-        head = render_phase("01", fields).splitlines()[0]
-        self.assertEqual(head, "PHASE 01 · P · Size S · Model haiku")
-
-        batch = self._batch("model-overview", "## Model\n\nhaiku\n\n")
-        out = self.run_cfq("brief", str(batch), "--overview", check=True).stdout
-        self.assertRegex(out, r"01  First phase  S · haiku  open")
+        self.assertEqual(render_phase("01", fields, 1), "PHASE 01/01 · P\n  Size S")
 
     def test_edge_empty_heading_gives_none_and_renders_like_no_heading(self):
         body = "# P\n\n## Size\n\nS\n\n## Model\n\n## Context\n\nx\n"
         fields = parse_phase_body(body)
         self.assertIsNone(fields["model"])
         self.assertEqual(fields["context"], "x ")
-        from cfq_brief import render_phase
         plain = parse_phase_body("# P\n\n## Size\n\nS\n\n## Context\n\nx\n")
         self.assertIsNone(plain["model"])
-        self.assertEqual(render_phase("01", fields), render_phase("01", plain))
+        self.assertEqual(render_phase("01", fields, 1), render_phase("01", plain, 1))
 
     def test_edge_capitalised_model_is_lowercased(self):
         fields = parse_phase_body("# P\n\n## Model\n\nHaiku extra words\n")
@@ -1495,20 +1176,9 @@ class PhaseModelHeadingTest(PhaseDirsStatus, CfqTestCase):
         empty = parse_phase_body("# T\n\n## Model\n\nhaiku\nEffort:\n")
         self.assertIsNone(empty["effort"])
 
-    def test_classic_phase_output_says_not_applied(self):
+    def test_classic_phase_output_names_no_worker_and_no_model(self):
         batch = self._batch("model-classic", "## Model\n\nhaiku\n\n")
-        out = self.run_cfq("brief", str(batch), "--phase", "01", check=True).stdout.splitlines()
-        self.assertEqual(out[0], "PHASE 01 · First phase · Size S · Model haiku (not applied: classic mode)")
-        out = self.run_cfq(
-            "brief", str(batch), "--phase", "01", "--classic-fallback", check=True,
-        ).stdout.splitlines()
-        self.assertIn("(not applied: classic mode)", out[0])
-
-    def test_worker_default_keeps_plain_model_clause(self):
-        from cfq_brief import render_phase
-        fields = parse_phase_body("# P\n\n## Model\n\nhaiku\n")
-        self.assertEqual(render_phase("01", fields).splitlines()[0], "PHASE 01 · P · Size M · Model haiku")
-        self.assertEqual(
-            render_phase("01", fields, model_applies=False).splitlines()[0],
-            "PHASE 01 · P · Size M · Model haiku (not applied: classic mode)",
-        )
+        expected = ["PHASE 01/01 · First phase", "  Size S"]
+        for extra in ((), ("--classic-fallback",)):
+            out = self.run_cfq("brief", str(batch), "--phase", "01", *extra, check=True).stdout
+            self.assertEqual(out.splitlines(), expected)

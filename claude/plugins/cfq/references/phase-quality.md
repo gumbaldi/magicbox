@@ -163,8 +163,7 @@ stands on its own and says what changes and where; everything an implementer nee
 into nested bullets or a fenced block below it. No prose before step 1 — a test-first order (rule 1)
 is expressed by making the test step 1.
 
-The portal's batch page and `/ifq`'s phase announcement show exactly these opening sentences, so
-they are what the user reads.
+The portal's batch page shows exactly these opening sentences, so they are what the user reads.
 
 `bin/cfq lint` reports a missing numbered step as `warn: … changes-steps`, never as a finding, so an
 older batch still starts.
@@ -212,8 +211,9 @@ function, setting or command; those belong in Context and Changes. The reader is
 who reads the plan in the portal's batch page, so every term must make sense without knowing the
 code.
 
-The portal's batch page and the `/ifq` announcement show the Summary instead of Context. `bin/cfq lint`
-only warns (`summary-missing`) when it is absent, so an older batch still starts.
+The portal's batch page shows the Summary instead of Context. `/ifq` announces a phase by its title
+alone, so the `# ` title says what changes in plain words. `bin/cfq lint` only warns
+(`summary-missing`) when the Summary is absent, so an older batch still starts.
 
 ## 10. Facts about the current state are verified while planning
 

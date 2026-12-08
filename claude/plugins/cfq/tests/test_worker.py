@@ -108,7 +108,7 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertIn("phaseCommit", body["commands"])
         self.assertIn("phaseRecordRed", body["commands"])
         self.assertIn("announcement", body)
-        self.assertTrue(body["announcement"].startswith("PHASE 02 · "), f"announcement: {body['announcement']!r}")
+        self.assertTrue(body["announcement"].startswith("PHASE 02/01 · "), f"announcement: {body['announcement']!r}")
         self.assertFalse(
             any(l.endswith(" ") for l in body["announcement"].splitlines()),
             f"announcement must carry no trailing whitespace: {body['announcement']!r}",
@@ -125,7 +125,7 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertEqual(
             out["prompt"], f"Read your briefing at {brief_file} first, then implement that phase."
         )
-        self.assertTrue(out["announcement"].startswith("PHASE 02 · "), out)
+        self.assertTrue(out["announcement"].startswith("PHASE 02/01 · "), out)
         self.assertEqual(
             {"status", "batch", "batchDir", "phase", "briefFile", "prompt", "announcement",
              "model", "effort", "escalation"},
@@ -223,10 +223,18 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         body = self.json_out(self._brief("02"))
         phase_file = self.batch_dir / "02-something.md"
         expected = render_phase(
-            phase_num(phase_file), parse_phase_body(phase_file.read_text(), fallback_title=phase_file.stem)
+            phase_num(phase_file), parse_phase_body(phase_file.read_text(), fallback_title=phase_file.stem),
+            1, worker=body["model"],
         )
         self.assertEqual(body["announcement"], expected)
-        self.assertIn("  Steps    1. First step of the phase.\n           2. Second step of the phase.", body["announcement"])
+        self.assertEqual(body["announcement"], f"PHASE 02/01 · Some phase\n  Size M · Worker {body['model']}")
+
+    def test_announcement_counts_done_skipped_and_pending_phases(self):
+        (self.batch_dir / "01-first.md").write_text(PHASE_NO_SIZE)
+        (self.batch_dir / "03-third.md").write_text(PHASE_NO_SIZE)
+        write_status(self.batch_dir, **{"01_first": "done", "03_third": "skipped"})
+        out = self.json_out(self._brief("02"))
+        self.assertEqual(out["announcement"].splitlines()[0], "PHASE 02/03 · Some phase", out)
 
     def test_note_plan_framework_command_inserts_flag_after_note_plan(self):
         body = self._brief_file()
@@ -441,6 +449,7 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         self.assertEqual(body["status"], "OK", body)
         self.assertEqual((body["model"], body["modelSource"]), ("sonnet", "escalated"), body)
         self.assertEqual(body["handover"], handover)
+        self.assertTrue(body["announcement"].endswith(" · Worker sonnet"), body["announcement"])
 
     def test_override_must_be_allowed(self):
         self._phase("haiku")

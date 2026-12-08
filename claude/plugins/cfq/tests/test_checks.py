@@ -1033,7 +1033,7 @@ class TestPhaseTemplate(PhaseDirsStatus, CfqTestCase):
     def test_template_title_and_size_are_read_by_brief(self):
         template = self._template()
         size = re.search(r"^## Size\n\n(\S+)\n", template, re.MULTILINE).group(1)
-        out = self.run_cfq("brief", str(self._batch(template)), "--overview", check=True).stdout
+        out = self.run_cfq("brief", str(self._batch(template)), "--overview", "--list", check=True).stdout
         title = self.TITLE[2:] if self.TITLE.startswith("# ") else self.TITLE
         self.assertRegex(out, rf"01\s+{re.escape(title)}\s+{re.escape(size)}\s", out)
 

@@ -17,30 +17,18 @@
 ## Phase Announcement
 
 Runs after `<plugin-root>/references/ifq-classic.md`'s **Size Gate**, before any code is written, every phase. The announcement is
-`bin/cfq brief "<batch-dir>" --phase <NN>`'s output, rendered as returned, no rewording —
-deterministic, extracted from the phase file, so it cannot drift in wording between phases. This
-is the classic-mode announcement specifically: the call refuses (`MODE_MISMATCH`, exit 2) while
-`orchestratorMode` is on for the repo, since that mode's own phase announcement goes through
-`bin/cfq worker brief` instead — see `<plugin-root>/references/orchestrator.md` section 6 for the
-one documented `--classic-fallback` override.
+`bin/cfq brief "<batch-dir>" --phase <NN>`'s output, copied into the reply as returned, no
+rewording — deterministic, extracted from the phase file, so it cannot drift in wording between
+phases. This is the classic-mode announcement specifically: the call refuses (`MODE_MISMATCH`, exit
+2) while `orchestratorMode` is on for the repo, since that mode's own phase announcement goes through
+`bin/cfq worker brief` instead (its second line also names the worker model) — see
+`<plugin-root>/references/orchestrator.md` section 6 for the one documented `--classic-fallback`
+override.
 
 ```
-PHASE 02 · ifq-per-phase-go-gate · Size L
-  Goal     <## Summary, or the first two ## Context lines when there is none; wrapped word-boundary to width 68, up to 6 lines for a Summary, 4 for Context>
-           <each continuation line indented to align under the first>
-  Files    bin/cfq, implement-for-queue/SKILL.md, ifq-phase.md, test-settings.sh
-  Steps    1. <opening sentence of the first numbered ## Changes step, up to 2 lines>
-           2. <next step, aligned under the first>
-  Check    <first command line from ## Verification>
+PHASE 02/05 · Ask before each phase starts
+  Size L
 ```
-
-The steps are the opening sentence of each numbered `## Changes` step, at most 10, each at most
-two lines (`… +N more steps` closes a longer list); a phase file without numbered steps prints no
-`Steps` label.
-
-A `## Context` that wraps past 4 lines ends the block in `…` rather than being cut mid-word; a
-short one stays a single `Goal` line, and no `## Context` at all omits the `Goal` line entirely
-rather than printing it empty.
 
 Implementation starts right after — there is no per-phase go-ahead beyond this announcement. What
 still stops a session: the Size Gate's `HANDOFF` verdict (before this step runs), `stopUsed` after
@@ -55,18 +43,9 @@ language — e.g.:
 ⚠️ Five-hour budget at 89% (threshold 70%) — this is a warning, not a blocker; the phase runs
 normally if you start it.
 
-PHASE 02 · ifq-per-phase-go-gate · Size L
-  Goal     <## Summary, or the first two ## Context lines when there is none; wrapped word-boundary to width 68, up to 6 lines for a Summary, 4 for Context>
-           <each continuation line indented to align under the first>
-  Files    bin/cfq, implement-for-queue/SKILL.md, ifq-phase.md, test-settings.sh
-  Steps    1. <opening sentence of the first numbered ## Changes step, up to 2 lines>
-           2. <next step, aligned under the first>
-  Check    <first command line from ## Verification>
+PHASE 02/05 · Ask before each phase starts
+  Size L
 ```
-
-The steps are the opening sentence of each numbered `## Changes` step, at most 10, each at most
-two lines (`… +N more steps` closes a longer list); a phase file without numbered steps prints no
-`Steps` label.
 
 Then one `AskUserQuestion`, whose question text repeats the phase number and title and the budget
 note, so the question does not depend on the announcement block above it. Three options: **Go** — "proceed, implement this phase now", its
