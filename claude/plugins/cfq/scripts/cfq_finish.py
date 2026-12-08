@@ -7,6 +7,10 @@ object carries `banner`, the closing banner (`cfq_brief.render_banner`) naming t
 the branch it was cut from, its push state and the report link, and a `branch` field with the
 branch values (`push` is `{state, ahead, behind}`, `null` without a branch).
 
+Language findings and new security findings are added to the batch's follow-up entry (`note
+followup`); the matching `Language` or `Security Diff` line names the entry in a sub line, and a
+failed write is an entry in `errors`.
+
 The language checks compare against the batch's own base branch (the changelog block's `base:`,
 `origin` first, then local), so a batch cut from an unmerged predecessor is checked only for its
 own changes; the default branch is the fallback when no base is recorded or the base branch no
@@ -30,6 +34,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import cfq_brief  # noqa: E402
 import cfq_changelog  # noqa: E402
 from cfq_lib import paths, phase_state, portal_hook, render, text as cfq_text  # noqa: E402
+from cfq_lib.findings import note_followup  # noqa: E402
 from cfq_lib.proc import (  # noqa: E402
     capture, cfq_argv, cfq_run, cfq_run_merged, default_branch, git, settings_get,
 )
@@ -199,6 +204,28 @@ def closing_banner(batch_dir, branch_detail):
         return f"✅ BATCH {batch_dir.name} COMPLETE"
 
 
+def follow_up_items(lang_findings, new_security):
+    """`(step, status-line label, items)` per source of batch-end findings that has any."""
+    groups = []
+    if lang_findings:
+        groups.append(("lang", "Language", [f"Language check: {f}" for f in lang_findings]))
+    if new_security:
+        increase = ", ".join(f"{k}: +{v}" for k, v in new_security.items())
+        groups.append(("security", "Security Diff", [
+            f"New security findings since planning ({increase}). Check them and fix what is real.",
+        ]))
+    return groups
+
+
+def add_sub(line, sub):
+    """Appends a sub line to a status entry and renders its `text` again."""
+    line["sub"].append(sub)
+    line["text"] = "\n".join(
+        [cfq_text.status_line(line["icon"], line["label"], line["detail"])]
+        + [cfq_text.sub_line(s) for s in line["sub"]]
+    )
+
+
 STEP_LABEL = {
     "lang": "Language", "maintenance": "Maintenance", "security": "Security Diff",
     "changelog": "Changelog", "branch": "Branch", "telemetry": "Telemetry", "skipped": "Skipped",
@@ -227,11 +254,7 @@ def attach_errors(status_lines, errs):
             by_label[label] = line
         else:
             line["icon"] = "warn" if line["icon"] == "done" else line["icon"]
-        line["sub"].append(e)
-        line["text"] = "\n".join(
-            [cfq_text.status_line(line["icon"], line["label"], line["detail"])]
-            + [cfq_text.sub_line(s) for s in line["sub"]]
-        )
+        add_sub(line, e)
 
 
 def noteworthy(line):
@@ -417,6 +440,14 @@ def cmd_finish(args):
         else:
             add_error("security", sec_now)
 
+        noted = {}
+        for step, label, items in follow_up_items(lang_json["findings"], new_json):
+            path, failure = note_followup(repo_root, batch_dir.name, items)
+            if failure:
+                add_error(step, failure)
+            else:
+                noted[label] = path
+
         changelog = "changelogFile empty"
         changelog_file = settings_get(repo_root, "changelogFile")
         if changelog_file:
@@ -488,6 +519,9 @@ def cmd_finish(args):
             skipped_line(len(skipped_slugs), skipped_written, skipped_failed),
             telemetry_line(telemetry, tel_proc.returncode == 0, sync_repo),
         ]
+        for line in status_lines:
+            if line is not None and line["label"] in noted:
+                add_sub(line, f"noted for follow-up: {noted[line['label']]}")
         attach_errors(status_lines, errs)
 
         print(render.dump_json({

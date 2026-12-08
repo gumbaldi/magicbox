@@ -136,7 +136,10 @@ to the user follow **Plain Messages** in `<plugin-root>/references/output-format
    `COMMIT`, with no question.
 8. `ASK` → the tester failed again after the decision round. Relay the `findings` as one
    `AskUserQuestion` per section 3's `ASK` rules, framed with the findings (per **Plain Messages**)
-   and the question whether to accept the phase, send it back or stop the batch.
+   and the question whether to accept the phase, send it back or stop the batch. A phase the user
+   accepts despite the findings also runs `bin/cfq note followup "<repo-root>" --batch <batch-name>`
+   with those findings and the result's `planErrors`, one item each (**Batch Follow-Ups** in
+   `<plugin-root>/references/queue-entries.md`).
 
 ## 4. Resuming after an answer
 
@@ -177,7 +180,9 @@ into the option's `preview`). Options: **Apply it** · **Leave it out**.
   `✅ CLAUDE.md Edit  applied · <sha>`. An `old` text that does not match the file, or a check that
   fails after the edit, is shown to the user, nothing is committed, and the text is parked as a
   `plan/` entry through `bin/cfq note plan`.
-- **Leave it out** → nothing changes, the deviation stays in the ledger and the batch continues. A
+- **Leave it out** → no file changes, the deviation stays in the ledger and the batch continues. Run
+  `bin/cfq note followup "<repo-root>" --batch <batch-name>` with one item naming the file and the
+  missing text in one line (**Batch Follow-Ups** in `<plugin-root>/references/queue-entries.md`). A
   check skipped for this reason needs no further question.
 
 Other triggers of the report get their question from section 3 afterwards; skipped checks never do.

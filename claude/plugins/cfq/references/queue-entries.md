@@ -5,6 +5,7 @@
 - Batch Allocation Errors (`cfq batch allocate`)
 - Plan Entry (`plan/<YYYY-MM-DD>-<slug>.md`)
 - Closing a Plan Entry (`note close`)
+- Batch Follow-Ups (`note followup`)
 - Parking Out-of-Scope Work
 - Follow-Up (`todo/<YYYY-MM-DD>-<slug>.md`)
 
@@ -87,6 +88,20 @@ reason) to the entry and moves it into `plan/done/`, creating that directory if 
 When `plan/done/` already holds a file of the same name, the entry is archived as `<name>-2.md`
 (then `-3`, …); nothing in `plan/done/` is ever overwritten, and the same holds for
 `park --from-plan`.
+
+## Batch Follow-Ups (`note followup`)
+
+Open points of a batch that need a later check or fix are collected in one `plan/` entry per batch:
+
+```bash
+"<plugin-root>/bin/cfq" note followup "<repo-root>" --batch "<batch-name>" '<item>' ['<item>'...]
+```
+
+Each item is one self-contained sentence in `codeLanguage` that names where it came from. The call
+creates `plan/<YYYY-MM-DD>-follow-ups-<batch-name>.md` or appends to the open one, and an item the
+entry already holds is not repeated. `cfq tester verdict`, `cfq worker verdict` and `cfq finish` add
+what they see themselves (in English); the session adds what depends on the user's answer or on its
+own judgement. A real out-of-scope finding keeps its own entry (**Parking Out-of-Scope Work**).
 
 ## Parking Out-of-Scope Work
 

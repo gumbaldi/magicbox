@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Usage: cfq_note.py plan <repo-root> <slug> <body-file|-> [--framework] [--batch <name>]
 #        cfq_note.py todo <repo-root> <slug> <body-file|-> [--batch <name>]
+#        cfq_note.py followup <repo-root> --batch <name> <item> [<item>...]
 #        cfq_note.py close <repo-root> <entry>... --reason <text>
 #        cfq_note.py import <repo-root>
 #        cfq_note.py list <repo-root> [--text | --overview | --detail]
@@ -28,6 +29,12 @@ explicit `--batch`, else the batch the repo lock
 holds for `CLAUDE_CODE_SESSION_ID`; looked up in `impl/` then `impl/done/`. `phase` is the lowest
 open phase file, `null` when none is left. Nothing resolves, no `report.json` -> nothing recorded
 (never created); an unknown `--batch` warns once on stderr. The exit code never changes.
+
+`followup <repo-root> --batch <name> <item>...` collects a batch's open points in one `plan/` entry,
+`<today>-follow-ups-<batch>.md`. Each item becomes one single-line bullet at the end of its
+`## Finding` section; an item the entry already holds is not repeated, and once the entry is closed
+the next call starts a new one. Only the creating call is recorded in the origin ledger; every call
+that writes syncs the portal. Prints the entry's path; `WRITE_FAILED` when it cannot be written.
 
 `close <repo-root> <entry>... --reason <text>` is the `plan/` inbox's other close path, for an
 entry whose fix landed incidentally rather than through `park --from-plan`: `<entry>` (repeatable,
@@ -722,6 +729,67 @@ def cmd_sweep(args):
         print(render.dump_json(result))
 
 
+FOLLOWUP_WHY = (
+    "These points came up while the batch was implemented and still need a check or a fix. A "
+    "decision on each of them is open."
+)
+
+
+def _followup_body(batch, bullets):
+    return (
+        f"# Follow-ups from batch {batch}\n\n## Finding\n\n" + "\n".join(bullets)
+        + f"\n\n## Why Not Here\n\n{FOLLOWUP_WHY}\n\n## Origin\n\nBatch `{batch}`.\n"
+    )
+
+
+def _append_findings(text, bullets):
+    """`text` with the bullets it does not hold yet at the end of its `## Finding` section (added
+    when the entry has none); `None` when it holds all of them."""
+    lines = text.rstrip("\n").split("\n")
+    if "## Finding" not in lines:
+        lines += ["", "## Finding", ""]
+    start = lines.index("## Finding")
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines)
+    )
+    new = [b for b in bullets if b not in lines[start:end]]
+    if not new:
+        return None
+    last = end
+    while not lines[last - 1].strip():
+        last -= 1
+    if last == start + 1:
+        new = [""] + new
+    lines[last:last] = new
+    return "\n".join(lines) + "\n"
+
+
+def cmd_followup(args):
+    """Adds the items to the batch's one open follow-up entry in `plan/`, creating it first."""
+    items = [" ".join(item.split()) for item in args.items]
+    bullets = list(dict.fromkeys(f"- {item}" for item in items if item))
+    if not bullets:
+        errors.fail("EMPTY_BODY", detail="every item was empty")
+    slug = normalise_slug(f"follow-ups-{args.batch}")
+    plan_dir = pathlib.Path(TARGET_DIR["plan"](args.repo))
+    try:
+        existing = sorted(plan_dir.glob(f"*-{slug}.md"))
+        if existing:
+            entry = existing[-1]
+            text = _append_findings(entry.read_text(), bullets)
+            if text is not None:
+                entry.write_text(text)
+            print(str(entry))
+            if text is None:
+                return
+        else:
+            written = _write_entry(plan_dir, slug, _followup_body(args.batch, bullets))
+            _record_note(args.repo, "plan", written, explicit=args.batch)
+    except (OSError, UnicodeError) as exc:
+        errors.fail("WRITE_FAILED", detail=str(exc))
+    portal_hook.sync(args.repo)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog=PROG, add_help=True)
     sub = parser.add_subparsers(dest="cmd")
@@ -735,6 +803,12 @@ def build_parser():
         if kind == "plan":
             p.add_argument("--framework", action="store_true")
         p.set_defaults(func=lambda args, kind=kind: cmd_note(args, kind))
+
+    followup_p = sub.add_parser("followup")
+    followup_p.add_argument("repo")
+    followup_p.add_argument("--batch", required=True)
+    followup_p.add_argument("items", nargs="+", metavar="item")
+    followup_p.set_defaults(func=cmd_followup)
 
     close_p = sub.add_parser("close")
     close_p.add_argument("repo")
@@ -773,6 +847,7 @@ def main(argv):
     if func is None:
         errors.die(
             f"usage: {PROG} plan|todo <repo-root> <slug> <body-file|-> [--framework] [--batch <name>] | "
+            f"followup <repo-root> --batch <name> <item>... | "
             f"close <repo-root> <entry>... --reason <text> | "
             f"import <repo-root> | "
             f"list <repo-root> [--text | --overview | --detail] | "

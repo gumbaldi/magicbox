@@ -42,6 +42,19 @@ class StatusLineRenderingTest(unittest.TestCase):
         self.assertEqual(line["detail"], "2 issues · sampled")
         self.assertEqual(line["sub"], ["missing: x"])
 
+    def test_follow_up_items_name_each_security_source_and_each_language_finding(self):
+        self.assertEqual(cfq_finish.follow_up_items([], {}), [])
+        self.assertEqual(
+            cfq_finish.follow_up_items(["missing: a", "stray: b"], {"npm": 2, "gitleaks": 1}),
+            [
+                ("lang", "Language", ["Language check: missing: a", "Language check: stray: b"]),
+                ("security", "Security Diff", [
+                    "New security findings since planning (npm: +2, gitleaks: +1). Check them and "
+                    "fix what is real.",
+                ]),
+            ],
+        )
+
     def test_maintenance_line_variants(self):
         self.assertEqual(cfq_finish.maintenance_line("OFF")["detail"], "off")
         self.assertEqual(cfq_finish.maintenance_line("NOT_DUE 5")["detail"], "not due (5 commits)")
@@ -717,6 +730,44 @@ class FinishTest(CfqTestCase):
         self.assertEqual(line["icon"], "warn", line)
         status = json.loads((repo / ".claude/cfq/impl/done" / name / "status.json").read_text())
         self.assertNotIn("inbox", status["phases"]["03-c"])
+
+    def _finish_follow_up(self, tag, unfiled_doc):
+        """Finishes a batch on a branch that, with `unfiled_doc`, adds a Markdown file directly
+        under `docs/` -- one language finding."""
+        home = self._repos_dir / f"home-{tag}"
+        (home / ".claude/cfq").mkdir(parents=True)
+        (home / ".claude/cfq/settings.json").write_text(json.dumps({"changelogFile": ""}))
+        repo = self._new_repo(f"repo-{tag}")
+        git = ["git", "-C", str(repo)]
+        subprocess.run(git + ["checkout", "-q", "-b", "work"], check=True)
+        if unfiled_doc:
+            (repo / "docs").mkdir()
+            (repo / "docs/notes.md").write_text("# Notes\n")
+            subprocess.run(git + ["add", "docs/notes.md"], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "notes"], check=True)
+        name = f"2026-01-01-{tag}"
+        batch = self._new_batch(repo, name)
+        self.run_cfq("lock", "acquire", str(repo), name, home=home, check=True)
+        out = self.json_out(
+            self.run_cfq("finish", str(repo), str(batch), "work", home=home, check=True)
+        )
+        return repo, name, out
+
+    def test_a_language_finding_is_noted_for_follow_up(self):
+        repo, name, out = self._finish_follow_up("followlang", unfiled_doc=True)
+        (entry,) = self._inbox(repo)
+        self.assertTrue(entry.name.endswith(f"-follow-ups-{name}.md"), entry.name)
+        self.assertIn("- Language check: unfiled: docs/notes.md", entry.read_text())
+        line = next(e for e in out["statusLines"] if e["label"] == "Language")
+        self.assertEqual(
+            line["sub"], ["unfiled: docs/notes.md", f"noted for follow-up: {entry}"])
+        self.assert_status_lines_shape(out["statusLines"])
+        self.assertEqual(out["errors"], [])
+
+    def test_a_clean_run_writes_no_follow_up(self):
+        repo, _name, out = self._finish_follow_up("followclean", unfiled_doc=False)
+        self.assertEqual(self._inbox(repo), [])
+        self.assertEqual(out["errors"], [])
 
     def _lang_refs(self, repo, tag, changelog=None, branch=None):
         """Runs finish on `repo` with a logging shim in front of cfq_lang.py and returns the

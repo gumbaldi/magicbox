@@ -533,6 +533,66 @@ class TesterTest(CfqTestCase):
         self._fail_report()
         self.assertEqual(self._verdict()["verdict"], "FIX")
 
+    # ---- follow-ups --------------------------------------------------------------------------
+
+    def _follow_ups(self):
+        return sorted((self.repo / ".claude" / "cfq" / "plan").glob("*-follow-ups-*.md"))
+
+    def _assert_noted(self, result, *needles):
+        (entry,) = self._follow_ups()
+        self.assertEqual(result["statusLines"][0]["sub"], [f"noted for follow-up: {entry}"])
+        text = entry.read_text()
+        for needle in needles:
+            self.assertIn(needle, text)
+
+    def test_an_unchecked_commit_is_noted(self):
+        self._brief()
+        self.assertEqual(self._verdict()["verdict"], "RETRY")
+        self.assertEqual(self._follow_ups(), [])
+        result = self._verdict()
+        self.assertEqual(result["verdict"], "COMMIT")
+        self._assert_noted(
+            result, "- Phase 01-a: the automatic check of this phase did not run, so it was "
+            "committed unchecked. Check the result by hand.")
+
+    def test_a_plan_error_is_noted(self):
+        self._brief()
+        self._report("plan-error", checks=self._proven_check())
+        self._assert_noted(
+            self._verdict(),
+            f"- Phase 01-a: a planned check or step was wrong in the plan: check: {COMMAND} — "
+            f"{self.PROOF}. Look whether the underlying problem needs a fix.")
+
+    def test_a_flaky_check_is_noted_once_the_phase_is_committed(self):
+        flaky = [{"command": COMMAND, "expected": "prints 1.",
+                  "observed": "flaky: first run timed out", "ok": True}]
+        self._brief()
+        self._report("fail", found=False, checks=flaky)
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+        self.assertEqual(self._follow_ups(), [])
+        self._brief()
+        self._report()
+        self._assert_noted(
+            self._verdict(),
+            f"- Phase 01-a: this check failed once and passed on the second run: {COMMAND}. "
+            "Make it reliable.")
+
+    def test_a_clean_pass_writes_no_follow_up(self):
+        self._brief()
+        self._report()
+        result = self._verdict()
+        self.assertEqual(result["statusLines"][0]["sub"], [])
+        self.assertEqual(self._follow_ups(), [])
+
+    def test_a_failed_follow_up_write_keeps_the_verdict(self):
+        (self.repo / ".claude" / "cfq" / "plan").write_text("not a directory\n")
+        self._brief()
+        self._report("plan-error", checks=self._proven_check())
+        result = self._verdict()
+        self.assertEqual(result["verdict"], "COMMIT")
+        (sub,) = result["statusLines"][0]["sub"]
+        self.assertIn("note followup failed", sub)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -264,8 +264,13 @@ still on the old layout needs an older plugin version to run the migration first
   (`~/.claude/cfq/framework-inbox/`), outside every repo, and only `note import`, run by
   `pfq` inside the `frameworkRepo` setting's repo, moves those entries into that repo's own `plan/`
   — so a framework finding only ever shows up in that repo's own overview, never any other repo's.
+  Open points noticed while a batch is implemented are collected in one entry per batch
+  (`<date>-follow-ups-<batch>.md`, written by `note followup`): a tester result that proved a plan
+  error or a flaky check, or a phase committed unchecked; tester findings you accept; new security,
+  language or documentation findings at the batch end; and a planned change that was left out while
+  the batch went on. Skipped checks are not collected.
 - `todo/` — **one-off leftovers.** Everything a batch run leaves behind that still needs a manual
-  look later: a language-drift finding, a check that could not be automated.
+  look later, such as a check that could not be automated.
   `ifq` writes them, `/cfq` works them off for the current repo via `note sweep` (runs the `check:`
   lines and moves the green cards into `todo/done/`), An entry may
   carry a `check: <shell-command>` line — exit 0 means it is done.
@@ -319,7 +324,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 | `lint` | Structural lint for a batch's phase plans (`## Size`, `## Affected Files`, …), plus the `verification-filter` finding (`unittest -k` with an `or`/`and`/`not` expression) and the warn-only `changes-steps` and `summary-missing` checks. |
 | `lock` | The repo lock held by the currently running `/ifq` session. |
 | `maintenance` | Whether the periodic maintenance run is due. |
-| `note` | Writes a `plan/` or `todo/` queue entry — owns date, slug and target path; the body is a file or `-` for stdin. `close` appends a `## Closed` section and moves a `plan/` entry into `plan/done/`; `list` renders the `plan/` inbox without consuming it, `--overview` prints the one-line-per-topic block `pfq`/`ifq` show at start; `sweep` runs every `todo/` card's `check:` line, `--apply` closes the green ones. |
+| `note` | Writes a `plan/` or `todo/` queue entry — owns date, slug and target path; the body is a file or `-` for stdin. `followup --batch <name>` adds items to the batch's one follow-up entry in `plan/`; `close` appends a `## Closed` section and moves a `plan/` entry into `plan/done/`; `list` renders the `plan/` inbox without consuming it, `--overview` prints the one-line-per-topic block `pfq`/`ifq` show at start; `sweep` runs every `todo/` card's `check:` line, `--apply` closes the green ones. |
 | `overlap` | Cross-batch `## Affected Files` overlap, for `/pfq`'s queue check. |
 | `park` | Writes `.priority`/`.dependsOn`, the git-exclude entry; registers the repo; `--from-plan` (repeatable) consumes the chosen `plan/` inbox entry or entries. |
 | `phase` | Records, reopens, skips (`skip`) or unskips (`unskip`) a phase — ledger entry, `status.json` and the directory move as one transaction. |

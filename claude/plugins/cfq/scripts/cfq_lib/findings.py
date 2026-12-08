@@ -1,6 +1,7 @@
-"""Parking the `outOfScope` findings of a report or phase object as `plan/` entries, shared by
-`worker verdict` and `phase record` / `phase commit`. The same finding of the same phase reaches
-more than one of them, so an entry that already holds it is reported instead of written again."""
+"""Parking findings as `plan/` entries. The `outOfScope` findings of a report or phase object are
+shared by `worker verdict` and `phase record` / `phase commit`: the same finding of the same phase
+reaches more than one of them, so an entry that already holds it is reported instead of written
+again. `note_followup` adds a batch's open points to its one follow-up entry."""
 
 import pathlib
 import re
@@ -89,6 +90,19 @@ def park_out_of_scope(entries, batch_dir, phase, repo_root):
                 continue
         paths.append(path)
     return paths, failures
+
+
+def note_followup(repo_root, batch, items):
+    """Adds `items` to the batch's follow-up entry through `note followup`. Returns `(path, None)`,
+    or `(None, message)` with a one-line message."""
+    try:
+        proc = cfq_run("note", "followup", str(repo_root), "--batch", batch, "--", *items)
+    except (OSError, ValueError) as e:
+        return None, f"note followup failed: {e}"
+    lines = proc.stdout.strip().splitlines()
+    if proc.returncode != 0 or not lines:
+        return None, "note followup failed: " + " ".join((proc.stderr or proc.stdout).split())
+    return lines[-1], None
 
 
 def failure_line(failures):

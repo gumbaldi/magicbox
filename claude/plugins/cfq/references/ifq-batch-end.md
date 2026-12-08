@@ -21,8 +21,11 @@ hardcode one to look for. `i18nExcludePatterns` keeps locale/translation resourc
 sample by default; a line that lands anyway from an evident translation resource isn't a
 `codeLanguage` violation. If that judgment finds something the structural count didn't, add one
 more `   └ ` sub-line of your own to the printed `Language` line — an addition, never a reword of
-what the aggregator already rendered. No repair here either way — every finding becomes a `todo/`
-entry per **Follow-Up** in `queue-entries.md`, and this call passes `--batch <batch-name>`.
+what the aggregator already rendered. No repair here either way. `finish` itself adds the structural
+language findings and new security findings to the batch's follow-up entry (the `noted for
+follow-up:` sub-line names it). What your own judgment found goes into the same entry, not into
+`todo/`: `bin/cfq note followup "<repo-root>" --batch <batch-name> '<item>'` (**Batch Follow-Ups**
+in `<plugin-root>/references/queue-entries.md`).
 
 The object's `banner` is the end of the session (**Closing Reports** in
 `implement-for-queue/SKILL.md`): the `COMPLETE` headline, the `Branch` line (the branch this batch's

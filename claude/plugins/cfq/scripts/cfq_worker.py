@@ -74,8 +74,13 @@ without `checks` is accepted. The
 `green` and the `red` result carry `parkedPlanEntries` (the paths of the new and the already
 existing entries, `[]` when none), the `green` one also `commit` (the sha string or `null`).
 
+A `green` report with the `omitted` trigger also adds one item built from its `deviations` to the
+batch's follow-up entry (`note followup`) and lists that entry in `parkedPlanEntries`. Left-out
+`CLAUDE.md` edits are not part of the item, and a report holding only those writes nothing.
+
 A `green`, `red` or `question` result also carries `statusLines`, which the orchestrator prints
-verbatim: the `Check Skipped` lines of a green report, the `Inbox` line of a red one, else `[]`.
+verbatim: the `Check Skipped` lines of a green report, the `Inbox` line for a finding that could not
+be written, else `[]`.
 """
 
 import argparse
@@ -87,8 +92,10 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_brief import parse_phase_body, phase_num, phase_total, render_phase  # noqa: E402
-from cfq_lib import errors, phase_state, render, text  # noqa: E402
-from cfq_lib.findings import failure_line, park_out_of_scope, valid_out_of_scope  # noqa: E402
+from cfq_lib import errors, left_out, phase_state, render, text  # noqa: E402
+from cfq_lib.findings import (  # noqa: E402
+    failure_line, note_followup, park_out_of_scope, valid_out_of_scope,
+)
 from cfq_lib.models import allowed_models, default_model, resolve_model  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
@@ -455,8 +462,27 @@ def park_findings(entries, batch_dir, phase):
     return park_out_of_scope(entries, batch_dir, phase, repo_root_of(batch_dir))
 
 
+def note_left_out(report, batch_dir):
+    """`(path, None)` of the follow-up entry that holds the planned change a green report left out,
+    `(None, message)` when it cannot be written, `(None, None)` when there is nothing to note: only
+    left-out `CLAUDE.md` edits (the orchestrator asks about those itself), or no batch directory in
+    a queue."""
+    batch = pathlib.Path(batch_dir).resolve()
+    if not (batch.is_dir() and batch.parent.name == "impl" and batch.parent.parent.name == "cfq"):
+        return None, None
+    deviations = report.get("deviations")
+    deviations = [d for d in deviations if isinstance(d, str)] if isinstance(deviations, list) else []
+    other = [d for d in deviations if left_out.parse_deviation(d) is None]
+    if deviations and not other:
+        return None, None
+    recorded = "; ".join(other).rstrip(".") or "no reason was recorded"
+    item = f"Phase {report.get('phase')} left out a planned change. What was recorded: {recorded}."
+    return note_followup(repo_root_of(batch), batch.name, [item])
+
+
 def decide(report, batch_dir):
-    """The verdict object for `report`; parks the `outOfScope` entries of a green or red one."""
+    """The verdict object for `report`; parks the `outOfScope` entries of a green or red one and
+    notes a green one's left-out change for follow-up."""
     strict = validate_report(report, batch_dir)
     status = report["status"]
 
@@ -501,9 +527,16 @@ def decide(report, batch_dir):
 
     triggers = green_triggers(report)
     verdict = "ASK" if triggers else "CONTINUE"
+    status_lines = skipped_check_lines(skipped)
+    if "omitted" in triggers:
+        path, failure = note_left_out(report, batch_dir)
+        if failure:
+            status_lines.append(failure_line([failure]))
+        elif path:
+            parked = parked + [path]
     return {
         "status": "OK", "verdict": verdict, "triggers": triggers, "question": None,
-        "statusLines": skipped_check_lines(skipped), "parkedPlanEntries": parked, "commit": commit,
+        "statusLines": status_lines, "parkedPlanEntries": parked, "commit": commit,
         "skippedChecks": skipped,
     }
 

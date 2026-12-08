@@ -187,6 +187,10 @@ open phase in the same session. Exactly three triggers, nothing else:
 Any of the three firing → do not auto-advance; state which trigger fired and ask once
 (`AskUserQuestion`) whether to continue anyway; the question text names the trigger that fired.
 None firing → continue, no question.
+In classic mode, when (b) fired and the user continues, run
+`bin/cfq note followup "<repo-root>" --batch <batch-name>` with one item naming the phase and the
+change left out (**Batch Follow-Ups** in `<plugin-root>/references/queue-entries.md`); in
+orchestrator mode `cfq worker verdict` writes that item itself.
 Everything that is not one of the three is a note in the report, never a stop — do not add a fourth
 trigger by interpretation.
 A planned check that was not run is no trigger. In orchestrator mode the verdict lists it as

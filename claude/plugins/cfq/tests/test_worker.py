@@ -728,6 +728,47 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(len(set(body["parkedPlanEntries"])), 2)
         self.assertEqual(len(self._plan_files(repo)), 2)
 
+    # --- follow-up for a left-out change ---
+
+    def _omitted(self, batch, deviations):
+        proc = self._verdict({"phase": "02-x", "status": "green", "triggers": ["omitted"],
+                              "deviations": deviations}, batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        return body
+
+    LEFT_OUT_EDIT = "CLAUDE.md edit left out: /r/CLAUDE.md — where: Notes — old: none — new: a line"
+
+    def test_a_left_out_change_is_noted_for_follow_up(self):
+        repo, batch = self._repo_batch()
+        body = self._omitted(batch, ["No retry backoff.", self.LEFT_OUT_EDIT, "No log line."])
+        (entry,) = self._plan_files(repo)
+        self.assertTrue(entry.name.endswith("-follow-ups-001-2026-01-01-x.md"), entry.name)
+        self.assertEqual(body["parkedPlanEntries"], [str(entry)])
+        self.assertIn(
+            "- Phase 02-x left out a planned change. What was recorded: No retry backoff.; "
+            "No log line.", entry.read_text())
+        self.assertNotIn("CLAUDE.md edit", entry.read_text())
+
+    def test_only_left_out_claude_md_edits_write_no_follow_up(self):
+        repo, batch = self._repo_batch()
+        self.assertEqual(self._omitted(batch, [self.LEFT_OUT_EDIT])["parkedPlanEntries"], [])
+        self.assertEqual(self._plan_files(repo), [])
+
+    def test_a_left_out_change_without_a_deviation_says_so(self):
+        repo, batch = self._repo_batch()
+        self._omitted(batch, [])
+        (entry,) = self._plan_files(repo)
+        self.assertIn("What was recorded: no reason was recorded.", entry.read_text())
+
+    def test_a_failed_follow_up_write_only_warns(self):
+        repo, batch = self._repo_batch()
+        (repo / ".claude" / "cfq" / "plan").write_text("not a directory\n")
+        body = self._omitted(batch, ["No retry backoff."])
+        self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Inbox"])
+
     # --- planned checks (batch 061 phase 07) ---
 
     def _checks(self, *skipped):
