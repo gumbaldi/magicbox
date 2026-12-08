@@ -17,30 +17,18 @@
 ## Phase Announcement
 
 Runs after `<plugin-root>/references/ifq-classic.md`'s **Size Gate**, before any code is written, every phase. The announcement is
-`bin/cfq brief "<batch-dir>" --phase <NN>`'s output, rendered as returned, no rewording —
-deterministic, extracted from the phase file, so it cannot drift in wording between phases. This
-is the classic-mode announcement specifically: the call refuses (`MODE_MISMATCH`, exit 2) while
-`orchestratorMode` is on for the repo, since that mode's own phase announcement goes through
-`bin/cfq worker brief` instead — see `<plugin-root>/references/orchestrator.md` section 6 for the
-one documented `--classic-fallback` override.
+`bin/cfq brief "<batch-dir>" --phase <NN>`'s output, copied into the reply as returned, no
+rewording — deterministic, extracted from the phase file, so it cannot drift in wording between
+phases. This is the classic-mode announcement specifically: the call refuses (`MODE_MISMATCH`, exit
+2) while `orchestratorMode` is on for the repo, since that mode's own phase announcement goes through
+`bin/cfq worker brief` instead (its second line also names the worker model) — see
+`<plugin-root>/references/orchestrator.md` section 6 for the one documented `--classic-fallback`
+override.
 
 ```
-PHASE 02 · ifq-per-phase-go-gate · Size L
-  Goal     <## Summary, or the first two ## Context lines when there is none; wrapped word-boundary to width 68, up to 6 lines for a Summary, 4 for Context>
-           <each continuation line indented to align under the first>
-  Files    bin/cfq, implement-for-queue/SKILL.md, ifq-phase.md, test-settings.sh
-  Steps    1. <opening sentence of the first numbered ## Changes step, up to 2 lines>
-           2. <next step, aligned under the first>
-  Check    <first command line from ## Verification>
+PHASE 02/05 · Ask before each phase starts
+  Size L
 ```
-
-The steps are the opening sentence of each numbered `## Changes` step, at most 10, each at most
-two lines (`… +N more steps` closes a longer list); a phase file without numbered steps prints no
-`Steps` label.
-
-A `## Context` that wraps past 4 lines ends the block in `…` rather than being cut mid-word; a
-short one stays a single `Goal` line, and no `## Context` at all omits the `Goal` line entirely
-rather than printing it empty.
 
 Implementation starts right after — there is no per-phase go-ahead beyond this announcement. What
 still stops a session: the Size Gate's `HANDOFF` verdict (before this step runs), `stopUsed` after
@@ -55,25 +43,16 @@ language — e.g.:
 ⚠️ Five-hour budget at 89% (threshold 70%) — this is a warning, not a blocker; the phase runs
 normally if you start it.
 
-PHASE 02 · ifq-per-phase-go-gate · Size L
-  Goal     <## Summary, or the first two ## Context lines when there is none; wrapped word-boundary to width 68, up to 6 lines for a Summary, 4 for Context>
-           <each continuation line indented to align under the first>
-  Files    bin/cfq, implement-for-queue/SKILL.md, ifq-phase.md, test-settings.sh
-  Steps    1. <opening sentence of the first numbered ## Changes step, up to 2 lines>
-           2. <next step, aligned under the first>
-  Check    <first command line from ## Verification>
+PHASE 02/05 · Ask before each phase starts
+  Size L
 ```
-
-The steps are the opening sentence of each numbered `## Changes` step, at most 10, each at most
-two lines (`… +N more steps` closes a longer list); a phase file without numbered steps prints no
-`Steps` label.
 
 Then one `AskUserQuestion`, whose question text repeats the phase number and title and the budget
 note, so the question does not depend on the announcement block above it. Three options: **Go** — "proceed, implement this phase now", its
 description naming the budget state so the user sees what they are accepting — and **must not**
 claim the attempt will fail. **Handoff** — "end the session cleanly instead of implementing",
-reusing `<plugin-root>/references/ifq-classic.md`'s **Context Check After Every Phase** `STOP` sequence (telemetry sync, lock release, the `HANDOFF ·
-implement-for-queue` short report). **Cancel** — "release the lock and end the session, nothing
+reusing `<plugin-root>/references/ifq-classic.md`'s **Context Check After Every Phase** `STOP` sequence
+(telemetry sync, lock release, the `bin/cfq brief "<batch-dir>" --banner` output). **Cancel** — "release the lock and end the session, nothing
 touched", runs `bin/cfq lock release "<repo-root>" --batch "<batch>"`, reports "cancelled before implementation,
 nothing touched", and ends; it never leaves the lock held. No option may be phrased as futile —
 every option offered here must actually do what it says. This same warning line is reused verbatim
@@ -119,7 +98,6 @@ Printed after implementation, before the closing `bin/cfq phase commit` (green) 
 (red) call:
 
 ```
-PHASE 02 DONE
 ✅ Implemented     <one clause: what was built>
 ✅ Verification    <command, and its result>
 ⚠️ Check Skipped   <check> — <reason, one line>
@@ -128,19 +106,22 @@ PHASE 02 DONE
 ```
 
 `Implemented` and `Verification` are the model's own prose — no script can know what actually
-happened. `Deviation` repeats, verbatim, whatever goes into that phase's `report.json`
-`deviations` entry: one source, two renderings, never worded differently for the two audiences. No
-deviations → the `Deviation` line is omitted entirely, not printed empty. `Observation` repeats the
-phase object's `observations` verbatim and is omitted entirely when the list is empty.
+happened. Every line of the block follows **Plain Messages** in
+`<plugin-root>/references/output-format.md`. `Deviation` has the same content as that phase's
+`report.json` `deviations` entry, rendered per **Plain Messages**: one source, two renderings. No
+deviations → the `Deviation` line is omitted entirely, not printed empty. `Observation` has the same
+content as the phase object's `observations`, rendered the same way, and is omitted entirely when
+the list is empty.
 
 `Check Skipped` is printed once per planned check that was not run, only when there is one. In
 orchestrator mode its lines come from the verdict's `statusLines`; in classic mode the session
 writes the line itself, after one real attempt to run the check. A skipped check never asks and
 never stops the batch.
 
-What the phase cost is not part of this model-written block — it follows as the script-rendered
-`Cost` status line, after `Commit` in classic mode and from `bin/cfq worker verdict` in
-orchestrator mode; classic mode's red path prints none.
+The block has no "done" header. The closing banner follows it, after the `phase commit` / `phase
+record` call and its `Commit` line (classic mode) or after the verdict's or `worker commit`'s status
+lines (orchestrator mode), because it reads `status.json`. The banner is the only "done" statement;
+its forms are in `implement-for-queue/SKILL.md`'s **Closing Reports**.
 
 ## Phase Object Fields
 
@@ -151,12 +132,16 @@ that ends up in the `report.json` entry and the commit's `CFQ-Phase` trailer ali
 what the plan said, what was built, and why; the file-scope comparison in the **File-Scope
 Deviation** section below runs before every green phase closes and its result feeds this array —
 an empty array is fine only when that comparison came back empty, a glossed-over deviation is not;
-`errors` carries the actual failure output, trimmed to what identifies it. `observations`
-(optional): zero to three one-clause entries for what a reader should know that is neither a
-deviation nor an error and needs no action — a flaky test, a plan assumption that proved false
-without changing the work. Nothing stood out → leave the field out; never pad it. A finding to act
-on later, such as a pre-existing defect left untouched, is not an observation: it goes into
-`outOfScope` (`{"title", "body"}` entries) and `bin/cfq worker verdict` parks it as a plan entry.
+`errors` carries the actual failure output, trimmed to what identifies it. `deviations`,
+`observations` and any summary in `errors` are written per **Plain Messages** in
+`<plugin-root>/references/output-format.md`, in `codeLanguage`; the raw failure output in `errors`
+stays unfiltered and is never reworded. `observations`
+(optional): zero to three one-clause entries for facts with nothing left to do that are neither a
+deviation nor an error — a plan assumption that proved false without changing the work, a step that
+was already in place. Nothing stood out → leave the field out; never pad it. Anything somebody
+should check or fix later, such as a flaky test or a pre-existing defect left untouched, is not an
+observation: it goes into `outOfScope` (`{"title", "body"}` entries), which `phase record`,
+`phase commit` and `worker verdict` park as plan entries.
 `preflight` (optional): `injected` when the session used the preflight object the command loaded,
 `fallback` when it made its own preflight call; the field is absent in orchestrator mode, where the
 worker composes the object and does not know the path. Any other value is refused by `phase record`
@@ -182,8 +167,9 @@ already passed to `bin/cfq phase commit` — no new field, no new call. An empty
 only when the comparison actually came back empty; omitting a difference the comparison found is a
 defect, not brevity.
 
-Nothing new is shown: `## Phase Summary`'s existing `⚠️ Deviation` line already repeats the
-`report.json` entry verbatim, one source and two renderings — no second rendering here.
+Nothing new is shown: `## Phase Summary`'s existing `⚠️ Deviation` line already has the same
+content as the `report.json` entry, rendered per **Plain Messages** in
+`<plugin-root>/references/output-format.md` — no second rendering here.
 
 This does not stop the session, does not ask, and does not block the commit. If the deviation
 reveals that the plan itself was wrong rather than merely incomplete, that's scope creep and goes
@@ -201,6 +187,10 @@ open phase in the same session. Exactly three triggers, nothing else:
 Any of the three firing → do not auto-advance; state which trigger fired and ask once
 (`AskUserQuestion`) whether to continue anyway; the question text names the trigger that fired.
 None firing → continue, no question.
+In classic mode, when (b) fired and the user continues, run
+`bin/cfq note followup "<repo-root>" --batch <batch-name>` with one item naming the phase and the
+change left out (**Batch Follow-Ups** in `<plugin-root>/references/queue-entries.md`); in
+orchestrator mode `cfq worker verdict` writes that item itself.
 Everything that is not one of the three is a note in the report, never a stop — do not add a fourth
 trigger by interpretation.
 A planned check that was not run is no trigger. In orchestrator mode the verdict lists it as
@@ -233,13 +223,9 @@ registers the repo (`bin/cfq registry add`) — all from its own JSON result, so
 commit fields are never left empty by a forgotten follow-up call.
 
 Print every `statusLines` entry of the JSON in array order, each `text` exactly as returned:
-`Commit` first — the branch/push state (`status: "OK"`, `⚠️` with `pushError` when `pushed:
+for `Commit` the branch/push state (`status: "OK"`, `⚠️` with `pushError` when `pushed:
 false` — the phase still closed, just not pushed, a later `git push` catches it up) is
-already resolved in its `text` — then `Cost`, present whenever the phase's telemetry was
-recorded: turns and tokens summed over the session and every sub-agent, the duration, and as
-sub-lines the split by layer, the models and the commit's diffstat. It is the state at commit
-time and is never re-worded, re-computed or estimated; no `Cost` entry in the array → print
-nothing in its place. Two statuses still
+already resolved in its `text`. Two statuses still
 drive what happens next, beyond just printing the line: `status: "NOTHING_STAGED"` → `git add` the
 phase's changes and retry the same call once; `status: "COMMIT_FAILED"` or `"RECORD_FAILED"` →
 treat as a red phase, don't move on — a `RECORD_FAILED` result still carries the commit `sha` for

@@ -13,11 +13,12 @@ Icons: `✅` done · `⚠️` warning/unavailable/degraded · `❌` failed · `�
 where a step ends the turn to wait for a background agent.
 Rules: detail = what happened, not what happens next · a step that didn't run still gets its line
 with `➖`/`⚠️` and the reason · sub-information → indented `   └ ` line, never the detail column ·
-headers/labels/status lines are always English, and so are values — including the `RESULT` block's
-label/value list (`none`, not `nichts`); only `AskUserQuestion` copy, the batch briefing and
-interview prose follow the user's language · padding is plain space characters, never HTML entities
-such as `&nbsp;`, which render as visible text rather than whitespace in a terminal · the result
-section is a label/value list under the same padding, not a table · no commentary around the block.
+headers/labels/status lines are always English, and so are values — including the `pfq` `RESULT` block's
+label/value list (`none`, not `nichts`); only `AskUserQuestion` copy, the batch briefing,
+interview prose and the messages named under **Plain Messages** follow the user's language · padding is plain space characters, never HTML entities
+such as `&nbsp;`, which render as visible text rather than whitespace in a terminal · the `pfq`
+result section is a label/value list under the same padding, not a table; `ifq` ends with the closing
+banner, copied as returned · no commentary around the block.
 
 ## Rendered vs. composed lines
 
@@ -26,11 +27,12 @@ Some steps have a script (`cfq_ifq_preflight.py`, `cfq_pfq_preflight.py`, `cfq_f
 `statusLines` array, each entry `{"label", "icon", "detail", "sub", "text"}` — `text` already run
 through `cfq_lib/text.py`'s `status_line`/`sub_line` (the single definition of the 16-character
 padding). Printing one of these means printing its `text` verbatim, entry by entry, in array
-order — no re-padding, no re-wording, no re-ordering, and never merging two entries into one.
+order — no re-padding, no re-wording, no re-ordering, and never merging two entries into one. The
+one exception is the text of a `Check Skipped` line, see **Plain Messages**.
 
-Which lines this covers: `Model Gate`/`Plugin Boundaries`/`Commit Hook`/`Batch` (`cfq_ifq_preflight.py`),
+Which lines this covers: `Model Gate`/`Plugin Boundaries`/`Commit Hook` (`cfq_ifq_preflight.py`),
 `Model Gate`/`Inbox`/`Plugin Boundaries` (`cfq_pfq_preflight.py`), `Security` (`planning open`), `Lint`/`Release`/`Telemetry`/`Portal` (`planning close`), `Language`/`Maintenance`/
-`Security Diff`/`Changelog`/`Branch`/`Telemetry`/`Lock` (`cfq_finish.py`), `Commit`/`Cost` (`cfq_phase.py commit`), `Cost` (`cfq_worker.py verdict`), `Skip`/`Unskip` (`cfq_phase.py`), `Skipped` (`cfq_finish.py`).
+`Security Diff`/`Changelog`/`Telemetry` (`cfq_finish.py`), `Commit` (`cfq_phase.py commit`), `Check Skipped` (`cfq_worker.py`), `Skip`/`Unskip` (`cfq_phase.py`), `Skipped` (`cfq_finish.py`).
 `Model Gate` renders only the deterministic half — which list applies, or that
 `allowAnyModel` skips the check entirely; the actual substring match against the running model
 (only known to the session itself, from its own system prompt) stays skill-composed, unchanged.
@@ -39,3 +41,29 @@ Everything else still has no script behind it and stays composed by the model, f
 prose rules above: `Failed Attempt`, `Escalation`, `Size Gate`, `Language` on the `pfq` side,
 `Phases`, `Self-Critique`, `Park`, `Phase Audit`, `Proof-Read`, the Start Gate's own
 `Start Gate` line and the ifq code review's `Review` line.
+
+## Plain Messages
+
+Applies to `Implemented`, `Verification`, `Deviation`, `Observation`, `Check Skipped`, tester
+findings, error summaries, questions to the user and the titles of parked entries. The reader is a
+junior system administrator who has not read the phase plan.
+
+- Content: one or two short sentences saying what happened, what it means, and whether something has
+  to be done (and what).
+- Words: no cfq-internal words (trigger, verdict, ledger, handover, staged tree) and no unexplained
+  abbreviations. Name a command, file or setting only when the reader needs it to act.
+- Language: the session prints these messages in the user's language, translating where needed.
+  `report.json`, queue entries and commit messages stay in `codeLanguage`. Labels stay English,
+  commands and paths are never translated. Nothing is added or dropped in translation.
+- A script-rendered `Check Skipped` line keeps its icon and label as returned; its detail and
+  sub-line texts may be rephrased and translated.
+- Raw command output, such as the `errors` of a red phase, is printed unmodified. A deviation
+  starting `CLAUDE.md edit left out:` keeps its fixed form.
+
+Example:
+
+```
+bad    ⚠️ Deviation       verification scope widened per File-Scope rule
+good   ⚠️ Deviation       One more file was changed than planned (settings.json), because the new
+                          option needs an entry there. Nothing to do.
+```

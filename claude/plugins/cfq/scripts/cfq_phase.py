@@ -15,7 +15,10 @@ then records, backfills the commit SHA, pushes and registers the repo, all from 
 reports the phase's cost (a `Cost` status line) alongside the commit result, so a
 green phase costs one `bin/cfq` invocation instead of the five or six it used to (`phase record`,
 `changelog commit-message`, `git commit`, `git push`, `git rev-parse HEAD`, `report set-commit`,
-`registry add`). `reopen` is `record`'s inverse: it moves a phase back out of `done/` and marks the
+`registry add`). After a successful `record` or `commit` the phase object's `outOfScope` findings are
+parked as `plan/` entries (`cfq_lib/findings.py`) unless `strictWorkerReport` is `false`: `commit`
+returns their paths as `parkedPlanEntries`, `record` names them on stderr, one `parked: <path>` line
+each. A finding that cannot be written never fails either verb. `reopen` is `record`'s inverse: it moves a phase back out of `done/` and marks the
 ledger entry `reopened`, never erasing `status`/`commit` -- that history is what the report portal and `ifq`
 Step 5's failed-attempt detection read. `skip` takes an `open` or `error` phase out of the way
 without implementing it (file into `skipped/`, a `skipped` ledger entry), `unskip` brings it back
@@ -39,7 +42,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import cfq_changelog  # noqa: E402
 import cfq_registry  # noqa: E402
 import cfq_report  # noqa: E402
-from cfq_lib import errors, hook_trust, phase_state, portal_hook, render, text  # noqa: E402
+from cfq_lib import errors, findings, hook_trust, phase_state, portal_hook, render, text  # noqa: E402
 from cfq_lib.proc import git as proc_git, settings_get  # noqa: E402
 
 PROG = "cfq_phase.py"
@@ -103,6 +106,17 @@ def _check_preflight(phase_obj, verb):
             )
 
 
+def _park_findings(phase_obj, batch_dir, repo_root):
+    """Parks the phase object's `outOfScope` as `plan/` entries; `(paths, failures)`, both empty when
+    there is no valid list, no repository or `strictWorkerReport` is `false`."""
+    entries = phase_obj.get("outOfScope")
+    if not entries or not repo_root or not findings.valid_out_of_scope(entries):
+        return [], []
+    if settings_get(repo_root, "strictWorkerReport").lower() == "false":
+        return [], []
+    return findings.park_out_of_scope(entries, batch_dir, phase_obj["phase"], repo_root)
+
+
 def cmd_record(args):
     dir_ = args.dir
     if not pathlib.Path(dir_).is_dir():
@@ -156,7 +170,14 @@ def cmd_record(args):
         phase_state.restore(batch_dir, phase_id, snap)
         raise
 
-    portal_hook.sync(portal_hook.repo_root_from_batch_dir(dir_), batches=[batch_dir.name])
+    repo_root = portal_hook.repo_root_from_batch_dir(dir_)
+    parked, failures = _park_findings(phase_obj, batch_dir, repo_root)
+    for path in parked:
+        print(f"parked: {path}", file=sys.stderr)
+    for failure in failures:
+        print(f"could not park a finding: {failure}", file=sys.stderr)
+
+    portal_hook.sync(repo_root, batches=[batch_dir.name])
 
     print(str(new_path))
 
@@ -332,15 +353,16 @@ def cmd_commit(args):
     push = proc_git(repo_root, *push_args)
 
     cfq_registry.add_repo(repo_root)
+    parked, failures = _park_findings(phase_obj, batch_dir, repo_root)
     portal_hook.sync(repo_root, batches=[pathlib.Path(dir_).name])
 
-    result = {"status": "OK", "sha": sha, "pushed": push.returncode == 0, "branch": branch}
+    result = {"status": "OK", "sha": sha, "pushed": push.returncode == 0, "branch": branch,
+              "parkedPlanEntries": parked}
     if push.returncode != 0:
         result["pushError"] = _last_stderr_line(push.stderr)
     result["statusLines"] = [commit_status_line(result)]
-    # The second entry, `Cost`, is rendered from the ledger entry just written -- see
-    # `cfq_report.phase_cost_line()`; a warning line without usable telemetry.
-    result["statusLines"].append(cfq_report.phase_cost_line(dir_, phase_id))
+    if failures:
+        result["statusLines"].append(findings.failure_line(failures))
     print(render.dump_json(result))
 
 

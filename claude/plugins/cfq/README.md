@@ -67,16 +67,36 @@ the rejected alternative and a roadmap of the phases), written in plain prose fo
 
 Gates on the model, picks the next batch in order (or the one named) and briefs it, then shows the
 batch overview and the full queue and asks — Start or cancel, plus pick a different batch when
-another one is selectable — before touching anything. Phase announcements list the planned change steps. Once confirmed, it takes a repo lock, creates the batch branch, works one
-phase at a time, commits and pushes every
-green phase immediately, and hands the session off when the capacity threshold (`stopUsed`) fires —
+another one is selectable — before touching anything. The batch header shows the goal, the phase
+counts and a link to the report; each phase announcement names only the title, the size and, in
+orchestrator mode, the worker model. Once confirmed, it takes a repo lock, creates the batch branch,
+works one phase at a time, commits and pushes every green phase immediately, and hands the session
+off when the capacity threshold (`stopUsed`) fires —
 a full context window genuinely can't continue. Crossing a rate-limit threshold (`stopFiveHourPct` /
 `stopSevenDayPct`) or failing to read context usage at all only produces a `WARN`: the next phase
 is offered with the warning attached, and the user decides whether to continue or hand off.
 
-At the end of a batch the closing report names the batch branch and the branch it was cut from, and states whether the
-branch is pushed, read from `origin/<branch>` as of the last push or fetch of this clone.
-Merging is the user's own step; cfq writes no entry for it. Its cost line shows the planning session (its proof-reader included) apart from the orchestrator, worker, tester and explorer layers, which add up to the total, and lists each distinct deviation once with a count; it carries no skills line.
+Every session ends on a short banner that says whether the batch is complete, the phase is done or
+the phase failed, with one link to the report:
+
+```
+✅ BATCH 150 COMPLETE · 11/11 green
+  Branch   cfq/150-… · from … · pushed
+  Report   file://…
+
+✅ PHASE 08/11 DONE · 3 open
+  Next     /clear → /ifq resume
+  Report   file://…
+
+❌ PHASE 08/11 FAILED · batch stopped
+  Report   file://…
+```
+
+A session that ends before any phase is done says `➖ BATCH 150 PAUSED`, and a session that goes on
+to the next phase prints the first line alone. The `Branch` line names the batch branch, the branch
+it was cut from and its push state, read from `origin/<branch>` as of the last push or fetch of this
+clone. Merging is the user's own step; cfq writes no entry for it. Cost numbers and the full list of
+deviations are in the report.
 
 ```bash
 /ifq                 # ask which batch, then the start gate before touching anything
@@ -234,18 +254,23 @@ still on the old layout needs an older plugin version to run the migration first
   `skipped/` hold the phase files of those states as a mirror, while `open` and `error` phases
   stay in the batch directory itself. Only cfq's own scripts write it.
 - `plan/` — the planning-request inbox. `ifq` drops follow-up work here that was out of scope for
-  the phase it was working; `pfq` offers those as topics at the start of its next session. Both
-  `/pfq` and `/ifq` print the inbox overview (`note list --overview` — date and title, one line
-  per entry) at the start of every session, not only when `/pfq` opens the inbox question; `/pfq`
-  additionally shows each entry's first paragraph (`note list --detail`) whenever it is about to
-  plan from the inbox, so the user sees what an entry is actually about, not just its title. `/ifq`
-  only ever reads it, never imports. A finding about cfq itself, rather than about the repo under
-  work, is written with `note plan --framework` instead: it lands in the global framework inbox
+  the phase it was working; `pfq` offers those as topics at the start of its next session.
+  `/pfq` prints the inbox overview (`note list --overview` — date and title, one line per entry)
+  at the start of every session, not only when it opens the inbox question, and additionally shows
+  each entry's first paragraph (`note list --detail`) whenever it is about to plan from the inbox,
+  so the user sees what an entry is actually about, not just its title. `/ifq` shows only the
+  number of inbox entries; it only ever reads the inbox, never imports. A finding about cfq
+  itself, rather than about the repo under work, is written with `note plan --framework` instead: it lands in the global framework inbox
   (`~/.claude/cfq/framework-inbox/`), outside every repo, and only `note import`, run by
   `pfq` inside the `frameworkRepo` setting's repo, moves those entries into that repo's own `plan/`
   — so a framework finding only ever shows up in that repo's own overview, never any other repo's.
+  Open points noticed while a batch is implemented are collected in one entry per batch
+  (`<date>-follow-ups-<batch>.md`, written by `note followup`): a tester result that proved a plan
+  error or a flaky check, or a phase committed unchecked; tester findings you accept; new security,
+  language or documentation findings at the batch end; and a planned change that was left out while
+  the batch went on. Skipped checks are not collected.
 - `todo/` — **one-off leftovers.** Everything a batch run leaves behind that still needs a manual
-  look later: a language-drift finding, a check that could not be automated.
+  look later, such as a check that could not be automated.
   `ifq` writes them, `/cfq` works them off for the current repo via `note sweep` (runs the `check:`
   lines and moves the green cards into `todo/done/`), An entry may
   carry a `check: <shell-command>` line — exit 0 means it is done.
@@ -288,7 +313,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 |---|---|
 | `batch` | Numbered batch identity: `allocate`/`reconcile` the ledger, `verify`/`recover` a batch's completion state, `ready` to clear `.planning` (it refuses while `.audit` exists). |
 | `branch` | Resolves and creates the per-batch branch (`plan`), checks a candidate name (`check`). |
-| `brief` | Renders a batch or single-phase announcement from the phase files on disk. |
+| `brief` | Renders a batch or single-phase announcement, or the closing banner (`--banner`), from the phase files on disk. |
 | `changelog` | Reads and writes the changelog (`changelogFile`, default `.claude/cfq/changelog.yml`) (`init`, `commit-message`, `commit`, `normalize`, status lookups). |
 | `ctx` | Post-phase context/rate-limit gate — `OK`/`WARN`/`STOP`. |
 | `dash` | Cross-repo dashboard: queues, phases, config. |
@@ -299,7 +324,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 | `lint` | Structural lint for a batch's phase plans (`## Size`, `## Affected Files`, …), plus the `verification-filter` finding (`unittest -k` with an `or`/`and`/`not` expression) and the warn-only `changes-steps` and `summary-missing` checks. |
 | `lock` | The repo lock held by the currently running `/ifq` session. |
 | `maintenance` | Whether the periodic maintenance run is due. |
-| `note` | Writes a `plan/` or `todo/` queue entry — owns date, slug and target path; the body is a file or `-` for stdin. `close` appends a `## Closed` section and moves a `plan/` entry into `plan/done/`; `list` renders the `plan/` inbox without consuming it, `--overview` prints the one-line-per-topic block `pfq`/`ifq` show at start; `sweep` runs every `todo/` card's `check:` line, `--apply` closes the green ones. |
+| `note` | Writes a `plan/` or `todo/` queue entry — owns date, slug and target path; the body is a file or `-` for stdin. `followup --batch <name>` adds items to the batch's one follow-up entry in `plan/`; `close` appends a `## Closed` section and moves a `plan/` entry into `plan/done/`; `list` renders the `plan/` inbox without consuming it, `--overview` prints the one-line-per-topic block `pfq`/`ifq` show at start; `sweep` runs every `todo/` card's `check:` line, `--apply` closes the green ones. |
 | `overlap` | Cross-batch `## Affected Files` overlap, for `/pfq`'s queue check. |
 | `park` | Writes `.priority`/`.dependsOn`, the git-exclude entry; registers the repo; `--from-plan` (repeatable) consumes the chosen `plan/` inbox entry or entries. |
 | `phase` | Records, reopens, skips (`skip`) or unskips (`unskip`) a phase — ledger entry, `status.json` and the directory move as one transaction. |
@@ -405,24 +430,17 @@ Progress is reported as status lines — one per step, printed as it happens:
 ```
 PRECHECKS
 ✅ Model Gate      checked against orchestratorModels
-✅ Batch           2026-08-13-cfq-plugin · only open batch · 1 phases · mode=orchestrator
 ➖ Failed Attempt  none
 
 IMPLEMENTATION
-PHASE 06 DONE
 ✅ Implemented     <one clause: what was built>
 ✅ Verification    <command, and its result>
 ✅ Commit          cfq/<batch> · pushed
-✅ Cost            70 turns · 12k out · 173k in · 4.6M cached · 9:12
-   └ session 10 turns · 7k out · worker 60 turns · 6k out
-   └ models <model>
-   └ diff 5 files · +212 -40
+✅ PHASE 06/08 DONE · 2 open
 ```
 
 `✅` done · `⚠️` warning or unavailable · `❌` failed · `➖` skipped, with the reason in the
-detail column. Every finished phase ends in a `Cost` line taken from the phase's telemetry at
-commit time — "in" is new input including cache writes, "cached" is cache reads, and the report
-portal shows the settled numbers later.
+detail column. Cost numbers are not printed after a phase; the report portal shows them.
 
 ## Reports
 

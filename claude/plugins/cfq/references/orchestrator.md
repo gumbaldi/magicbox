@@ -35,8 +35,8 @@ This one call carries both verdicts, and capacity always wins when both fire:
 - `STOP` (`REASON=capacity`) is about the **orchestrator's own** session, not the worker's — it
   ends the batch right here, without asking: the next worker is not spawned, `POSTCHECKS` runs
   exactly as `<plugin-root>/references/ifq-classic.md`'s **Context Check After Every Phase** describes its
-  `STOP` branch, and the session prints the `HANDOFF · implement-for-queue` short format. The batch resumes in a fresh `/ifq` session with the
-  remaining phases untouched in `impl/`. A call that returns `STOP` never also asks the `WARN`
+  `STOP` branch, and the session ends on `bin/cfq brief "<batch-dir>" --banner`. The batch resumes in a
+  fresh `/ifq` session with the remaining phases untouched in `impl/`. A call that returns `STOP` never also asks the `WARN`
   question below.
 - `WARN` (a rate-limit reason) carries the same three-option question as classic mode's
   `<plugin-root>/references/ifq-phase.md`'s **Phase Announcement** — identical wording, identical
@@ -71,11 +71,9 @@ Run `bin/cfq worker verdict "<batch-dir>" --from-file`, which judges the report 
 the JSON object `<plugin-root>/agents/cfq-phase-worker.md`'s **Report** section defines. The
 result's `report` is the source for the phase summary. `NO_REPORT` → pipe the returned report into
 `bin/cfq worker verdict "<batch-dir>"` on stdin and take the summary from that returned report
-(after a resume, section 4 applies instead). The result also carries `statusLines` — for `green`
-and `red` always the phase's `Cost` line, read from the ledger entry the worker's own closing call
-wrote: either the cost or `⚠️ Cost unavailable`, already composed by the script (never write a
-fallback line yourself); empty for a `question` report. Under `--defer-commit` a `TEST` result
-carries none: the `Cost` line comes from `worker commit` (section 3a).
+(after a resume, section 4 applies instead). The result's `statusLines` are printed as returned;
+the array is often empty. The text of a `Check Skipped` line and every question put to the user
+follow **Plain Messages** in `<plugin-root>/references/output-format.md`.
 
 - `TEST` → follow section **3a. Tester**. Under `--defer-commit`, while the phase is still open, a
   `green` report reaches the verdict only this way: `NO_REPORT`, or `CONTINUE` / `ASK` on a `green`
@@ -83,7 +81,8 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
   (section 4) to store it with `--message-file`.
 - `CONTINUE` → render the phase summary (step 5 below), then back to step 1 for the next phase.
 - `ASK` → resolve what can be resolved from `.batch-context.md`, the phase file and settings;
-  relay only what genuinely can't be resolved as one `AskUserQuestion`. This covers both the
+  relay only what genuinely can't be resolved as one `AskUserQuestion`, worded per **Plain
+  Messages**. This covers both the
   self-reported `triggers` (`omitted`/`dependency`) and a `status: "question"` report — `verdict`
   already tells them apart, the orchestrator doesn't re-classify. A planned check the worker
   reported as `skipped` is no trigger and no question: the verdict lists it in `skippedChecks` and
@@ -100,23 +99,26 @@ carries none: the `Cost` line comes from `worker commit` (section 3a).
   new worker with the new call's `prompt` and `model`; the handover reaches it through the
   rewritten briefing file. No question — the user chose automatic escalation.
 - `STOP` → the batch ends. `errors` prints unmodified, exactly as `<plugin-root>/references/ifq-classic.md`'s **Implementation** red case does, and those `statusLines`
-  are printed right after `errors`; run `POSTCHECKS`.
+  are printed right after `errors`; run `POSTCHECKS` and end on
+  `bin/cfq brief "<batch-dir>" --banner --failed <NN>`.
 
 ## 3a. Tester
 
 Runs on a `TEST` verdict: the phase is staged and not committed. Keep that result's
-`parkedPlanEntries`; section 5 lists those of every `TEST` result of the phase.
+`parkedPlanEntries`; section 5 lists those of every `TEST` result of the phase. Tester findings shown
+to the user follow **Plain Messages** in `<plugin-root>/references/output-format.md`.
 
 1. Run `bin/cfq tester brief "<batch-dir>"`. On `TESTER_OFF`, continue at step 4 directly.
 2. Spawn one `cfq:cfq-phase-tester` sub-agent with the call's `prompt` as its prompt, `model` as its
    model and `effort` as its effort.
 3. When it returns, run `bin/cfq tester verdict "<batch-dir>"`, print its `statusLines` and follow
    its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6), `RETRY` (7) or `ASK` (8).
-4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` (`Commit` and `Cost`) are
+4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` are
    printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
    `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
-   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`. A `COMMIT` whose
-   result carries `planErrors` is committed like any other `COMMIT`, with no question.
+   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`; the phase is still
+   `open`, so only `--failed <NN>` makes the banner report it. A `COMMIT` whose result carries
+   `planErrors` is committed like any other `COMMIT`, with no question.
 5. `FIX` → send the `findings` to the same worker per section 4 (`SendMessage`, a follow-up that
    stores the report again). After its completion, run section 3's `--from-file` verdict call again;
    it returns `TEST` again.
@@ -133,8 +135,11 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
    warning line (`unavailable twice · committing unchecked`); it is committed like any other
    `COMMIT`, with no question.
 8. `ASK` → the tester failed again after the decision round. Relay the `findings` as one
-   `AskUserQuestion` per section 3's `ASK` rules, framed with the findings and the question whether
-   to accept the phase, send it back or stop the batch.
+   `AskUserQuestion` per section 3's `ASK` rules, framed with the findings (per **Plain Messages**)
+   and the question whether to accept the phase, send it back or stop the batch. A phase the user
+   accepts despite the findings also runs `bin/cfq note followup "<repo-root>" --batch <batch-name>`
+   with those findings and the result's `planErrors`, one item each (**Batch Follow-Ups** in
+   `<plugin-root>/references/queue-entries.md`).
 
 ## 4. Resuming after an answer
 
@@ -175,7 +180,9 @@ into the option's `preview`). Options: **Apply it** · **Leave it out**.
   `✅ CLAUDE.md Edit  applied · <sha>`. An `old` text that does not match the file, or a check that
   fails after the edit, is shown to the user, nothing is committed, and the text is parked as a
   `plan/` entry through `bin/cfq note plan`.
-- **Leave it out** → nothing changes, the deviation stays in the ledger and the batch continues. A
+- **Leave it out** → no file changes, the deviation stays in the ledger and the batch continues. Run
+  `bin/cfq note followup "<repo-root>" --batch <batch-name>` with one item naming the file and the
+  missing text in one line (**Batch Follow-Ups** in `<plugin-root>/references/queue-entries.md`). A
   check skipped for this reason needs no further question.
 
 Other triggers of the report get their question from section 3 afterwards; skipped checks never do.
@@ -185,8 +192,15 @@ Other triggers of the report get their question from section 3 afterwards; skipp
 Render the worker's report as `<plugin-root>/references/ifq-phase.md`'s existing **Phase Summary**
 block (`implemented`/`verification`/`deviations`/`observations` map onto
 `Implemented`/`Verification`/`Deviation`/`Observation` directly), adding one line per path in `parkedPlanEntries` — the verdict's (the worker's `outOfScope` findings it parked) and the worker's own framework entries, and one `Deviation` line per entry of the `tester verdict` result's `planErrors`, written `plan error: <item> — <proof>` — then print the verdict's `statusLines` entries
-below the block, each `text` exactly as returned. Batch end — `nextPhase: null` —
-follows `implement-for-queue/SKILL.md`'s **Batch Done** in full.
+below the block, each `text` exactly as returned. The block's lines, the `plan error:` lines and the
+text of a `Check Skipped` line follow **Plain Messages** in
+`<plugin-root>/references/output-format.md`.
+
+The banner comes after those status lines (the verdict's or `worker commit`'s), because it reads
+`status.json`, and is the only "done" statement: `bin/cfq brief "<batch-dir>" --banner --continue`
+while the session goes on to the next phase (**Closing Reports** in `implement-for-queue/SKILL.md`
+lists the other forms). After the batch's last phase the only banner is the one of `bin/cfq finish`:
+batch end — `nextPhase: null` — follows `implement-for-queue/SKILL.md`'s **Batch Done** in full.
 
 ## 6. Fallback to classic
 

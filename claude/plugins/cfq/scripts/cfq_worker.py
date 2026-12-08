@@ -33,7 +33,7 @@ without the flag removes an earlier handover.
 `verdict --from-file` reads that stored report instead of stdin (`NO_REPORT` when there is none),
 adds it to the result as `report` and removes the file; a verdict that fails keeps the file. While
 `.worker-commit.json` exists, a verdict that would be `CONTINUE` or `ASK` is `TEST` instead, with
-`statusLines: []` (no cost is recorded yet), and the stored report stays.
+`statusLines: []`, and the stored report stays.
 
 `commit` commits the handed-over phase through `bin/cfq phase commit`. It fails `NO_HANDOVER`
 without a green report and its matching handover, and `TREE_CHANGED` when the index no longer
@@ -54,11 +54,14 @@ CONTINUE/ASK/STOP (or ESCALATE); it never re-derives the classification from `de
 plain string list (the existing `report.json` contract `cfq_resume.py`/`cfq_report.py` already
 read) and is not inspected here. `checks` is structured data and is read: see below.
 
-A `green` report may also carry `outOfScope`, a list of `{"title": "...", "body": "..."}` findings
-the phase met outside its scope, and `commit` as a sha string, `null` or an object `{"sha": ...,
+A `green` or `red` report may also carry `outOfScope`, a list of `{"title": "...", "body": "..."}`
+findings the phase met outside its scope. A `green` report may also carry `commit` as a sha string, `null` or an object `{"sha": ...,
 "pushed": ..., "branch": ...}`. With `strictWorkerReport` on (the default; read from the repository
 the batch directory belongs to) `verdict` parks every `outOfScope` entry itself through `bin/cfq
-note plan` and a malformed list fails `MALFORMED_REPORT`; with it off the list is ignored. A `green` report
+note plan`; a finding an entry already holds is not written again. In a `green` report a malformed
+list fails `MALFORMED_REPORT` and a finding that cannot be written fails `PARK_FAILED`. A `red`
+result is `STOP` either way: a malformed list parks nothing, a failed write is one `Inbox` warning
+line. With the setting off the list is ignored. A `green` report
 may also carry `checks`, a list of `{"check": ..., "status": "ran"|"skipped", "result": ...}`,
 one entry per command or live check the phase's `## Verification` names. A `skipped` entry also
 carries `attempted` (the command that was tried, or the one that showed the environment cannot run
@@ -68,29 +71,32 @@ anything is parked. A `skipped` entry is listed in the result's `skippedChecks` 
 attempted, reason}` and as one `Check Skipped` warning line; it adds no trigger and fails nothing,
 and a missing `attempted` or `reason` is shown as `not stated`. A report
 without `checks` is accepted. The
-`green` result carries `parkedPlanEntries` (the paths parked here, `[]` when none) and `commit`
-(the sha string or `null`).
+`green` and the `red` result carry `parkedPlanEntries` (the paths of the new and the already
+existing entries, `[]` when none), the `green` one also `commit` (the sha string or `null`).
 
-Every result also carries `statusLines`: for `green` and `red` the phase's `Cost` entry rendered
-from its ledger entry in `<batch-dir>/report.json` (`cfq_report.phase_cost_line()`), a list of
-one -- the `⚠️ Cost` warning entry when there is no usable telemetry or the report names no phase;
-for `question` always `[]`. The orchestrator prints those lines verbatim, so the cost summary costs no call of
-its own.
+A `green` report with the `omitted` trigger also adds one item built from its `deviations` to the
+batch's follow-up entry (`note followup`) and lists that entry in `parkedPlanEntries`. Left-out
+`CLAUDE.md` edits are not part of the item, and a report holding only those writes nothing.
+
+A `green`, `red` or `question` result also carries `statusLines`, which the orchestrator prints
+verbatim: the `Check Skipped` lines of a green report, the `Inbox` line for a finding that could not
+be written, else `[]`.
 """
 
 import argparse
 import json
 import pathlib
-import re
 import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import cfq_report  # noqa: E402
-from cfq_brief import parse_phase_body, phase_num, render_phase  # noqa: E402
-from cfq_lib import errors, phase_state, render, text  # noqa: E402
-from cfq_lib.paths import plan_dir  # noqa: E402
+from cfq_brief import parse_phase_body, phase_num, phase_total, render_phase  # noqa: E402
+from cfq_lib import errors, left_out, phase_state, render, text  # noqa: E402
+from cfq_lib.findings import (  # noqa: E402
+    failure_line, note_followup, park_out_of_scope, valid_out_of_scope,
+)
+from cfq_lib.models import allowed_models, default_model, resolve_model  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -112,34 +118,6 @@ VALID_STATUSES = ("green", "red", "question", "escalate")
 # worker models when a worker escalates; a name missing here is never an escalation target.
 MODEL_RANK = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-
-
-def default_model(settings):
-    """The model a phase runs on when its heading names none: the first worker model, else the
-    first orchestrator model, else the first implementation model."""
-    for key in ("workerModels", "orchestratorModels", "implModels"):
-        models = settings.get(key) or []
-        if models:
-            return models[0]
-    return None
-
-
-def allowed_models(settings):
-    """The models a phase heading or an override may name: workerModels, else implModels."""
-    return list(settings.get("workerModels") or settings.get("implModels") or [])
-
-
-def resolve_model(phase_model, settings, failed_attempt_found):
-    """(model, source) the worker is spawned on. A phase heading wins only when that model is an
-    allowed worker model and the phase has no recorded failed attempt."""
-    default = default_model(settings)
-    if not phase_model:
-        return default, "default"
-    if failed_attempt_found:
-        return default, "default-after-failure"
-    if phase_model not in allowed_models(settings):
-        return default, "default-not-allowed"
-    return phase_model, "phase"
 
 
 def next_stronger(model, settings):
@@ -204,14 +182,6 @@ def strict_worker_report(batch_dir):
     return value != "false"
 
 
-def valid_out_of_scope(value):
-    return isinstance(value, list) and all(
-        isinstance(e, dict) and isinstance(e.get("title"), str) and e["title"].strip()
-        and isinstance(e.get("body"), str) and e["body"].strip()
-        for e in value
-    )
-
-
 def valid_checks(value):
     return isinstance(value, list) and all(
         isinstance(e, dict) and isinstance(e.get("check"), str) and e["check"].strip()
@@ -240,65 +210,6 @@ def skipped_check_lines(skipped):
 def green_triggers(report):
     """The stop-rule triggers of a green report: the worker's own `omitted`/`dependency`."""
     return [t for t in report.get("triggers") or [] if t in GREEN_TRIGGERS]
-
-
-def finding_slug(title):
-    ascii_title = title.encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9]+", "-", ascii_title).strip("-")[:60].strip("-") or "finding"
-
-
-def already_parked(repo_root, base_slug, body):
-    """True when a `plan/` or `plan/done/` entry for this slug (or its `-n` variant) starts with
-    `body`; an unreadable file is skipped."""
-    pattern = re.compile(r"^\d{4}-\d{2}-\d{2}-" + re.escape(base_slug[:50]))
-    for directory in (pathlib.Path(plan_dir(repo_root)), pathlib.Path(plan_dir(repo_root)) / "done"):
-        if not directory.is_dir():
-            continue
-        for path in directory.iterdir():
-            if path.suffix != ".md" or not pattern.match(path.name):
-                continue
-            try:
-                if path.read_text(encoding="utf-8").startswith(body):
-                    return True
-            except (OSError, UnicodeDecodeError):
-                continue
-    return False
-
-
-def park_out_of_scope(entries, batch_dir, phase):
-    """One `note plan` call per finding; returns the printed paths. A slug that is taken gets `-2`,
-    `-3`, ... so two findings with the same title never collide. A finding whose body an existing
-    `plan/` or `plan/done/` entry already starts with is not parked again."""
-    batch_dir = pathlib.Path(batch_dir)
-    root = repo_root_of(batch_dir)
-    paths = []
-    pending = []
-    for entry in entries:
-        body = f"# {entry['title'].strip()}\n\n{entry['body'].strip()}\n"
-        if "## Origin" not in body:
-            body += f"\n## Origin\n\nBatch `{batch_dir.name}`, phase `{phase}`.\n"
-        base = finding_slug(entry["title"])
-        # checked against the queue as it stands before this call, so two identical findings in
-        # one report still become two entries
-        if not already_parked(root, base, body):
-            pending.append((entry, base, body))
-    for entry, base, body in pending:
-        for n in range(1, 50):
-            slug = base if n == 1 else f"{base[:60 - len(str(n)) - 1].strip('-')}-{n}"
-            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as fh:
-                fh.write(body)
-            try:
-                proc = cfq_run("note", "plan", root, slug, fh.name)
-            finally:
-                pathlib.Path(fh.name).unlink(missing_ok=True)
-            if proc.returncode == 0:
-                paths.append(proc.stdout.strip().splitlines()[-1])
-                break
-            if '"EXISTS"' not in proc.stderr + proc.stdout:
-                errors.fail("PARK_FAILED", detail=f"note plan failed for {entry['title']!r}: {(proc.stderr or proc.stdout).strip()}")
-        else:
-            errors.fail("PARK_FAILED", detail=f"no free slug for {entry['title']!r}")
-    return paths
 
 
 def build_commands(plugin_root, repo_root, batch_dir, phase_slug, deferred=False):
@@ -447,7 +358,9 @@ def cmd_brief(args):
         "model": model,
         "effort": effort,
         "escalation": {"next": next_stronger(model, settings)},
-        "announcement": render_phase(phase_num(phase_file), fields),
+        "announcement": render_phase(
+            phase_num(phase_file), fields, phase_total(batch_dir), worker=model,
+        ),
     }))
 
 
@@ -544,19 +457,45 @@ def cmd_verdict(args):
         report_file.unlink(missing_ok=True)
 
 
+def park_findings(entries, batch_dir, phase):
+    batch_dir = pathlib.Path(batch_dir)
+    return park_out_of_scope(entries, batch_dir, phase, repo_root_of(batch_dir))
+
+
+def note_left_out(report, batch_dir):
+    """`(path, None)` of the follow-up entry that holds the planned change a green report left out,
+    `(None, message)` when it cannot be written, `(None, None)` when there is nothing to note: only
+    left-out `CLAUDE.md` edits (the orchestrator asks about those itself), or no batch directory in
+    a queue."""
+    batch = pathlib.Path(batch_dir).resolve()
+    if not (batch.is_dir() and batch.parent.name == "impl" and batch.parent.parent.name == "cfq"):
+        return None, None
+    deviations = report.get("deviations")
+    deviations = [d for d in deviations if isinstance(d, str)] if isinstance(deviations, list) else []
+    other = [d for d in deviations if left_out.parse_deviation(d) is None]
+    if deviations and not other:
+        return None, None
+    recorded = "; ".join(other).rstrip(".") or "no reason was recorded"
+    item = f"Phase {report.get('phase')} left out a planned change. What was recorded: {recorded}."
+    return note_followup(repo_root_of(batch), batch.name, [item])
+
+
 def decide(report, batch_dir):
-    """The verdict object for `report`; parks a green report's `outOfScope` entries."""
+    """The verdict object for `report`; parks the `outOfScope` entries of a green or red one and
+    notes a green one's left-out change for follow-up."""
     strict = validate_report(report, batch_dir)
     status = report["status"]
 
-    status_lines = []
-    if status in ("green", "red"):
-        status_lines = [cfq_report.phase_cost_line(batch_dir, report.get("phase"))]
-
     if status == "red":
+        parked, failures = [], []
+        out_of_scope = report.get("outOfScope")
+        # a malformed list parks nothing: a red phase stops whatever else its report holds
+        if out_of_scope and strict_worker_report(batch_dir) and valid_out_of_scope(out_of_scope):
+            parked, failures = park_findings(out_of_scope, batch_dir, report.get("phase"))
         return {
             "status": "OK", "verdict": "STOP", "triggers": ["red"], "question": None,
-            "statusLines": status_lines,
+            "statusLines": [failure_line(failures)] if failures else [],
+            "parkedPlanEntries": parked,
         }
 
     if status == "escalate":
@@ -577,7 +516,9 @@ def decide(report, batch_dir):
         if report.get("checks") is not None:
             skipped = skipped_checks(report["checks"])
         if report.get("outOfScope") is not None:
-            parked = park_out_of_scope(report["outOfScope"], batch_dir, report.get("phase"))
+            parked, failures = park_findings(report["outOfScope"], batch_dir, report.get("phase"))
+            if failures:
+                errors.fail("PARK_FAILED", detail="; ".join(failures))
 
     commit = report.get("commit")
     if isinstance(commit, dict):
@@ -586,9 +527,16 @@ def decide(report, batch_dir):
 
     triggers = green_triggers(report)
     verdict = "ASK" if triggers else "CONTINUE"
+    status_lines = skipped_check_lines(skipped)
+    if "omitted" in triggers:
+        path, failure = note_left_out(report, batch_dir)
+        if failure:
+            status_lines.append(failure_line([failure]))
+        elif path:
+            parked = parked + [path]
     return {
         "status": "OK", "verdict": verdict, "triggers": triggers, "question": None,
-        "statusLines": status_lines + skipped_check_lines(skipped), "parkedPlanEntries": parked, "commit": commit,
+        "statusLines": status_lines, "parkedPlanEntries": parked, "commit": commit,
         "skippedChecks": skipped,
     }
 
@@ -628,7 +576,6 @@ def recovered_commit(batch_dir, slug):
         "statusLines": [
             text.status_entry("Commit", "done" if pushed else "warn",
                               f"{branch} · {'pushed' if pushed else 'not pushed'} · recovered"),
-            cfq_report.phase_cost_line(str(batch_dir), slug),
         ],
     }
 
@@ -672,7 +619,7 @@ def cmd_commit(args):
 
     for name in (REPORT_FILE, COMMIT_FILE, TESTER_STATE_FILE):
         (batch_dir / name).unlink(missing_ok=True)
-    # `verdict` already parked `outOfScope`; only the triggers are derived again.
+    # `outOfScope` is parked by `verdict` and `phase commit`; only the triggers are derived again.
     skipped = []
     if strict_worker_report(batch_dir) and valid_checks(report.get("checks")):
         skipped = skipped_checks(report["checks"])

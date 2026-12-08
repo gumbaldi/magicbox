@@ -276,6 +276,57 @@ class TestPhase(CfqTestCase):
         self.assertEqual(before, after, "report.json must be byte-identical after a failed move")
         self.assertTrue((batch / "09-slug.md").is_file(), "the .md file must stay in place")
 
+    # ---- outOfScope parking by `record` and `commit` ------------------------------------------
+
+    FINDING = {"title": "Stale lock helper", "body": "## Finding\n\nThe helper is stale."}
+
+    def _plan_files(self, repo):
+        return sorted((repo / ".claude" / "cfq" / "plan").glob("*.md"))
+
+    def _finding_batch(self, name, status):
+        repo, batch = self._git_batch(name, "001-2026-01-01-x", with_remote=False)
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        pf = self._phase_file(batch, {
+            "phase": "01-a", "status": status, "deviations": [], "outOfScope": [self.FINDING],
+        })
+        return repo, batch, pf
+
+    def test_commit_parks_out_of_scope_findings(self):
+        repo, batch, pf = self._finding_batch("park-commit", "green")
+        self._stage_change(repo)
+        proc = self.run_cfq("phase", "commit", str(batch), str(pf), str(self._message_file(batch)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = self.json_out(proc)
+        files = self._plan_files(repo)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(body["parkedPlanEntries"], [str(files[0])])
+        self.assertIn("Batch `001-2026-01-01-x`, phase `01-a`.", files[0].read_text())
+        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit"])
+
+    def test_record_red_parks_out_of_scope_findings(self):
+        repo, batch, pf = self._finding_batch("park-record", "red")
+        proc = self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        files = self._plan_files(repo)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(proc.stdout.strip(), str(batch / "01-a.md"))
+        self.assertIn(f"parked: {files[0]}", proc.stderr.splitlines())
+
+    def test_strict_off_neither_record_nor_commit_parks(self):
+        repo, batch, pf = self._finding_batch("park-off", "red")
+        self.run_cfq("settings", "set", "--repo", str(repo), "strictWorkerReport", "false", check=True)
+        proc = self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("parked:", proc.stderr)
+
+        pf = self._phase_file(batch, {"phase": "01-a", "status": "green", "outOfScope": [self.FINDING]})
+        self._stage_change(repo)
+        proc = self.run_cfq("phase", "commit", str(batch), str(pf), str(self._message_file(batch)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.json_out(proc)["parkedPlanEntries"], [])
+        self.assertEqual(self._plan_files(repo), [])
+
     def test_commit_green_routine_moves_records_commits_and_pushes(self):
         repo, batch = self._git_batch("commit-repo", "042-2026-03-01-committopic")
         self._write_phase_md(batch, "01-a")
@@ -331,24 +382,7 @@ class TestPhase(CfqTestCase):
         msg = self._message_file(batch)
         return self.run_cfq("phase", "commit", str(batch), str(pf), str(msg), cwd=repo, env=env)
 
-    def test_commit_without_transcript_carries_the_commit_and_warning_lines(self):
-        repo, batch = self._git_batch("nocost-repo", "042-2026-03-01-nocost")
-        proc = self._commit_phase_01(repo, batch)
-        body = self.json_out(proc)
-        self.assertEqual(body["status"], "OK")
-        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit", "Cost"])
-
-    def test_commit_without_telemetry_carries_unavailable_cost(self):
-        repo, batch = self._git_batch("unavail-repo", "042-2026-03-01-unavail")
-        body = self.json_out(self._commit_phase_01(repo, batch))
-        self.assertEqual(body["status"], "OK")
-        self.assert_status_lines_shape(body["statusLines"])
-        cost = body["statusLines"][1]
-        self.assertEqual(cost["label"], "Cost")
-        self.assertEqual(cost["icon"], "warn")
-        self.assertEqual(cost["detail"], "unavailable · no usable telemetry for this phase")
-
-    def test_commit_with_transcript_appends_the_cost_line(self):
+    def test_commit_with_transcript_prints_the_commit_line_alone(self):
         repo, batch = self._git_batch("cost-repo", "042-2026-03-01-cost")
         slug = re.sub(r"[^A-Za-z0-9]", "-", str(repo))
         tdir = self.home / ".claude" / "projects" / slug
@@ -371,10 +405,9 @@ class TestPhase(CfqTestCase):
         # result is the last line.
         body = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assert_status_lines_shape(body["statusLines"])
-        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit", "Cost"])
-        self.assertIn("3 turns", body["statusLines"][1]["detail"])
+        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit"])
 
-    def test_failure_results_never_carry_a_cost_line(self):
+    def test_failure_results_carry_the_commit_line_alone(self):
         repo, batch = self._git_batch("nostage-repo", "042-2026-03-01-nostage")
         self._write_phase_md(batch, "01-a")
         self._write_report(batch, [])

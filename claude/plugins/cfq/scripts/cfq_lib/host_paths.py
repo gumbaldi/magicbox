@@ -148,7 +148,7 @@ def file_url(path, platform, distro):
 def portal_batch_url(repo, batch_name, platform=None, distro=None):
     """`file://` route for `batch_name` inside `repo`'s repo-local report portal, in the form the
     host's browser opens -- the one place `cfq_finish.py`'s `Report` status line and
-    `cfq_brief.py`'s `Portal` line compute this, so they can never disagree on the URL shape.
+    `cfq_brief.py`'s `Report` line compute this, so they can never disagree on the URL shape.
     `platform=None` resolves the host from the settings; the `#/batch/<name>` fragment is never
     percent-encoded."""
     if platform is None:

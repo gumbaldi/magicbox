@@ -42,6 +42,19 @@ class StatusLineRenderingTest(unittest.TestCase):
         self.assertEqual(line["detail"], "2 issues · sampled")
         self.assertEqual(line["sub"], ["missing: x"])
 
+    def test_follow_up_items_name_each_security_source_and_each_language_finding(self):
+        self.assertEqual(cfq_finish.follow_up_items([], {}), [])
+        self.assertEqual(
+            cfq_finish.follow_up_items(["missing: a", "stray: b"], {"npm": 2, "gitleaks": 1}),
+            [
+                ("lang", "Language", ["Language check: missing: a", "Language check: stray: b"]),
+                ("security", "Security Diff", [
+                    "New security findings since planning (npm: +2, gitleaks: +1). Check them and "
+                    "fix what is real.",
+                ]),
+            ],
+        )
+
     def test_maintenance_line_variants(self):
         self.assertEqual(cfq_finish.maintenance_line("OFF")["detail"], "off")
         self.assertEqual(cfq_finish.maintenance_line("NOT_DUE 5")["detail"], "not due (5 commits)")
@@ -378,11 +391,10 @@ class FinishTest(CfqTestCase):
             "finish", str(repo), str(batch), "v0.1-htmlwsl", home=home,
             env={**ON, "CFQ_HOST_PLATFORM": "wsl", "CFQ_WSL_DISTRO": "TestDistro"}, check=True,
         )
-        report_line = next(e for e in self.json_out(proc)["statusLines"] if e["label"] == "Report")
-        self.assertEqual(
-            report_line["detail"],
-            f"file://wsl.localhost/TestDistro{repo}/.claude/cfq/reports/index.html"
+        self.assertIn(
+            f"  Report   file://wsl.localhost/TestDistro{repo}/.claude/cfq/reports/index.html"
             "#/batch/2026-01-01-htmlwsl",
+            self.json_out(proc)["banner"].splitlines(),
         )
 
     def test_html_report_auto_renders_when_enabled(self):
@@ -401,13 +413,14 @@ class FinishTest(CfqTestCase):
             env={**ON, "CFQ_HOST_PLATFORM": "posix"}, check=True,
         )
         out = self.json_out(proc)
-        report_line = next(e for e in out["statusLines"] if e["label"] == "Report")
-        self.assertEqual(report_line["icon"], "done", f"report line: {report_line}")
-        self.assertEqual(
-            report_line["detail"],
-            f"file://{repo}/.claude/cfq/reports/index.html#/batch/2026-01-01-htmlon",
-            f"report line: {report_line}",
-        )
+        self.assertEqual(out["banner"].splitlines(), [
+            "✅ BATCH 2026-01-01-htmlon COMPLETE · 1/1 green",
+            "  Branch   v0.1-htmlon · not pushed",
+            f"  Report   file://{repo}/.claude/cfq/reports/index.html#/batch/2026-01-01-htmlon",
+        ])
+        labels = [e["label"] for e in out["statusLines"]]
+        self.assertNotIn("Branch", labels)
+        self.assertNotIn("Report", labels)
         self.assertTrue(
             (repo / ".claude/cfq/reports/data/batch/2026-01-01-htmlon.js").is_file(),
             "htmlReport=true should auto-sync this batch's own data into the portal",
@@ -433,9 +446,7 @@ class FinishTest(CfqTestCase):
             "finish", str(repo), str(batch), "v0.1-htmloff", home=home, env=ON, check=True,
         )
         out = self.json_out(proc)
-        report_line = next(e for e in out["statusLines"] if e["label"] == "Report")
-        self.assertEqual(report_line["icon"], "skip", f"report line: {report_line}")
-        self.assertEqual(report_line["detail"], "off · bin/cfq portal sync renders on demand", f"report line: {report_line}")
+        self.assertNotIn("Report", out["banner"])
         self.assertFalse(
             (repo / ".claude/cfq/impl/done/2026-01-01-htmloff/report.html").exists(),
             "explicit htmlReport=false must not auto-render report.html",
@@ -517,7 +528,8 @@ class FinishTest(CfqTestCase):
 
     def test_status_lines_shape_and_labels(self):
         home = self._repos_dir / "home-statuslines"
-        home.mkdir()
+        (home / ".claude/cfq").mkdir(parents=True)
+        (home / ".claude/cfq/settings.json").write_text(json.dumps({"maintenanceEvery": 0}))
         repo = self._new_repo("repo-statuslines")
         batch = self._new_batch(repo, "2026-01-01-statuslines")
         self.run_cfq("lock", "acquire", str(repo), "2026-01-01-statuslines", home=home, check=True)
@@ -530,15 +542,46 @@ class FinishTest(CfqTestCase):
         # No `origin` remote and no `package.json` on this fixture -> cfq_security.py's `counts`
         # comes back `{}` on both sides of the diff, so `Security Diff` is the one line correctly
         # omitted here (no planning snapshot, nothing to compare) -- see security_diff_line.
-        self.assertEqual(
-            labels, [
-                "Language", "Maintenance", "Changelog", "Branch", "Skipped", "Telemetry", "Report", "Lock",
-            ],
-            msg=f"labels = {labels}",
+        self.assertEqual(labels, ["Language", "Changelog"], msg=f"labels = {labels}")
+        # The quiet lines are gone from the terminal only, never from the result.
+        self.assertEqual((out["maintenance"], out["telemetry"], out["lock"]), ("OFF", "", "released"))
+
+    def test_due_maintenance_keeps_its_line(self):
+        home = self._repos_dir / "home-maintdue"
+        home.mkdir()
+        repo = self._new_repo("repo-maintdue")
+        batch = self._new_batch(repo, "2026-01-01-maintdue")
+        self.run_cfq("lock", "acquire", str(repo), "2026-01-01-maintdue", home=home, check=True)
+        out = self.json_out(
+            self.run_cfq("finish", str(repo), str(batch), "v0.1-maintdue", home=home, check=True)
         )
-        lock = next(e for e in out["statusLines"] if e["label"] == "Lock")
-        self.assertEqual(lock["icon"], "done", msg=f"lock = {lock}")
-        self.assertEqual(lock["detail"], "released", msg=f"lock = {lock}")
+        self.assertTrue(out["maintenance"].startswith("DUE "), out["maintenance"])
+        line = next(e for e in out["statusLines"] if e["label"] == "Maintenance")
+        self.assertEqual(line["icon"], "warn", line)
+
+    def test_failing_telemetry_sync_keeps_its_line_with_the_error(self):
+        home = self._repos_dir / "home-telfail"
+        (home / ".claude/cfq").mkdir(parents=True)
+        target = self._repos_dir / "tel-broken"
+        (target / ".git").mkdir(parents=True)
+        (home / ".claude/cfq/settings.json").write_text(
+            json.dumps({"changelogFile": "", "telemetrySyncRepo": str(target)})
+        )
+        repo = self._new_repo("repo-telfail")
+        # A directory where the sync appends its records makes the sync itself fail.
+        (target / f"{repo.name}.jsonl").mkdir()
+        name = "2026-01-01-telfail"
+        batch = self._new_batch(repo, name)
+        (repo / ".claude/cfq/telemetry.jsonl").write_text("{}\n")
+        self.run_cfq("lock", "acquire", str(repo), name, home=home, check=True)
+
+        out = self.json_out(
+            self.run_cfq("finish", str(repo), str(batch), "cfq/telfail", home=home, check=True)
+        )
+        line = next(e for e in out["statusLines"] if e["label"] == "Telemetry")
+        self.assertEqual(line["icon"], "warn", line)
+        self.assertTrue(any(s.startswith("telemetry:") for s in line["sub"]), line)
+        self.assertIn("jsonl", out["telemetry"])
 
     def test_errors_attach_as_sub_lines_not_new_entries(self):
         home = self._repos_dir / "home-erroraslsub"
@@ -566,9 +609,7 @@ class FinishTest(CfqTestCase):
         self.assert_status_lines_shape(out["statusLines"])
         labels = [e["label"] for e in out["statusLines"]]
         self.assertEqual(
-            labels, [
-                "Language", "Maintenance", "Changelog", "Branch", "Skipped", "Telemetry", "Report", "Lock",
-            ],
+            labels, ["Language", "Maintenance", "Changelog"],
             msg=f"a changelog error must not add a new statusLines entry: {labels}",
         )
         changelog_line = next(e for e in out["statusLines"] if e["label"] == "Changelog")
@@ -624,7 +665,7 @@ class FinishTest(CfqTestCase):
         line = next(e for e in out["statusLines"] if e["label"] == "Skipped")
         self.assertEqual((line["icon"], line["detail"]), ("done", "1 phases · 1 inbox entries"), line)
         labels = [e["label"] for e in out["statusLines"]]
-        self.assertEqual(labels.index("Skipped"), labels.index("Branch") + 1)
+        self.assertEqual(labels.index("Skipped"), labels.index("Changelog") + 1)
 
         entries = self._inbox(repo)
         self.assertEqual(len(entries), 1, entries)
@@ -664,7 +705,7 @@ class FinishTest(CfqTestCase):
         text = self._inbox(repo)[0].read_text()
         self.assertIn("none given", text.split("## Origin", 1)[1])
 
-    def test_no_skipped_phase_gets_a_none_line_and_no_entry(self):
+    def test_no_skipped_phase_gets_no_line_and_no_entry(self):
         home = self._repos_dir / "home-noskip"
         home.mkdir()
         repo = self._new_repo("repo-noskip")
@@ -673,8 +714,7 @@ class FinishTest(CfqTestCase):
         out = self.json_out(
             self.run_cfq("finish", str(repo), str(batch), "v0.1-noskip", home=home, check=True)
         )
-        line = next(e for e in out["statusLines"] if e["label"] == "Skipped")
-        self.assertEqual((line["icon"], line["detail"]), ("skip", "none"), line)
+        self.assertNotIn("Skipped", [e["label"] for e in out["statusLines"]])
         self.assertEqual(self._inbox(repo), [])
 
     def test_skipped_inbox_failure_still_completes_with_a_warning(self):
@@ -690,6 +730,44 @@ class FinishTest(CfqTestCase):
         self.assertEqual(line["icon"], "warn", line)
         status = json.loads((repo / ".claude/cfq/impl/done" / name / "status.json").read_text())
         self.assertNotIn("inbox", status["phases"]["03-c"])
+
+    def _finish_follow_up(self, tag, unfiled_doc):
+        """Finishes a batch on a branch that, with `unfiled_doc`, adds a Markdown file directly
+        under `docs/` -- one language finding."""
+        home = self._repos_dir / f"home-{tag}"
+        (home / ".claude/cfq").mkdir(parents=True)
+        (home / ".claude/cfq/settings.json").write_text(json.dumps({"changelogFile": ""}))
+        repo = self._new_repo(f"repo-{tag}")
+        git = ["git", "-C", str(repo)]
+        subprocess.run(git + ["checkout", "-q", "-b", "work"], check=True)
+        if unfiled_doc:
+            (repo / "docs").mkdir()
+            (repo / "docs/notes.md").write_text("# Notes\n")
+            subprocess.run(git + ["add", "docs/notes.md"], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "notes"], check=True)
+        name = f"2026-01-01-{tag}"
+        batch = self._new_batch(repo, name)
+        self.run_cfq("lock", "acquire", str(repo), name, home=home, check=True)
+        out = self.json_out(
+            self.run_cfq("finish", str(repo), str(batch), "work", home=home, check=True)
+        )
+        return repo, name, out
+
+    def test_a_language_finding_is_noted_for_follow_up(self):
+        repo, name, out = self._finish_follow_up("followlang", unfiled_doc=True)
+        (entry,) = self._inbox(repo)
+        self.assertTrue(entry.name.endswith(f"-follow-ups-{name}.md"), entry.name)
+        self.assertIn("- Language check: unfiled: docs/notes.md", entry.read_text())
+        line = next(e for e in out["statusLines"] if e["label"] == "Language")
+        self.assertEqual(
+            line["sub"], ["unfiled: docs/notes.md", f"noted for follow-up: {entry}"])
+        self.assert_status_lines_shape(out["statusLines"])
+        self.assertEqual(out["errors"], [])
+
+    def test_a_clean_run_writes_no_follow_up(self):
+        repo, _name, out = self._finish_follow_up("followclean", unfiled_doc=False)
+        self.assertEqual(self._inbox(repo), [])
+        self.assertEqual(out["errors"], [])
 
     def _lang_refs(self, repo, tag, changelog=None, branch=None):
         """Runs finish on `repo` with a logging shim in front of cfq_lang.py and returns the
@@ -845,13 +923,8 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
             self.run_cfq("finish", str(repo), str(batch), "cfq/push", home=home, check=True)
         )
         self.assertEqual(out["branch"]["push"], {"state": "pushed", "ahead": 0, "behind": 0})
-        line = next(e for e in out["statusLines"] if e["label"] == "Branch")
-        self.assertEqual((line["icon"], line["detail"]), ("done", "cfq/push · pushed"))
-        telemetry = next(e for e in out["statusLines"] if e["label"] == "Telemetry")
-        self.assertEqual(
-            (telemetry["icon"], telemetry["detail"]),
-            ("skip", "sync off · telemetrySyncRepo is empty"),
-        )
+        self.assertIn("  Branch   cfq/push · pushed", out["banner"].splitlines())
+        self.assertNotIn("Telemetry", [e["label"] for e in out["statusLines"]])
 
     def test_finish_without_a_remote_says_not_pushed(self):
         home = self._repos_dir / "home-nopush"
@@ -867,8 +940,7 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         )
         self.assertEqual(sorted(out["branch"]["push"]), ["ahead", "behind", "state"])
         self.assertEqual(out["branch"]["push"]["state"], "not-pushed")
-        line = next(e for e in out["statusLines"] if e["label"] == "Branch")
-        self.assertEqual((line["icon"], line["detail"]), ("warn", "cfq/nopush · not pushed"))
+        self.assertIn("  Branch   cfq/nopush · not pushed", out["banner"].splitlines())
 
     def test_finish_with_a_configured_sync_target_and_nothing_to_sync(self):
         home = self._repos_dir / "home-synctarget"
@@ -885,11 +957,7 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         out = self.json_out(
             self.run_cfq("finish", str(repo), str(batch), "cfq/sync", home=home, check=True)
         )
-        telemetry = next(e for e in out["statusLines"] if e["label"] == "Telemetry")
-        self.assertEqual(
-            (telemetry["icon"], telemetry["detail"]),
-            ("done", f"nothing to sync · target {target}"),
-        )
+        self.assertNotIn("Telemetry", [e["label"] for e in out["statusLines"]])
 
     # ---- the language checks compare against the batch's own base branch --------------------
 
@@ -974,40 +1042,56 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assertEqual(changed_ref, proc_lib.default_branch(str(repo), True)[1])
         self.assertTrue(any(e["label"] == "Language" for e in out["statusLines"]), out)
 
-    # ---- the Branch line --------------------------------------------------------------------
+    # ---- the banner's Branch line -----------------------------------------------------------
 
-    def _branch_entry(self, repo, tag, base, branch="cfq/002-b"):
+    def _banner_branch(self, repo, tag, base, branch="cfq/002-b"):
         text = self._changelog(tag, base)
         _c, _p, out = self._lang_refs(repo, tag, changelog=text, branch=branch)
-        entries = [e for e in out["statusLines"] if e["label"] == "Branch"]
-        self.assertEqual(len(entries), 1, out["statusLines"])
         self.assert_status_lines_shape(out["statusLines"])
-        labels = [e["label"] for e in out["statusLines"]]
-        self.assertEqual(labels.index("Branch"), labels.index("Changelog") + 1)
-        return entries[0], out
+        self.assertNotIn("Branch", [e["label"] for e in out["statusLines"]])
+        lines = [l for l in out["banner"].splitlines() if l.startswith("  Branch   ")]
+        self.assertEqual(len(lines), 1, out["banner"])
+        return lines[0][len("  Branch   "):], out
 
-    def test_branch_line_names_the_branch_and_its_base(self):
+    def test_banner_names_the_branch_and_its_base(self):
         repo = self._chain_repo("repo-branch-routine")
-        entry, out = self._branch_entry(repo, "branchroutine", "cfq/001-a")
-        self.assertEqual((entry["icon"], entry["detail"]), ("warn", "cfq/002-b · from cfq/001-a · not pushed"))
+        detail, out = self._banner_branch(repo, "branchroutine", "cfq/001-a")
+        self.assertEqual(detail, "cfq/002-b · from cfq/001-a · not pushed")
+        self.assertIn("COMPLETE", out["banner"].splitlines()[0])
         self.assertEqual(
             out["branch"],
             {"name": "cfq/002-b", "base": "cfq/001-a",
              "push": {"state": "not-pushed", "ahead": 0, "behind": 0}},
         )
 
-    def test_branch_line_without_a_recorded_base_names_the_branch_alone(self):
+    def test_banner_without_a_recorded_base_names_the_branch_alone(self):
         repo = self._chain_repo("repo-branch-nobase")
-        entry, out = self._branch_entry(repo, "branchnobase", None)
-        self.assertEqual((entry["icon"], entry["detail"]), ("warn", "cfq/002-b · not pushed"))
+        detail, out = self._banner_branch(repo, "branchnobase", None)
+        self.assertEqual(detail, "cfq/002-b · not pushed")
         self.assertEqual(out["branch"]["base"], "")
         self.assertEqual(out["branch"]["push"]["state"], "not-pushed")
 
-    def test_branch_line_for_a_detached_head_is_skipped(self):
+    def test_banner_for_a_detached_head_says_no_branch(self):
         repo = self._chain_repo("repo-branch-detached")
-        entry, out = self._branch_entry(repo, "branchdetached", "cfq/001-a", branch="HEAD")
-        self.assertEqual((entry["icon"], entry["detail"]), ("skip", "no branch"))
+        detail, out = self._banner_branch(repo, "branchdetached", "cfq/001-a", branch="HEAD")
+        self.assertEqual(detail, "no branch")
         self.assertEqual(out["branch"], {"name": "", "base": "cfq/001-a", "push": None})
+
+    def test_banner_survives_an_unreadable_status_file(self):
+        self.auto_status = False
+        home = self._repos_dir / "home-badbanner"
+        (home / ".claude/cfq").mkdir(parents=True)
+        (home / ".claude/cfq/settings.json").write_text(json.dumps({"changelogFile": ""}))
+        repo = self._new_repo("repo-badbanner")
+        name = "2026-01-01-badbanner"
+        batch = self._new_batch(repo, name)
+        (batch / "status.json").write_text("{not json")
+        self.run_cfq("lock", "acquire", str(repo), name, home=home, check=True)
+
+        out = self.json_out(
+            self.run_cfq("finish", str(repo), str(batch), "cfq/bad", home=home, check=True)
+        )
+        self.assertEqual(out["banner"], f"✅ BATCH {name} COMPLETE")
 
     def test_batch_base_reads_the_blocks_base(self):
         repo = self._chain_repo("repo-batch-base")

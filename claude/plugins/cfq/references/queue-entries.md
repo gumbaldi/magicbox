@@ -5,6 +5,7 @@
 - Batch Allocation Errors (`cfq batch allocate`)
 - Plan Entry (`plan/<YYYY-MM-DD>-<slug>.md`)
 - Closing a Plan Entry (`note close`)
+- Batch Follow-Ups (`note followup`)
 - Parking Out-of-Scope Work
 - Follow-Up (`todo/<YYYY-MM-DD>-<slug>.md`)
 
@@ -88,13 +89,30 @@ When `plan/done/` already holds a file of the same name, the entry is archived a
 (then `-3`, …); nothing in `plan/done/` is ever overwritten, and the same holds for
 `park --from-plan`.
 
+## Batch Follow-Ups (`note followup`)
+
+Open points of a batch that need a later check or fix are collected in one `plan/` entry per batch:
+
+```bash
+"<plugin-root>/bin/cfq" note followup "<repo-root>" --batch "<batch-name>" '<item>' ['<item>'...]
+```
+
+Each item is one self-contained sentence in `codeLanguage` that names where it came from. The call
+creates `plan/<YYYY-MM-DD>-follow-ups-<batch-name>.md` or appends to the open one, and an item the
+entry already holds is not repeated. `cfq tester verdict`, `cfq worker verdict` and `cfq finish` add
+what they see themselves (in English); the session adds what depends on the user's answer or on its
+own judgement. A real out-of-scope finding keeps its own entry (**Parking Out-of-Scope Work**).
+
 ## Parking Out-of-Scope Work
 
-Work found beyond this phase's scope is always parked, never asked about: write a `plan/` entry via
-`note plan "<repo-root>" "<slug>" - <<'EOF' … EOF` (`--framework` for a cfq-itself finding, rule in
-this file's **Plan Entry** section above), noting a decision is still open, and name it in the
-phase summary — both modes, no `AskUserQuestion`, no second attempt. While the session holds the
-repo lock, `note plan`/`note todo` record the entry in the running batch's `report.json` on their
+Work found beyond this phase's scope is always parked, never asked about, with a note that a
+decision is still open — both modes, no `AskUserQuestion`, no second attempt. During a phase a
+repository finding goes into the phase object's or report's `outOfScope` (`{"title", "body"}`), never
+into a direct `note plan` call: the closing call writes the `plan/` entry. A cfq-itself finding (rule
+in this file's **Plan Entry** section above) is written with
+`note plan --framework "<repo-root>" "<slug>" - <<'EOF' … EOF`, and work found outside a phase with
+the same call without `--framework`. Name every entry in the phase summary. While the session holds
+the repo lock, `note plan`/`note todo` record the entry in the running batch's `report.json` on their
 own; pass `--batch <batch-name>` only once the lock is released.
 
 ## Follow-Up (`todo/<YYYY-MM-DD>-<slug>.md`)

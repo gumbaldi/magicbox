@@ -66,6 +66,9 @@ standard input:
 }
 ```
 
+`observed`, `evidence` and `planError` follow **Plain Messages** in
+`<plugin-root>/references/output-format.md`; `observed` of a flaky check still starts with `flaky:`.
+
 `planError` is optional and belongs only on a failed check or a missing step. `verdict` is
 `plan-error` only when every failed check and every missing step carries a `planError`; otherwise it
 is `fail`, with the proven items still marked. `verdict` is `pass` only when every check is `ok` and

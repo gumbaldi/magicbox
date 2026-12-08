@@ -1093,5 +1093,70 @@ class NoteSweepTest(CfqTestCase):
         self.assertEqual(card["reason"], "timeout")
 
 
+class NoteFollowupTest(CfqTestCase):
+    """`note followup`: one growing `plan/` entry per batch."""
+
+    BATCH = "001-2026-01-01-x"
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo()
+        self.batch_dir = self.repo / ".claude" / "cfq" / "impl" / self.BATCH
+        self.batch_dir.mkdir(parents=True)
+        (self.batch_dir / "report.json").write_text(json.dumps({"batch": self.BATCH, "phases": []}))
+        self.plan_dir = self.repo / ".claude" / "cfq" / "plan"
+        self.entry = self.plan_dir / f"{datetime.date.today().isoformat()}-follow-ups-{self.BATCH}.md"
+
+    def _followup(self, *items):
+        return self.run_cfq(
+            "note", "followup", str(self.repo), "--batch", self.BATCH, *items, check=True,
+        ).stdout.strip()
+
+    def _finding(self):
+        text = self.entry.read_text()
+        return text.split("## Finding\n", 1)[1].split("\n## ", 1)[0].strip().splitlines()
+
+    def test_first_call_creates_the_entry(self):
+        self.assertEqual(self._followup("Check the lock."), str(self.entry))
+        text = self.entry.read_text()
+        self.assertTrue(text.startswith(f"# Follow-ups from batch {self.BATCH}\n"), text)
+        self.assertEqual(self._finding(), ["- Check the lock."])
+        self.assertIn("## Why Not Here\n\nThese points came up", text)
+        self.assertIn("A decision on each of them is open.", text)
+        self.assertIn(self.BATCH, text.split("## Origin", 1)[1])
+
+    def test_second_call_appends_below_and_never_repeats_an_item(self):
+        self._followup("First.", "First.")
+        self.assertEqual(self._followup("Second.", "First."), str(self.entry))
+        self.assertEqual(self._finding(), ["- First.", "- Second."])
+        self.assertEqual(self._followup("Second."), str(self.entry))
+        self.assertEqual(self._finding(), ["- First.", "- Second."])
+        self.assertEqual(list(self.plan_dir.glob("*.md")), [self.entry])
+
+    def test_a_closed_entry_leads_to_a_new_file(self):
+        self._followup("First.")
+        self.run_cfq("note", "close", str(self.repo), self.entry.name, "--reason", "done", check=True)
+        self.assertEqual(self._followup("Second."), str(self.entry))
+        self.assertEqual(self._finding(), ["- Second."])
+
+    def test_an_item_with_newlines_becomes_one_line(self):
+        self._followup("A check\nfailed.\n\n## Not a heading")
+        self.assertEqual(self._finding(), ["- A check failed. ## Not a heading"])
+
+    def test_only_the_creation_is_recorded_in_the_ledger(self):
+        self._followup("First.")
+        self._followup("Second.")
+        notes = json.loads((self.batch_dir / "report.json").read_text())["notes"]
+        self.assertEqual([(n["kind"], n["file"]) for n in notes], [("plan", self.entry.name)])
+
+    def test_a_plan_dir_that_cannot_be_written_fails_with_a_code(self):
+        self.plan_dir.parent.mkdir(parents=True, exist_ok=True)
+        self.plan_dir.write_text("not a directory\n")
+        proc = self.run_cfq("note", "followup", str(self.repo), "--batch", self.BATCH, "First.")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stderr)["status"], "WRITE_FAILED")
+
+
 if __name__ == "__main__":
     unittest.main()

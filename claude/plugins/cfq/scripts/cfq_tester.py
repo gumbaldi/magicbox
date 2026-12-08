@@ -22,8 +22,9 @@ lists `{path, where}` per edit. A worker report that is missing or unreadable le
 
 `<batch-dir>/.tester-state.json` is `{"rounds", "testerFailures", "verdict": null|"pass"|"fail"|
 "plan-error"|"unavailable", "workerModel", "rejectedReports"}` plus `planErrors` (the proven
-`{item, proof}` entries, present only once something was proven) and `escalated` (`1` after the
-`ESCALATE` result); `worker commit` copies it into the ledger entry. Another worker model resets
+`{item, proof}` entries, present only once something was proven), `flaky` (the commands of passing
+checks whose `observed` starts `flaky:`, present only once there is one) and `escalated` (`1` after
+the `ESCALATE` result); `worker commit` copies it into the ledger entry. Another worker model resets
 `rounds` and `escalated`, so that worker gets its own fix round; another phase starts a fresh state.
 
 `report` stores the checker's JSON object (`-` is standard input) as `.tester-report.json` and adds
@@ -42,7 +43,9 @@ returns `COMMIT` on a pass or a plan error; on a fail `FIX` once, then `ESCALATE
 each with `findings` (the failed items without `planError`). Every result carries the state's
 `planErrors` while it holds any. No report, an unreadable one or a changed tree is a tester
 failure: `RETRY` once, then `COMMIT` with a warning `Tester` line. Every result carries one
-`Tester` entry in `statusLines`.
+`Tester` entry in `statusLines`. A `COMMIT` with an unchecked phase, proven plan errors or flaky
+checks adds them to the batch's follow-up entry (`note followup`); the `Tester` line names that
+entry, or why it could not be written, in a sub line, and the verdict stays as it is.
 """
 
 import argparse
@@ -55,6 +58,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_brief import _section_lines, changes_steps  # noqa: E402
 from cfq_lib import errors, left_out, render, text as cfq_text  # noqa: E402
+from cfq_lib.findings import note_followup  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -375,10 +379,29 @@ def proven_of(report):
     ]
 
 
+def follow_ups_of(state, phase):
+    """The follow-up items of a phase that is committed with the state `state`."""
+    items = []
+    if state.get("verdict") == "unavailable":
+        items.append(f"Phase {phase}: the automatic check of this phase did not run, so it was "
+                     "committed unchecked. Check the result by hand.")
+    items += [
+        f"Phase {phase}: a planned check or step was wrong in the plan: {p['item']} — "
+        f"{p['proof'].rstrip('.')}. Look whether the underlying problem needs a fix."
+        for p in state.get("planErrors") or []
+    ]
+    items += [
+        f"Phase {phase}: this check failed once and passed on the second run: {command}. "
+        "Make it reliable."
+        for command in state.get("flaky") or []
+    ]
+    return items
+
+
 def cmd_verdict(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     state = read_object(batch_dir / STATE_FILE, "rounds", "testerFailures")
-    read_object(batch_dir / BRIEF_FILE, "phase")
+    phase = read_object(batch_dir / BRIEF_FILE, "phase")["phase"]
     report, reason = take_report(batch_dir / REPORT_FILE)
     extra = {}
     if report is None:
@@ -392,6 +415,10 @@ def cmd_verdict(args):
         proven = state.setdefault("planErrors", []) if proven_of(report) else []
         have = {p["item"] for p in proven}
         proven.extend(p for p in proven_of(report) if p["item"] not in have)
+        for c in report["checks"]:
+            if c["ok"] and c["observed"].startswith("flaky:"):
+                if c["command"] not in state.setdefault("flaky", []):
+                    state["flaky"].append(c["command"])
         if report["verdict"] == "pass":
             state["verdict"] = "pass"
             verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"
@@ -415,9 +442,14 @@ def cmd_verdict(args):
     if state.get("planErrors"):
         extra["planErrors"] = state["planErrors"]
     render.write_json(batch_dir / STATE_FILE, state)
+    sub = []
+    items = follow_ups_of(state, phase) if verdict == "COMMIT" else []
+    if items:
+        path, failure = note_followup(repo_root_of(batch_dir), batch_dir.name, items)
+        sub = [failure or f"noted for follow-up: {path}"]
     print(render.dump_json({
         "status": "OK", "verdict": verdict, **extra,
-        "statusLines": [cfq_text.status_entry("Tester", icon, detail)],
+        "statusLines": [cfq_text.status_entry("Tester", icon, detail, sub=sub)],
     }))
 
 

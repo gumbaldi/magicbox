@@ -176,6 +176,12 @@ notes with nothing to act on, omitted when nothing stood out; anything actionabl
 `parkedPlanEntries`). `parkedPlanEntries` in the report holds only the worker's own framework
 entries.
 
+`implemented`, `verification`, `deviations`, `observations`, the `reason` of a skipped check,
+`question` and the `title` of an `outOfScope` finding follow **Plain Messages** in
+`<plugin-root>/references/output-format.md`, written in `codeLanguage`. The
+`CLAUDE.md edit left out:` deviation keeps its fixed form, and a `reason` that depends on it keeps
+its fixed start.
+
 `verification` stays the one-line summary string. `checks` holds the detail: every command or live
 check named in the phase's `## Verification` (browser and Playwright checks included) is run and is
 one entry. A missing running environment (dev stack, service, browser) is not a reason to skip:
