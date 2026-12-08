@@ -3,7 +3,27 @@
   branch: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
   base: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
   started: 2026-12-08
-  status: in-progress
+  status: done
+  finished: 2026-12-08
+  phases:
+    - phase: "01-compact-batch-header-and-phase-announcement"
+      status: "green"
+      summary: "short batch header with an optional phase table and a two-line phase announcement, with the model helpers moved to cfq_lib/models.py"
+    - phase: "02-quieter-status-lines-without-cost"
+      status: "green"
+      summary: "removed the Batch and Cost status lines, filtered the quiet finish lines and updated the skill, references and README to match"
+    - phase: "03-clear-closing-banners"
+      status: "green"
+      summary: "closing banner (brief --banner/--continue/--failed, finish `banner` field) replacing the RESULT and HANDOFF blocks, with skill, reference and README text updated"
+    - phase: "04-plain-messages-in-the-users-language"
+      status: "green"
+      summary: "Messages from an implementation session are now written in short plain sentences and shown in the user's language, while stored texts stay in English here."
+    - phase: "05-park-findings-from-red-phases-and-classic-mode"
+      status: "green"
+      summary: "findings of failed phases and of single-session mode are now parked in the planning inbox, by phase record, phase commit and the worker verdict"
+    - phase: "06-batch-follow-up-entry"
+      status: "green"
+      summary: "`note followup` keeps one inbox entry per batch, fed by the tester verdict, the worker verdict and finish, with the user-decided cases documented; version 0.58.0"
 - batchNumber: 76
   batch: 076-2026-12-06-tester-plan-errors-and-verification-rules
   branch: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
