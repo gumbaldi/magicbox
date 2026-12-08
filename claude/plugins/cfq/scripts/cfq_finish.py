@@ -199,10 +199,6 @@ def report_line(html_report, repo_root, batch_name):
     return cfq_text.status_entry("Report", "done", host_paths.portal_batch_url(repo_root, batch_name))
 
 
-def lock_line(lock):
-    return cfq_text.status_entry("Lock", "done", lock)
-
-
 STEP_LABEL = {
     "lang": "Language", "maintenance": "Maintenance", "security": "Security Diff",
     "changelog": "Changelog", "branch": "Branch", "telemetry": "Telemetry", "skipped": "Skipped",
@@ -236,6 +232,16 @@ def attach_errors(status_lines, errs):
             [cfq_text.status_line(line["icon"], line["label"], line["detail"])]
             + [cfq_text.sub_line(s) for s in line["sub"]]
         )
+
+
+def noteworthy(line):
+    """Whether a line is printed: `Maintenance`, `Telemetry` and `Skipped` stay silent in the quiet
+    case. A warning, a failure or an attached error always shows."""
+    if line["sub"] or line["icon"] in ("warn", "fail"):
+        return True
+    if line["label"] == "Skipped":
+        return line["icon"] == "done"
+    return line["label"] not in ("Maintenance", "Telemetry")
 
 
 # ---- inbox entries for skipped phases (batch 051 phase 07) ---------------------------------
@@ -484,7 +490,6 @@ def cmd_finish(args):
             skipped_line(len(skipped_slugs), skipped_written, skipped_failed),
             telemetry_line(telemetry, tel_proc.returncode == 0, sync_repo),
             report_line(html_report, str(repo_root), batch_dir.name),
-            lock_line("released"),
         ]
         attach_errors(status_lines, errs)
 
@@ -496,7 +501,7 @@ def cmd_finish(args):
                 "name": "" if not branch or branch == "HEAD" else branch, "base": batch_base_name,
                 "push": push,
             },
-            "statusLines": [line for line in status_lines if line is not None],
+            "statusLines": [line for line in status_lines if line is not None and noteworthy(line)],
         }))
     finally:
         subprocess.run(

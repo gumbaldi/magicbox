@@ -100,8 +100,8 @@ orchestrator loop.
 
 - `STOP` → print `POSTCHECKS` (this closes `IMPLEMENTATION`), sync telemetry and release the lock
   (`bin/cfq telemetry sync "<repo-root>"`, `bin/cfq lock release "<repo-root>" --batch "<batch>"`),
-  printing `Telemetry`/`Lock`, then end — the follow-up session acquires the lock fresh, a
-  half-finished batch must not stay locked. Print the `HANDOFF · implement-for-queue` short format
+  printing `Telemetry`/`Lock` only when that command failed, then end — the follow-up session
+  acquires the lock fresh, a half-finished batch must not stay locked. Print the `HANDOFF · implement-for-queue` short format
   from **Closing Reports**.
 - `OK` → next phase, same batch.
 - `WARN` → do not end, do not advance silently — read

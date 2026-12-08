@@ -517,7 +517,8 @@ class FinishTest(CfqTestCase):
 
     def test_status_lines_shape_and_labels(self):
         home = self._repos_dir / "home-statuslines"
-        home.mkdir()
+        (home / ".claude/cfq").mkdir(parents=True)
+        (home / ".claude/cfq/settings.json").write_text(json.dumps({"maintenanceEvery": 0}))
         repo = self._new_repo("repo-statuslines")
         batch = self._new_batch(repo, "2026-01-01-statuslines")
         self.run_cfq("lock", "acquire", str(repo), "2026-01-01-statuslines", home=home, check=True)
@@ -530,15 +531,46 @@ class FinishTest(CfqTestCase):
         # No `origin` remote and no `package.json` on this fixture -> cfq_security.py's `counts`
         # comes back `{}` on both sides of the diff, so `Security Diff` is the one line correctly
         # omitted here (no planning snapshot, nothing to compare) -- see security_diff_line.
-        self.assertEqual(
-            labels, [
-                "Language", "Maintenance", "Changelog", "Branch", "Skipped", "Telemetry", "Report", "Lock",
-            ],
-            msg=f"labels = {labels}",
+        self.assertEqual(labels, ["Language", "Changelog", "Branch", "Report"], msg=f"labels = {labels}")
+        # The quiet lines are gone from the terminal only, never from the result.
+        self.assertEqual((out["maintenance"], out["telemetry"], out["lock"]), ("OFF", "", "released"))
+
+    def test_due_maintenance_keeps_its_line(self):
+        home = self._repos_dir / "home-maintdue"
+        home.mkdir()
+        repo = self._new_repo("repo-maintdue")
+        batch = self._new_batch(repo, "2026-01-01-maintdue")
+        self.run_cfq("lock", "acquire", str(repo), "2026-01-01-maintdue", home=home, check=True)
+        out = self.json_out(
+            self.run_cfq("finish", str(repo), str(batch), "v0.1-maintdue", home=home, check=True)
         )
-        lock = next(e for e in out["statusLines"] if e["label"] == "Lock")
-        self.assertEqual(lock["icon"], "done", msg=f"lock = {lock}")
-        self.assertEqual(lock["detail"], "released", msg=f"lock = {lock}")
+        self.assertTrue(out["maintenance"].startswith("DUE "), out["maintenance"])
+        line = next(e for e in out["statusLines"] if e["label"] == "Maintenance")
+        self.assertEqual(line["icon"], "warn", line)
+
+    def test_failing_telemetry_sync_keeps_its_line_with_the_error(self):
+        home = self._repos_dir / "home-telfail"
+        (home / ".claude/cfq").mkdir(parents=True)
+        target = self._repos_dir / "tel-broken"
+        (target / ".git").mkdir(parents=True)
+        (home / ".claude/cfq/settings.json").write_text(
+            json.dumps({"changelogFile": "", "telemetrySyncRepo": str(target)})
+        )
+        repo = self._new_repo("repo-telfail")
+        # A directory where the sync appends its records makes the sync itself fail.
+        (target / f"{repo.name}.jsonl").mkdir()
+        name = "2026-01-01-telfail"
+        batch = self._new_batch(repo, name)
+        (repo / ".claude/cfq/telemetry.jsonl").write_text("{}\n")
+        self.run_cfq("lock", "acquire", str(repo), name, home=home, check=True)
+
+        out = self.json_out(
+            self.run_cfq("finish", str(repo), str(batch), "cfq/telfail", home=home, check=True)
+        )
+        line = next(e for e in out["statusLines"] if e["label"] == "Telemetry")
+        self.assertEqual(line["icon"], "warn", line)
+        self.assertTrue(any(s.startswith("telemetry:") for s in line["sub"]), line)
+        self.assertIn("jsonl", out["telemetry"])
 
     def test_errors_attach_as_sub_lines_not_new_entries(self):
         home = self._repos_dir / "home-erroraslsub"
@@ -566,9 +598,7 @@ class FinishTest(CfqTestCase):
         self.assert_status_lines_shape(out["statusLines"])
         labels = [e["label"] for e in out["statusLines"]]
         self.assertEqual(
-            labels, [
-                "Language", "Maintenance", "Changelog", "Branch", "Skipped", "Telemetry", "Report", "Lock",
-            ],
+            labels, ["Language", "Maintenance", "Changelog", "Branch", "Report"],
             msg=f"a changelog error must not add a new statusLines entry: {labels}",
         )
         changelog_line = next(e for e in out["statusLines"] if e["label"] == "Changelog")
@@ -664,7 +694,7 @@ class FinishTest(CfqTestCase):
         text = self._inbox(repo)[0].read_text()
         self.assertIn("none given", text.split("## Origin", 1)[1])
 
-    def test_no_skipped_phase_gets_a_none_line_and_no_entry(self):
+    def test_no_skipped_phase_gets_no_line_and_no_entry(self):
         home = self._repos_dir / "home-noskip"
         home.mkdir()
         repo = self._new_repo("repo-noskip")
@@ -673,8 +703,7 @@ class FinishTest(CfqTestCase):
         out = self.json_out(
             self.run_cfq("finish", str(repo), str(batch), "v0.1-noskip", home=home, check=True)
         )
-        line = next(e for e in out["statusLines"] if e["label"] == "Skipped")
-        self.assertEqual((line["icon"], line["detail"]), ("skip", "none"), line)
+        self.assertNotIn("Skipped", [e["label"] for e in out["statusLines"]])
         self.assertEqual(self._inbox(repo), [])
 
     def test_skipped_inbox_failure_still_completes_with_a_warning(self):
@@ -847,11 +876,7 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assertEqual(out["branch"]["push"], {"state": "pushed", "ahead": 0, "behind": 0})
         line = next(e for e in out["statusLines"] if e["label"] == "Branch")
         self.assertEqual((line["icon"], line["detail"]), ("done", "cfq/push · pushed"))
-        telemetry = next(e for e in out["statusLines"] if e["label"] == "Telemetry")
-        self.assertEqual(
-            (telemetry["icon"], telemetry["detail"]),
-            ("skip", "sync off · telemetrySyncRepo is empty"),
-        )
+        self.assertNotIn("Telemetry", [e["label"] for e in out["statusLines"]])
 
     def test_finish_without_a_remote_says_not_pushed(self):
         home = self._repos_dir / "home-nopush"
@@ -885,11 +910,7 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         out = self.json_out(
             self.run_cfq("finish", str(repo), str(batch), "cfq/sync", home=home, check=True)
         )
-        telemetry = next(e for e in out["statusLines"] if e["label"] == "Telemetry")
-        self.assertEqual(
-            (telemetry["icon"], telemetry["detail"]),
-            ("done", f"nothing to sync · target {target}"),
-        )
+        self.assertNotIn("Telemetry", [e["label"] for e in out["statusLines"]])
 
     # ---- the language checks compare against the batch's own base branch --------------------
 

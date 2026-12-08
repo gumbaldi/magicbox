@@ -176,35 +176,6 @@ def start_gate_line(start_gate, chosen):
     return text.status_entry("Start Gate", "done", f"skipped · {start_gate['reason']} · {chosen}")
 
 
-def batch_line(*, select_batch, inprogress_name, selectable, chosen, cand, resume_only, orchestrator_mode):
-    """The four `Batch` phrasings `references/ifq-batch-start.md` used to spell out by hand --
-    the distinguishing condition (`--select` given, in-progress set, `selectable` length) already
-    lives right here, so the branch and the wording move together."""
-    flagged = cand["priority"] == "high"
-    divergent = cand.get("consistency") == "divergent"
-    prefix = "high · " if flagged else ""
-    suffix = " ⚠️ divergent" if divergent else ""
-    mode = "orchestrator" if orchestrator_mode else "classic"
-    n_open = cand["open"]
-    n_skipped = cand.get("skipped", 0)
-    if select_batch and chosen == select_batch:
-        detail = f"{prefix}{cand['name']} · selected by argument · {n_open} phases · mode={mode}{suffix}"
-    elif inprogress_name and chosen == inprogress_name:
-        done_n = len(resume_only.get("phasesDone") or [])
-        open_n = len(resume_only.get("phasesOpen") or [])
-        detail = (
-            f"{prefix}resumed {cand['name']} · {done_n}/{done_n + open_n} phases done · "
-            f"mode={mode}{suffix}"
-        )
-    elif len(selectable) == 1:
-        detail = f"{prefix}{cand['name']} · only open batch · {n_open} phases · mode={mode}{suffix}"
-    else:
-        detail = f"{prefix}{cand['name']} · next in order · {n_open} phases · mode={mode}{suffix}"
-    if n_skipped:
-        detail += f" · {n_skipped} skipped"
-    return text.status_entry("Batch", "done", detail)
-
-
 def commit_hook_line(repo_root, command):
     """The `Commit Hook` entry, or `None` when no `phaseCommitCommand` is set. Never blocks."""
     state = hook_trust.status(repo_root, command)
@@ -404,11 +375,6 @@ def cmd_preflight(args):
         text.plugin_boundaries_line(policy["implBlockedPlugins"]),
         *([tools_line] if tools_line else []),
         *([hook_line] if hook_line else []),
-        batch_line(
-            select_batch=select_batch, inprogress_name=inprogress_name, selectable=selectable,
-            chosen=chosen, cand=cand, resume_only=resume_only,
-            orchestrator_mode=policy["orchestratorMode"],
-        ),
         lint_line(lint_json),
     ]
     if not start_gate["fire"]:

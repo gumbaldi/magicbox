@@ -71,11 +71,8 @@ Run `bin/cfq worker verdict "<batch-dir>" --from-file`, which judges the report 
 the JSON object `<plugin-root>/agents/cfq-phase-worker.md`'s **Report** section defines. The
 result's `report` is the source for the phase summary. `NO_REPORT` → pipe the returned report into
 `bin/cfq worker verdict "<batch-dir>"` on stdin and take the summary from that returned report
-(after a resume, section 4 applies instead). The result also carries `statusLines` — for `green`
-and `red` always the phase's `Cost` line, read from the ledger entry the worker's own closing call
-wrote: either the cost or `⚠️ Cost unavailable`, already composed by the script (never write a
-fallback line yourself); empty for a `question` report. Under `--defer-commit` a `TEST` result
-carries none: the `Cost` line comes from `worker commit` (section 3a).
+(after a resume, section 4 applies instead). The result's `statusLines` are printed as returned;
+the array is often empty.
 
 - `TEST` → follow section **3a. Tester**. Under `--defer-commit`, while the phase is still open, a
   `green` report reaches the verdict only this way: `NO_REPORT`, or `CONTINUE` / `ASK` on a `green`
@@ -112,7 +109,7 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
    model and `effort` as its effort.
 3. When it returns, run `bin/cfq tester verdict "<batch-dir>"`, print its `statusLines` and follow
    its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6), `RETRY` (7) or `ASK` (8).
-4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` (`Commit` and `Cost`) are
+4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` are
    printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
    `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
    `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`. A `COMMIT` whose

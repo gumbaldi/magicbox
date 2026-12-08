@@ -5,12 +5,12 @@
 `bin/cfq finish` moves the batch into `impl/done/`, registers the repo, runs the
 language/maintenance/security/changelog/telemetry sequence, syncs the portal, and releases the lock
 unconditionally (a `trap`, so a mid-sequence failure can never leave the repo locked), and prints
-one JSON object whose `statusLines` array already carries `Language`/`Maintenance`/`Security Diff`/
-`Changelog`/`Branch`/`Telemetry`/`Report`/`Lock` rendered from that same object's fields — print each entry
-as returned, in order; `Security Diff` is entirely absent from the array on an older batch with no
-planning snapshot to diff against, rather than printed empty. `Skipped` (phases skipped and the inbox
-entries written for them, `➖ none` when nothing was skipped) is printed as returned like the rest.
-Any `.errors` entry
+one JSON object whose `statusLines` array already carries `Language`/`Security Diff`/`Changelog`/
+`Branch`/`Report` rendered from that same object's fields — print each entry as returned, in order;
+`Security Diff` is entirely absent from the array on an older batch with no planning snapshot to diff
+against, rather than printed empty. `Maintenance`, `Telemetry` and `Skipped` (phases skipped and the
+inbox entries written for them) are in the array only when there is something to know: maintenance
+due, a failed step, skipped phases. `Lock` is never in it. Any `.errors` entry
 (`"<step>: <message>"`) already arrives attached as a `sub` line under its matching entry above —
 the sequence still completed, no separate error line to compose.
 

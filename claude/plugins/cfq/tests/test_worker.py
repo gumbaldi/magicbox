@@ -571,7 +571,7 @@ class WorkerVerdictTest(CfqTestCase):
         }]}))
         return str(d)
 
-    def test_green_and_red_carry_the_cost_line(self):
+    def test_green_and_red_carry_no_status_line(self):
         d = self._batch_with_telemetry()
         for report, verdict in (
             ({"phase": "02-x", "status": "green"}, "CONTINUE"),
@@ -580,34 +580,16 @@ class WorkerVerdictTest(CfqTestCase):
         ):
             body = json.loads(self._verdict(report, batch_dir=d).stdout)
             self.assertEqual(body["verdict"], verdict)
-            self.assert_status_lines_shape(body["statusLines"])
-            self.assertEqual([e["label"] for e in body["statusLines"]], ["Cost"])
+            self.assertEqual(body["statusLines"], [])
 
-    def test_green_without_usable_telemetry_carries_unavailable_cost(self):
-        d = self._repos_dir / "zero-batch"
-        d.mkdir(parents=True, exist_ok=True)
-        zero = {"turns": 0, "output": 0, "billable_in": 0, "cache_read": 0, "models": []}
-        (d / "report.json").write_text(json.dumps({"batch": "x", "phases": [{
-            "phase": "02-x", "status": "green",
-            "telemetry": {"schema": 3, "kind": "phase", "layers": {
-                n: dict(zero) for n in ("main", "main_explore", "worker", "worker_explore")}},
-        }]}))
-        body = json.loads(self._verdict({"phase": "02-x", "status": "green"}, batch_dir=str(d)).stdout)
-        self.assert_status_lines_shape(body["statusLines"])
-        self.assertEqual(len(body["statusLines"]), 1)
-        self.assertEqual(body["statusLines"][0]["icon"], "warn")
-        self.assertEqual(body["statusLines"][0]["detail"], "unavailable · no usable telemetry for this phase")
-
-    def test_question_has_no_status_lines_missing_batch_warns(self):
+    def test_question_and_missing_batch_have_no_status_lines(self):
         d = self._batch_with_telemetry()
         body = json.loads(self._verdict({"phase": "02-x", "status": "question", "question": "?"}, batch_dir=d).stdout)
         self.assertEqual(body["statusLines"], [])
         proc = self._verdict({"phase": "02-x", "status": "green"})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         body = json.loads(proc.stdout)
-        self.assertEqual(len(body["statusLines"]), 1)
-        self.assertEqual(body["statusLines"][0]["label"], "Cost")
-        self.assertEqual(body["statusLines"][0]["icon"], "warn")
+        self.assertEqual(body["statusLines"], [])
         self.assertEqual(body["verdict"], "CONTINUE")
 
     # --- outOfScope parking, strictWorkerReport and commit normalization (batch 061 phase 06) ---
@@ -751,8 +733,8 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(body["skippedChecks"], [{
             "check": "browser check", "attempted": "npx playwright test", "reason": "Playwright not started",
         }])
-        self.assertEqual([l["label"] for l in body["statusLines"]], ["Cost", "Check Skipped"])
-        line = body["statusLines"][1]
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Check Skipped"])
+        line = body["statusLines"][0]
         self.assertEqual(line["icon"], "warn")
         self.assertEqual(line["detail"], "browser check")
         self.assertEqual(line["sub"], ["attempted: npx playwright test", "reason: Playwright not started"])
@@ -1138,7 +1120,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(body["status"], "OK")
         self.assertEqual(body["sha"], self._head_sha()[:len(body["sha"])])
         self.assertTrue(body["sha"])
-        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit", "Cost"])
+        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit"])
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(body["triggers"], [])
         self.assertEqual(body["report"]["phase"], "01-a")
@@ -1180,7 +1162,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         body = json.loads(proc.stdout)
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(body["triggers"], [])
-        self.assertEqual([l["label"] for l in body["statusLines"]], ["Commit", "Cost", "Check Skipped"])
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Commit", "Check Skipped"])
 
     # ---- the skipped-check question comes before the commit --------------------------------
 
@@ -1261,7 +1243,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(body["status"], "OK")
         self.assertIs(body["recovered"], True)
         self.assertEqual(body["sha"], first["sha"])
-        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit", "Cost"])
+        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit"])
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(self._head_sha(), head)
         for name in self.HANDOVER_FILES:

@@ -338,9 +338,6 @@ def cmd_commit(args):
     if push.returncode != 0:
         result["pushError"] = _last_stderr_line(push.stderr)
     result["statusLines"] = [commit_status_line(result)]
-    # The second entry, `Cost`, is rendered from the ledger entry just written -- see
-    # `cfq_report.phase_cost_line()`; a warning line without usable telemetry.
-    result["statusLines"].append(cfq_report.phase_cost_line(dir_, phase_id))
     print(render.dump_json(result))
 
 

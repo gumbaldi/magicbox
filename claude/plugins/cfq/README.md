@@ -236,13 +236,13 @@ still on the old layout needs an older plugin version to run the migration first
   `skipped/` hold the phase files of those states as a mirror, while `open` and `error` phases
   stay in the batch directory itself. Only cfq's own scripts write it.
 - `plan/` — the planning-request inbox. `ifq` drops follow-up work here that was out of scope for
-  the phase it was working; `pfq` offers those as topics at the start of its next session. Both
-  `/pfq` and `/ifq` print the inbox overview (`note list --overview` — date and title, one line
-  per entry) at the start of every session, not only when `/pfq` opens the inbox question; `/pfq`
-  additionally shows each entry's first paragraph (`note list --detail`) whenever it is about to
-  plan from the inbox, so the user sees what an entry is actually about, not just its title. `/ifq`
-  only ever reads it, never imports. A finding about cfq itself, rather than about the repo under
-  work, is written with `note plan --framework` instead: it lands in the global framework inbox
+  the phase it was working; `pfq` offers those as topics at the start of its next session.
+  `/pfq` prints the inbox overview (`note list --overview` — date and title, one line per entry)
+  at the start of every session, not only when it opens the inbox question, and additionally shows
+  each entry's first paragraph (`note list --detail`) whenever it is about to plan from the inbox,
+  so the user sees what an entry is actually about, not just its title. `/ifq` shows only the
+  number of inbox entries; it only ever reads the inbox, never imports. A finding about cfq
+  itself, rather than about the repo under work, is written with `note plan --framework` instead: it lands in the global framework inbox
   (`~/.claude/cfq/framework-inbox/`), outside every repo, and only `note import`, run by
   `pfq` inside the `frameworkRepo` setting's repo, moves those entries into that repo's own `plan/`
   — so a framework finding only ever shows up in that repo's own overview, never any other repo's.
@@ -407,7 +407,6 @@ Progress is reported as status lines — one per step, printed as it happens:
 ```
 PRECHECKS
 ✅ Model Gate      checked against orchestratorModels
-✅ Batch           2026-08-13-cfq-plugin · only open batch · 1 phases · mode=orchestrator
 ➖ Failed Attempt  none
 
 IMPLEMENTATION
@@ -415,16 +414,10 @@ PHASE 06 DONE
 ✅ Implemented     <one clause: what was built>
 ✅ Verification    <command, and its result>
 ✅ Commit          cfq/<batch> · pushed
-✅ Cost            70 turns · 12k out · 173k in · 4.6M cached · 9:12
-   └ session 10 turns · 7k out · worker 60 turns · 6k out
-   └ models <model>
-   └ diff 5 files · +212 -40
 ```
 
 `✅` done · `⚠️` warning or unavailable · `❌` failed · `➖` skipped, with the reason in the
-detail column. Every finished phase ends in a `Cost` line taken from the phase's telemetry at
-commit time — "in" is new input including cache writes, "cached" is cache reads, and the report
-portal shows the settled numbers later.
+detail column. Cost numbers are not printed after a phase; the report portal shows them.
 
 ## Reports
 

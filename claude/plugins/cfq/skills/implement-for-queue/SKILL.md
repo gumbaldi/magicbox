@@ -25,7 +25,7 @@ Status lines, not prose — read `${CLAUDE_PLUGIN_ROOT}/references/output-format
 
 | Section | Steps | Contents |
 |---|---|---|
-| PRECHECKS | 1-4 | Preflight, Model Gate, Batch, Start Gate, Lock, Branch, Resume |
+| PRECHECKS | 1-4 | Preflight, Model Gate, Start Gate, Lock, Branch |
 | IMPLEMENTATION | 5 | per phase, in the mode's own file: announcement, result, Commit |
 | POSTCHECKS | 5-7 | Context Check, Telemetry, Lock, Batch Done |
 
@@ -55,7 +55,7 @@ is then ignored), `INJECTION_OFF`, `PREFLIGHT_ERROR`, `INVALID_ARGS` or no objec
 ```
 Classic mode writes the remembered path (`injected` or `fallback`) into every phase object of this
 session as `preflight`.
-`status: "NO_REPO"` → abort, report, end. Otherwise, print `inbox.overview` verbatim right here —
+`status: "NO_REPO"` → abort, report, end. Otherwise, print only `inbox.overview`'s first line (`INBOX  <n> entries`) here —
 always, before Model Gate, the start gate or any lock, read-only, no import, no question, even when
 no batch ends up selectable. This one call already resolved the model gate, plugin boundaries and
 batch selection together — read its fields below, no further calls needed for those three steps.
@@ -73,7 +73,7 @@ ignored. Print `Plugin Boundaries` as returned (the preflight's own line).
 
 **Commit Hook.** Print the `Commit Hook` line as returned when present. It never blocks, and the session never approves the hook itself — approval happens only in the user's own terminal.
 
-**Batch Selection.** `status` already reflects the filtered outcome — `NO_BATCH` → report "No open plans for this repo in the queue.", end. `status` is `OK` → print `Batch`, the preflight's own `statusLines` entry exactly as returned. Any other `status` → read `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-start.md`'s **Batch Selection Rules**, which words every such outcome.
+**Batch Selection.** `status` already reflects the filtered outcome — `NO_BATCH` → report "No open plans for this repo in the queue.", end. `status` is `OK` → no `Batch` line. Any other `status` → read `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-start.md`'s **Batch Selection Rules**, which words every such outcome.
 
 ## Step 4 — Batch Briefing and Start
 
@@ -160,8 +160,8 @@ Acquire the repo lock (`bin/cfq lock acquire "<repo-root>" "<batch>"`).
 ### Lock Acquisition
 
 Exit ≠ 0 (`LOCKED`) → **end immediately**, touch nothing, name holder/batch/time, note the
-30-minute stale takeover; `TAKEOVER` → proceed, `Lock` carries that warning; else `Lock` is just
-acquired.
+30-minute stale takeover; `TAKEOVER` → proceed, `Lock` carries that warning. Print `Lock` only on
+these two.
 
 ### Branch
 
@@ -182,8 +182,7 @@ deterministic — no summarization, only facts read from disk, `report.json`, an
 
 `resume` (same preflight result) already carries done/open phases, last commit, deviations,
 red-phase history, `.batch-context.md`'s path — no new `bin/cfq resume` call; if
-`resume.batchContext.exists`, `Read` it now. Print `Resume` — phases done/open, `.batch-context.md`
-present or not.
+`resume.batchContext.exists`, `Read` it now. Print nothing.
 
 ## Step 5 — Mode Switch
 

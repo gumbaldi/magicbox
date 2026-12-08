@@ -33,7 +33,7 @@ without the flag removes an earlier handover.
 `verdict --from-file` reads that stored report instead of stdin (`NO_REPORT` when there is none),
 adds it to the result as `report` and removes the file; a verdict that fails keeps the file. While
 `.worker-commit.json` exists, a verdict that would be `CONTINUE` or `ASK` is `TEST` instead, with
-`statusLines: []` (no cost is recorded yet), and the stored report stays.
+`statusLines: []`, and the stored report stays.
 
 `commit` commits the handed-over phase through `bin/cfq phase commit`. It fails `NO_HANDOVER`
 without a green report and its matching handover, and `TREE_CHANGED` when the index no longer
@@ -71,11 +71,8 @@ without `checks` is accepted. The
 `green` result carries `parkedPlanEntries` (the paths parked here, `[]` when none) and `commit`
 (the sha string or `null`).
 
-Every result also carries `statusLines`: for `green` and `red` the phase's `Cost` entry rendered
-from its ledger entry in `<batch-dir>/report.json` (`cfq_report.phase_cost_line()`), a list of
-one -- the `⚠️ Cost` warning entry when there is no usable telemetry or the report names no phase;
-for `question` always `[]`. The orchestrator prints those lines verbatim, so the cost summary costs no call of
-its own.
+A `green`, `red` or `question` result also carries `statusLines`, which the orchestrator prints
+verbatim: the `Check Skipped` lines of a green report, else `[]`.
 """
 
 import argparse
@@ -87,7 +84,6 @@ import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import cfq_report  # noqa: E402
 from cfq_brief import parse_phase_body, phase_num, phase_total, render_phase  # noqa: E402
 from cfq_lib import errors, phase_state, render, text  # noqa: E402
 from cfq_lib.models import allowed_models, default_model, resolve_model  # noqa: E402
@@ -524,14 +520,10 @@ def decide(report, batch_dir):
     strict = validate_report(report, batch_dir)
     status = report["status"]
 
-    status_lines = []
-    if status in ("green", "red"):
-        status_lines = [cfq_report.phase_cost_line(batch_dir, report.get("phase"))]
-
     if status == "red":
         return {
             "status": "OK", "verdict": "STOP", "triggers": ["red"], "question": None,
-            "statusLines": status_lines,
+            "statusLines": [],
         }
 
     if status == "escalate":
@@ -563,7 +555,7 @@ def decide(report, batch_dir):
     verdict = "ASK" if triggers else "CONTINUE"
     return {
         "status": "OK", "verdict": verdict, "triggers": triggers, "question": None,
-        "statusLines": status_lines + skipped_check_lines(skipped), "parkedPlanEntries": parked, "commit": commit,
+        "statusLines": skipped_check_lines(skipped), "parkedPlanEntries": parked, "commit": commit,
         "skippedChecks": skipped,
     }
 
@@ -603,7 +595,6 @@ def recovered_commit(batch_dir, slug):
         "statusLines": [
             text.status_entry("Commit", "done" if pushed else "warn",
                               f"{branch} · {'pushed' if pushed else 'not pushed'} · recovered"),
-            cfq_report.phase_cost_line(str(batch_dir), slug),
         ],
     }
 

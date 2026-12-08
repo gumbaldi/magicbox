@@ -331,24 +331,7 @@ class TestPhase(CfqTestCase):
         msg = self._message_file(batch)
         return self.run_cfq("phase", "commit", str(batch), str(pf), str(msg), cwd=repo, env=env)
 
-    def test_commit_without_transcript_carries_the_commit_and_warning_lines(self):
-        repo, batch = self._git_batch("nocost-repo", "042-2026-03-01-nocost")
-        proc = self._commit_phase_01(repo, batch)
-        body = self.json_out(proc)
-        self.assertEqual(body["status"], "OK")
-        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit", "Cost"])
-
-    def test_commit_without_telemetry_carries_unavailable_cost(self):
-        repo, batch = self._git_batch("unavail-repo", "042-2026-03-01-unavail")
-        body = self.json_out(self._commit_phase_01(repo, batch))
-        self.assertEqual(body["status"], "OK")
-        self.assert_status_lines_shape(body["statusLines"])
-        cost = body["statusLines"][1]
-        self.assertEqual(cost["label"], "Cost")
-        self.assertEqual(cost["icon"], "warn")
-        self.assertEqual(cost["detail"], "unavailable · no usable telemetry for this phase")
-
-    def test_commit_with_transcript_appends_the_cost_line(self):
+    def test_commit_with_transcript_prints_the_commit_line_alone(self):
         repo, batch = self._git_batch("cost-repo", "042-2026-03-01-cost")
         slug = re.sub(r"[^A-Za-z0-9]", "-", str(repo))
         tdir = self.home / ".claude" / "projects" / slug
@@ -371,10 +354,9 @@ class TestPhase(CfqTestCase):
         # result is the last line.
         body = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assert_status_lines_shape(body["statusLines"])
-        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit", "Cost"])
-        self.assertIn("3 turns", body["statusLines"][1]["detail"])
+        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit"])
 
-    def test_failure_results_never_carry_a_cost_line(self):
+    def test_failure_results_carry_the_commit_line_alone(self):
         repo, batch = self._git_batch("nostage-repo", "042-2026-03-01-nostage")
         self._write_phase_md(batch, "01-a")
         self._write_report(batch, [])
