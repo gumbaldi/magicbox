@@ -90,11 +90,14 @@ When `plan/done/` already holds a file of the same name, the entry is archived a
 
 ## Parking Out-of-Scope Work
 
-Work found beyond this phase's scope is always parked, never asked about: write a `plan/` entry via
-`note plan "<repo-root>" "<slug>" - <<'EOF' … EOF` (`--framework` for a cfq-itself finding, rule in
-this file's **Plan Entry** section above), noting a decision is still open, and name it in the
-phase summary — both modes, no `AskUserQuestion`, no second attempt. While the session holds the
-repo lock, `note plan`/`note todo` record the entry in the running batch's `report.json` on their
+Work found beyond this phase's scope is always parked, never asked about, with a note that a
+decision is still open — both modes, no `AskUserQuestion`, no second attempt. During a phase a
+repository finding goes into the phase object's or report's `outOfScope` (`{"title", "body"}`), never
+into a direct `note plan` call: the closing call writes the `plan/` entry. A cfq-itself finding (rule
+in this file's **Plan Entry** section above) is written with
+`note plan --framework "<repo-root>" "<slug>" - <<'EOF' … EOF`, and work found outside a phase with
+the same call without `--framework`. Name every entry in the phase summary. While the session holds
+the repo lock, `note plan`/`note todo` record the entry in the running batch's `report.json` on their
 own; pass `--batch <batch-name>` only once the lock is released.
 
 ## Follow-Up (`todo/<YYYY-MM-DD>-<slug>.md`)

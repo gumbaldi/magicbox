@@ -276,6 +276,57 @@ class TestPhase(CfqTestCase):
         self.assertEqual(before, after, "report.json must be byte-identical after a failed move")
         self.assertTrue((batch / "09-slug.md").is_file(), "the .md file must stay in place")
 
+    # ---- outOfScope parking by `record` and `commit` ------------------------------------------
+
+    FINDING = {"title": "Stale lock helper", "body": "## Finding\n\nThe helper is stale."}
+
+    def _plan_files(self, repo):
+        return sorted((repo / ".claude" / "cfq" / "plan").glob("*.md"))
+
+    def _finding_batch(self, name, status):
+        repo, batch = self._git_batch(name, "001-2026-01-01-x", with_remote=False)
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        pf = self._phase_file(batch, {
+            "phase": "01-a", "status": status, "deviations": [], "outOfScope": [self.FINDING],
+        })
+        return repo, batch, pf
+
+    def test_commit_parks_out_of_scope_findings(self):
+        repo, batch, pf = self._finding_batch("park-commit", "green")
+        self._stage_change(repo)
+        proc = self.run_cfq("phase", "commit", str(batch), str(pf), str(self._message_file(batch)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = self.json_out(proc)
+        files = self._plan_files(repo)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(body["parkedPlanEntries"], [str(files[0])])
+        self.assertIn("Batch `001-2026-01-01-x`, phase `01-a`.", files[0].read_text())
+        self.assertEqual([e["label"] for e in body["statusLines"]], ["Commit"])
+
+    def test_record_red_parks_out_of_scope_findings(self):
+        repo, batch, pf = self._finding_batch("park-record", "red")
+        proc = self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        files = self._plan_files(repo)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(proc.stdout.strip(), str(batch / "01-a.md"))
+        self.assertIn(f"parked: {files[0]}", proc.stderr.splitlines())
+
+    def test_strict_off_neither_record_nor_commit_parks(self):
+        repo, batch, pf = self._finding_batch("park-off", "red")
+        self.run_cfq("settings", "set", "--repo", str(repo), "strictWorkerReport", "false", check=True)
+        proc = self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("parked:", proc.stderr)
+
+        pf = self._phase_file(batch, {"phase": "01-a", "status": "green", "outOfScope": [self.FINDING]})
+        self._stage_change(repo)
+        proc = self.run_cfq("phase", "commit", str(batch), str(pf), str(self._message_file(batch)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.json_out(proc)["parkedPlanEntries"], [])
+        self.assertEqual(self._plan_files(repo), [])
+
     def test_commit_green_routine_moves_records_commits_and_pushes(self):
         repo, batch = self._git_batch("commit-repo", "042-2026-03-01-committopic")
         self._write_phase_md(batch, "01-a")

@@ -136,11 +136,12 @@ an empty array is fine only when that comparison came back empty, a glossed-over
 `observations` and any summary in `errors` are written per **Plain Messages** in
 `<plugin-root>/references/output-format.md`, in `codeLanguage`; the raw failure output in `errors`
 stays unfiltered and is never reworded. `observations`
-(optional): zero to three one-clause entries for what a reader should know that is neither a
-deviation nor an error and needs no action — a flaky test, a plan assumption that proved false
-without changing the work. Nothing stood out → leave the field out; never pad it. A finding to act
-on later, such as a pre-existing defect left untouched, is not an observation: it goes into
-`outOfScope` (`{"title", "body"}` entries) and `bin/cfq worker verdict` parks it as a plan entry.
+(optional): zero to three one-clause entries for facts with nothing left to do that are neither a
+deviation nor an error — a plan assumption that proved false without changing the work, a step that
+was already in place. Nothing stood out → leave the field out; never pad it. Anything somebody
+should check or fix later, such as a flaky test or a pre-existing defect left untouched, is not an
+observation: it goes into `outOfScope` (`{"title", "body"}` entries), which `phase record`,
+`phase commit` and `worker verdict` park as plan entries.
 `preflight` (optional): `injected` when the session used the preflight object the command loaded,
 `fallback` when it made its own preflight call; the field is absent in orchestrator mode, where the
 worker composes the object and does not know the path. Any other value is refused by `phase record`

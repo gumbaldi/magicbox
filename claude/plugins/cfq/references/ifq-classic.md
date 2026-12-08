@@ -63,7 +63,7 @@ delegate the filtering to the same subagent, a red run never does (full unfilter
 either way), per `<plugin-root>/references/ifq-phase.md`'s **Research and Verification
 Delegation**. A run whose output reports zero tests (`Ran 0 tests`, `collected 0 items`, `no tests ran`, `# pass 0`) is red, never green. A phase touching `docs/<codeLanguage>/…` → write the counterparts in every
 `docLanguages` entry before it goes green, per `<plugin-root>/references/doc-style.md` or
-`<repo>/docs/STYLE.md` if present. Work found beyond this phase's scope is always parked — read `<plugin-root>/references/queue-entries.md`'s **Parking Out-of-Scope Work**.
+`<repo>/docs/STYLE.md` if present. Work found beyond this phase's scope is always parked: it goes into the phase object's `outOfScope` — read `<plugin-root>/references/queue-entries.md`'s **Parking Out-of-Scope Work**. The entries' paths are known only after the closing call, so name them after it: `parkedPlanEntries` of `phase commit`, the `parked:` lines of `phase record`.
 
 Write the phase object (`phase`, `status`, `deviations`, on red `errors`) to a temp file — read `<plugin-root>/references/ifq-phase.md`'s **Phase Object Fields**.
 

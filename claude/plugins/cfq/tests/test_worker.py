@@ -633,7 +633,7 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(len(self._plan_files(repo)), 1)
         body = json.loads(second.stdout)
-        self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual(body["parkedPlanEntries"], [str(f) for f in self._plan_files(repo)])
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(json.loads(first.stdout)["verdict"], "CONTINUE")
 
@@ -656,6 +656,27 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(len(names), 2, names)
         self.assertTrue(any(n.endswith("-stale-lock-helper-2.md") for n in names), names)
 
+    def test_red_report_parks_its_findings(self):
+        repo, batch = self._repo_batch()
+        proc = self._verdict({"phase": "02-x", "status": "red", "errors": ["boom"],
+                              "outOfScope": self._oos("Stale lock helper")}, batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "STOP")
+        files = self._plan_files(repo)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(body["parkedPlanEntries"], [str(files[0])])
+
+    def test_red_report_with_malformed_out_of_scope_still_stops(self):
+        repo, batch = self._repo_batch()
+        proc = self._verdict({"phase": "02-x", "status": "red", "outOfScope": "not a list"},
+                             batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "STOP")
+        self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual(self._plan_files(repo), [])
+
     def test_duplicate_finding_closed_entry_parks_nothing(self):
         repo, batch = self._repo_batch()
         report = {"phase": "02-x", "status": "green", "outOfScope": self._oos("Stale lock helper")}
@@ -668,7 +689,7 @@ class WorkerVerdictTest(CfqTestCase):
         proc = self._verdict(report, batch_dir=batch)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self._plan_files(repo), [])
-        self.assertEqual(json.loads(proc.stdout)["parkedPlanEntries"], [])
+        self.assertEqual(json.loads(proc.stdout)["parkedPlanEntries"], [str(closed)])
 
     def test_strict_off_parks_nothing(self):
         repo, batch = self._repo_batch()
