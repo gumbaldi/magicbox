@@ -72,7 +72,8 @@ the JSON object `<plugin-root>/agents/cfq-phase-worker.md`'s **Report** section 
 result's `report` is the source for the phase summary. `NO_REPORT` → pipe the returned report into
 `bin/cfq worker verdict "<batch-dir>"` on stdin and take the summary from that returned report
 (after a resume, section 4 applies instead). The result's `statusLines` are printed as returned;
-the array is often empty.
+the array is often empty. The text of a `Check Skipped` line and every question put to the user
+follow **Plain Messages** in `<plugin-root>/references/output-format.md`.
 
 - `TEST` → follow section **3a. Tester**. Under `--defer-commit`, while the phase is still open, a
   `green` report reaches the verdict only this way: `NO_REPORT`, or `CONTINUE` / `ASK` on a `green`
@@ -80,7 +81,8 @@ the array is often empty.
   (section 4) to store it with `--message-file`.
 - `CONTINUE` → render the phase summary (step 5 below), then back to step 1 for the next phase.
 - `ASK` → resolve what can be resolved from `.batch-context.md`, the phase file and settings;
-  relay only what genuinely can't be resolved as one `AskUserQuestion`. This covers both the
+  relay only what genuinely can't be resolved as one `AskUserQuestion`, worded per **Plain
+  Messages**. This covers both the
   self-reported `triggers` (`omitted`/`dependency`) and a `status: "question"` report — `verdict`
   already tells them apart, the orchestrator doesn't re-classify. A planned check the worker
   reported as `skipped` is no trigger and no question: the verdict lists it in `skippedChecks` and
@@ -103,7 +105,8 @@ the array is often empty.
 ## 3a. Tester
 
 Runs on a `TEST` verdict: the phase is staged and not committed. Keep that result's
-`parkedPlanEntries`; section 5 lists those of every `TEST` result of the phase.
+`parkedPlanEntries`; section 5 lists those of every `TEST` result of the phase. Tester findings shown
+to the user follow **Plain Messages** in `<plugin-root>/references/output-format.md`.
 
 1. Run `bin/cfq tester brief "<batch-dir>"`. On `TESTER_OFF`, continue at step 4 directly.
 2. Spawn one `cfq:cfq-phase-tester` sub-agent with the call's `prompt` as its prompt, `model` as its
@@ -132,8 +135,8 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
    warning line (`unavailable twice · committing unchecked`); it is committed like any other
    `COMMIT`, with no question.
 8. `ASK` → the tester failed again after the decision round. Relay the `findings` as one
-   `AskUserQuestion` per section 3's `ASK` rules, framed with the findings and the question whether
-   to accept the phase, send it back or stop the batch.
+   `AskUserQuestion` per section 3's `ASK` rules, framed with the findings (per **Plain Messages**)
+   and the question whether to accept the phase, send it back or stop the batch.
 
 ## 4. Resuming after an answer
 
@@ -184,7 +187,9 @@ Other triggers of the report get their question from section 3 afterwards; skipp
 Render the worker's report as `<plugin-root>/references/ifq-phase.md`'s existing **Phase Summary**
 block (`implemented`/`verification`/`deviations`/`observations` map onto
 `Implemented`/`Verification`/`Deviation`/`Observation` directly), adding one line per path in `parkedPlanEntries` — the verdict's (the worker's `outOfScope` findings it parked) and the worker's own framework entries, and one `Deviation` line per entry of the `tester verdict` result's `planErrors`, written `plan error: <item> — <proof>` — then print the verdict's `statusLines` entries
-below the block, each `text` exactly as returned.
+below the block, each `text` exactly as returned. The block's lines, the `plan error:` lines and the
+text of a `Check Skipped` line follow **Plain Messages** in
+`<plugin-root>/references/output-format.md`.
 
 The banner comes after those status lines (the verdict's or `worker commit`'s), because it reads
 `status.json`, and is the only "done" statement: `bin/cfq brief "<batch-dir>" --banner --continue`

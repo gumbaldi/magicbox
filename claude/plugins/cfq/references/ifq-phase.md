@@ -106,10 +106,12 @@ Printed after implementation, before the closing `bin/cfq phase commit` (green) 
 ```
 
 `Implemented` and `Verification` are the model's own prose — no script can know what actually
-happened. `Deviation` repeats, verbatim, whatever goes into that phase's `report.json`
-`deviations` entry: one source, two renderings, never worded differently for the two audiences. No
-deviations → the `Deviation` line is omitted entirely, not printed empty. `Observation` repeats the
-phase object's `observations` verbatim and is omitted entirely when the list is empty.
+happened. Every line of the block follows **Plain Messages** in
+`<plugin-root>/references/output-format.md`. `Deviation` has the same content as that phase's
+`report.json` `deviations` entry, rendered per **Plain Messages**: one source, two renderings. No
+deviations → the `Deviation` line is omitted entirely, not printed empty. `Observation` has the same
+content as the phase object's `observations`, rendered the same way, and is omitted entirely when
+the list is empty.
 
 `Check Skipped` is printed once per planned check that was not run, only when there is one. In
 orchestrator mode its lines come from the verdict's `statusLines`; in classic mode the session
@@ -130,7 +132,10 @@ that ends up in the `report.json` entry and the commit's `CFQ-Phase` trailer ali
 what the plan said, what was built, and why; the file-scope comparison in the **File-Scope
 Deviation** section below runs before every green phase closes and its result feeds this array —
 an empty array is fine only when that comparison came back empty, a glossed-over deviation is not;
-`errors` carries the actual failure output, trimmed to what identifies it. `observations`
+`errors` carries the actual failure output, trimmed to what identifies it. `deviations`,
+`observations` and any summary in `errors` are written per **Plain Messages** in
+`<plugin-root>/references/output-format.md`, in `codeLanguage`; the raw failure output in `errors`
+stays unfiltered and is never reworded. `observations`
 (optional): zero to three one-clause entries for what a reader should know that is neither a
 deviation nor an error and needs no action — a flaky test, a plan assumption that proved false
 without changing the work. Nothing stood out → leave the field out; never pad it. A finding to act
@@ -161,8 +166,9 @@ already passed to `bin/cfq phase commit` — no new field, no new call. An empty
 only when the comparison actually came back empty; omitting a difference the comparison found is a
 defect, not brevity.
 
-Nothing new is shown: `## Phase Summary`'s existing `⚠️ Deviation` line already repeats the
-`report.json` entry verbatim, one source and two renderings — no second rendering here.
+Nothing new is shown: `## Phase Summary`'s existing `⚠️ Deviation` line already has the same
+content as the `report.json` entry, rendered per **Plain Messages** in
+`<plugin-root>/references/output-format.md` — no second rendering here.
 
 This does not stop the session, does not ask, and does not block the commit. If the deviation
 reveals that the plan itself was wrong rather than merely incomplete, that's scope creep and goes

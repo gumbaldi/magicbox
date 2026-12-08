@@ -45,6 +45,10 @@ warns (`context-overview`, `context-roadmap`) when a part or a roadmap line is m
 section is written **only** when there is real content — an empty section is omitted entirely,
 never filled with a placeholder like "None." or "-".
 
+`## Goal` is printed in the terminal at the start of every implementation session. It is therefore
+written in at most three short sentences, in plain words for a junior system administrator who has
+not read the phase files: no cfq-internal words, no unexplained abbreviations.
+
 ## What does NOT go here
 
 Phase-specific detail stays in that phase's own `NN-slug.md`. `.batch-context.md` is for
