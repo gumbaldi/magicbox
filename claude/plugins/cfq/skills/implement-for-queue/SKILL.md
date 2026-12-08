@@ -196,14 +196,15 @@ The batch has no open phase left (`nextPhase: null`) → print the `POSTCHECKS` 
 `IMPLEMENTATION`). `policy.batchReview` is `off` → print `➖ Review  off`; anything else → read
 `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-review.md` and follow it. Then run
 `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" finish "<repo-root>" "<batch-dir>" "<branch>"` and read
-`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Batch-Done Report Fields**. Hand the batch to
-**Closing Reports** for the closing report.
+`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Batch-Done Report Fields**. End with
+**Closing Reports**.
 
 ## Step 7 — Closing Reports
 
-One format, two lengths, both end the session, both a label/value list under the `Output Format`
-padding rule — `RESULT · implement-for-queue` (full) or `HANDOFF · implement-for-queue` (short).
-**Short format** — `HANDOFF · implement-for-queue` header, three to four lines: phases done, phases
-open, the `USED` value, `/clear` → `/ifq`. No cost breakdown, no merge hint. The batch has no open
-phase left → read `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Closing Report Fields** for
-the full format. The closing report names no push or merge state beyond the `Branch` line.
+A session ends on a banner, copied into the reply as returned and printed last: no summary block
+and no sentence after it.
+
+- Batch finished → the `banner` of `bin/cfq finish`.
+- Session ends with open phases → `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" brief "<batch-dir>" --banner`.
+- Phase did not close (red, `STOP`, failed commit) → add `--failed <NN>`.
+- The session goes on to the next phase → `--banner --continue`.

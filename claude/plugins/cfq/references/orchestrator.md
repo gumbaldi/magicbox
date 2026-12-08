@@ -35,8 +35,8 @@ This one call carries both verdicts, and capacity always wins when both fire:
 - `STOP` (`REASON=capacity`) is about the **orchestrator's own** session, not the worker's — it
   ends the batch right here, without asking: the next worker is not spawned, `POSTCHECKS` runs
   exactly as `<plugin-root>/references/ifq-classic.md`'s **Context Check After Every Phase** describes its
-  `STOP` branch, and the session prints the `HANDOFF · implement-for-queue` short format. The batch resumes in a fresh `/ifq` session with the
-  remaining phases untouched in `impl/`. A call that returns `STOP` never also asks the `WARN`
+  `STOP` branch, and the session ends on `bin/cfq brief "<batch-dir>" --banner`. The batch resumes in a
+  fresh `/ifq` session with the remaining phases untouched in `impl/`. A call that returns `STOP` never also asks the `WARN`
   question below.
 - `WARN` (a rate-limit reason) carries the same three-option question as classic mode's
   `<plugin-root>/references/ifq-phase.md`'s **Phase Announcement** — identical wording, identical
@@ -97,7 +97,8 @@ the array is often empty.
   new worker with the new call's `prompt` and `model`; the handover reaches it through the
   rewritten briefing file. No question — the user chose automatic escalation.
 - `STOP` → the batch ends. `errors` prints unmodified, exactly as `<plugin-root>/references/ifq-classic.md`'s **Implementation** red case does, and those `statusLines`
-  are printed right after `errors`; run `POSTCHECKS`.
+  are printed right after `errors`; run `POSTCHECKS` and end on
+  `bin/cfq brief "<batch-dir>" --banner --failed <NN>`.
 
 ## 3a. Tester
 
@@ -112,8 +113,9 @@ Runs on a `TEST` verdict: the phase is staged and not committed. Keep that resul
 4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` are
    printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
    `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
-   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`. A `COMMIT` whose
-   result carries `planErrors` is committed like any other `COMMIT`, with no question.
+   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`; the phase is still
+   `open`, so only `--failed <NN>` makes the banner report it. A `COMMIT` whose result carries
+   `planErrors` is committed like any other `COMMIT`, with no question.
 5. `FIX` → send the `findings` to the same worker per section 4 (`SendMessage`, a follow-up that
    stores the report again). After its completion, run section 3's `--from-file` verdict call again;
    it returns `TEST` again.
@@ -182,8 +184,13 @@ Other triggers of the report get their question from section 3 afterwards; skipp
 Render the worker's report as `<plugin-root>/references/ifq-phase.md`'s existing **Phase Summary**
 block (`implemented`/`verification`/`deviations`/`observations` map onto
 `Implemented`/`Verification`/`Deviation`/`Observation` directly), adding one line per path in `parkedPlanEntries` — the verdict's (the worker's `outOfScope` findings it parked) and the worker's own framework entries, and one `Deviation` line per entry of the `tester verdict` result's `planErrors`, written `plan error: <item> — <proof>` — then print the verdict's `statusLines` entries
-below the block, each `text` exactly as returned. Batch end — `nextPhase: null` —
-follows `implement-for-queue/SKILL.md`'s **Batch Done** in full.
+below the block, each `text` exactly as returned.
+
+The banner comes after those status lines (the verdict's or `worker commit`'s), because it reads
+`status.json`, and is the only "done" statement: `bin/cfq brief "<batch-dir>" --banner --continue`
+while the session goes on to the next phase (**Closing Reports** in `implement-for-queue/SKILL.md`
+lists the other forms). After the batch's last phase the only banner is the one of `bin/cfq finish`:
+batch end — `nextPhase: null` — follows `implement-for-queue/SKILL.md`'s **Batch Done** in full.
 
 ## 6. Fallback to classic
 

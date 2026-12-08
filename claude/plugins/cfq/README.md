@@ -76,9 +76,27 @@ a full context window genuinely can't continue. Crossing a rate-limit threshold 
 `stopSevenDayPct`) or failing to read context usage at all only produces a `WARN`: the next phase
 is offered with the warning attached, and the user decides whether to continue or hand off.
 
-At the end of a batch the closing report names the batch branch and the branch it was cut from, and states whether the
-branch is pushed, read from `origin/<branch>` as of the last push or fetch of this clone.
-Merging is the user's own step; cfq writes no entry for it. Its cost line shows the planning session (its proof-reader included) apart from the orchestrator, worker, tester and explorer layers, which add up to the total, and lists each distinct deviation once with a count; it carries no skills line.
+Every session ends on a short banner that says whether the batch is complete, the phase is done or
+the phase failed, with one link to the report:
+
+```
+✅ BATCH 150 COMPLETE · 11/11 green
+  Branch   cfq/150-… · from … · pushed
+  Report   file://…
+
+✅ PHASE 08/11 DONE · 3 open
+  Next     /clear → /ifq resume
+  Report   file://…
+
+❌ PHASE 08/11 FAILED · batch stopped
+  Report   file://…
+```
+
+A session that ends before any phase is done says `➖ BATCH 150 PAUSED`, and a session that goes on
+to the next phase prints the first line alone. The `Branch` line names the batch branch, the branch
+it was cut from and its push state, read from `origin/<branch>` as of the last push or fetch of this
+clone. Merging is the user's own step; cfq writes no entry for it. Cost numbers and the full list of
+deviations are in the report.
 
 ```bash
 /ifq                 # ask which batch, then the start gate before touching anything
@@ -290,7 +308,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 |---|---|
 | `batch` | Numbered batch identity: `allocate`/`reconcile` the ledger, `verify`/`recover` a batch's completion state, `ready` to clear `.planning` (it refuses while `.audit` exists). |
 | `branch` | Resolves and creates the per-batch branch (`plan`), checks a candidate name (`check`). |
-| `brief` | Renders a batch or single-phase announcement from the phase files on disk. |
+| `brief` | Renders a batch or single-phase announcement, or the closing banner (`--banner`), from the phase files on disk. |
 | `changelog` | Reads and writes the changelog (`changelogFile`, default `.claude/cfq/changelog.yml`) (`init`, `commit-message`, `commit`, `normalize`, status lookups). |
 | `ctx` | Post-phase context/rate-limit gate — `OK`/`WARN`/`STOP`. |
 | `dash` | Cross-repo dashboard: queues, phases, config. |
@@ -410,10 +428,10 @@ PRECHECKS
 ➖ Failed Attempt  none
 
 IMPLEMENTATION
-PHASE 06 DONE
 ✅ Implemented     <one clause: what was built>
 ✅ Verification    <command, and its result>
 ✅ Commit          cfq/<batch> · pushed
+✅ PHASE 06/08 DONE · 2 open
 ```
 
 `✅` done · `⚠️` warning or unavailable · `❌` failed · `➖` skipped, with the reason in the

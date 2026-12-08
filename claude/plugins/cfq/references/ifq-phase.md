@@ -51,8 +51,8 @@ Then one `AskUserQuestion`, whose question text repeats the phase number and tit
 note, so the question does not depend on the announcement block above it. Three options: **Go** — "proceed, implement this phase now", its
 description naming the budget state so the user sees what they are accepting — and **must not**
 claim the attempt will fail. **Handoff** — "end the session cleanly instead of implementing",
-reusing `<plugin-root>/references/ifq-classic.md`'s **Context Check After Every Phase** `STOP` sequence (telemetry sync, lock release, the `HANDOFF ·
-implement-for-queue` short report). **Cancel** — "release the lock and end the session, nothing
+reusing `<plugin-root>/references/ifq-classic.md`'s **Context Check After Every Phase** `STOP` sequence
+(telemetry sync, lock release, the `bin/cfq brief "<batch-dir>" --banner` output). **Cancel** — "release the lock and end the session, nothing
 touched", runs `bin/cfq lock release "<repo-root>" --batch "<batch>"`, reports "cancelled before implementation,
 nothing touched", and ends; it never leaves the lock held. No option may be phrased as futile —
 every option offered here must actually do what it says. This same warning line is reused verbatim
@@ -98,7 +98,6 @@ Printed after implementation, before the closing `bin/cfq phase commit` (green) 
 (red) call:
 
 ```
-PHASE 02 DONE
 ✅ Implemented     <one clause: what was built>
 ✅ Verification    <command, and its result>
 ⚠️ Check Skipped   <check> — <reason, one line>
@@ -116,6 +115,11 @@ phase object's `observations` verbatim and is omitted entirely when the list is 
 orchestrator mode its lines come from the verdict's `statusLines`; in classic mode the session
 writes the line itself, after one real attempt to run the check. A skipped check never asks and
 never stops the batch.
+
+The block has no "done" header. The closing banner follows it, after the `phase commit` / `phase
+record` call and its `Commit` line (classic mode) or after the verdict's or `worker commit`'s status
+lines (orchestrator mode), because it reads `status.json`. The banner is the only "done" statement;
+its forms are in `implement-for-queue/SKILL.md`'s **Closing Reports**.
 
 ## Phase Object Fields
 

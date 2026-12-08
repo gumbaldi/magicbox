@@ -72,7 +72,8 @@ Green → `git add` the phase's changes (staging stays with the model — the cl
 then close the phase via the following **Commit & Push** step's single call. Red → record it now,
 before anything else: `"<plugin-root>/bin/cfq" phase record "<batch-dir>"
 "<phase-json-file>"` — this appends the ledger entry without moving the plan file, capturing
-telemetry automatically; print `❌ red` with each trimmed error as `   └ ` lines and **stop**, don't
+telemetry automatically; print `❌ red` with each trimmed error as `   └ ` lines, end on the
+`--failed <NN>` banner (**Closing Reports** in `implement-for-queue/SKILL.md`) and **stop**, don't
 move on.
 
 **Stop rule**, before the next phase in the same session: (a) verification red, (b) a
@@ -86,7 +87,12 @@ Automatically, right after **Implementation**'s `git add`, even if more phases f
 collected until batch end or a `/clear`. The branch already exists (**Batch Briefing** created it
 or checked an existing one out) — one call: `"<plugin-root>/bin/cfq" phase commit
 "<batch-dir>" "<phase-json-file>" "<message-file>"` — read
-`<plugin-root>/references/ifq-phase.md`'s **Commit Result Rendering**.
+`<plugin-root>/references/ifq-phase.md`'s **Commit Result Rendering**. A result that leaves the phase
+unclosed ends the session on the `--failed <NN>` banner.
+
+The order is Phase Summary, this call, its `Commit` line, then the banner, which reads `status.json`
+and is the only "done" statement; **Context Check After Every Phase** decides its form. After the
+batch's last phase the only banner is the one of `bin/cfq finish`.
 
 ## Context Check After Every Phase
 
@@ -101,8 +107,9 @@ orchestrator loop.
 - `STOP` → print `POSTCHECKS` (this closes `IMPLEMENTATION`), sync telemetry and release the lock
   (`bin/cfq telemetry sync "<repo-root>"`, `bin/cfq lock release "<repo-root>" --batch "<batch>"`),
   printing `Telemetry`/`Lock` only when that command failed, then end — the follow-up session
-  acquires the lock fresh, a half-finished batch must not stay locked. Print the `HANDOFF · implement-for-queue` short format
-  from **Closing Reports**.
-- `OK` → next phase, same batch.
-- `WARN` → do not end, do not advance silently — read
+  acquires the lock fresh, a half-finished batch must not stay locked. Print last
+  `"<plugin-root>/bin/cfq" brief "<batch-dir>" --banner`; a session the user ends at the stop rule's
+  question prints the same.
+- `OK` → print the same call with `--banner --continue`, then next phase, same batch.
+- `WARN` → print the `--banner --continue` line; do not end, do not advance silently — read
   `<plugin-root>/references/ifq-phase.md`'s **Context Gate Reason Semantics**.

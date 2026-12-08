@@ -3,9 +3,9 @@
 """Runs the batch-done sequence (move, register, language check, maintenance check, security
 diff, changelog, telemetry sync) in a fixed order and prints one JSON object. The lock release is
 guaranteed via a `finally` -- a mid-sequence failure must never leave the repo locked. The
-`statusLines` array also carries a `Branch` line (the batch branch, the branch it was cut from and
-its push state) and the object a `branch` field with those values (`push` is `{state, ahead,
-behind}`, `null` without a branch).
+object carries `banner`, the closing banner (`cfq_brief.render_banner`) naming the batch branch,
+the branch it was cut from, its push state and the report link, and a `branch` field with the
+branch values (`push` is `{state, ahead, behind}`, `null` without a branch).
 
 The language checks compare against the batch's own base branch (the changelog block's `base:`,
 `origin` first, then local), so a batch cut from an unmerged predecessor is checked only for its
@@ -27,8 +27,9 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import cfq_brief  # noqa: E402
 import cfq_changelog  # noqa: E402
-from cfq_lib import host_paths, paths, phase_state, portal_hook, render, text as cfq_text  # noqa: E402
+from cfq_lib import paths, phase_state, portal_hook, render, text as cfq_text  # noqa: E402
 from cfq_lib.proc import (  # noqa: E402
     capture, cfq_argv, cfq_run, cfq_run_merged, default_branch, git, settings_get,
 )
@@ -156,9 +157,9 @@ def push_suffix(push):
 
 
 def branch_line(branch, base, push=None):
-    """The `Branch` line: the batch's branch, when the changelog records one the branch it was cut
-    from and, when `push` (see `push_state`) is given, the push state. An empty or detached
-    (`HEAD`) branch argument renders `➖ no branch`."""
+    """The `Branch` entry, whose detail the closing banner prints: the batch's branch, when the
+    changelog records one the branch it was cut from and, when `push` (see `push_state`) is given,
+    the push state. An empty or detached (`HEAD`) branch argument renders `➖ no branch`."""
     if not branch or branch == "HEAD":
         return cfq_text.status_entry("Branch", "skip", "no branch")
     detail = f"{branch} · from {base}" if base else branch
@@ -189,14 +190,13 @@ def telemetry_line(telemetry, ok, sync_repo=""):
     return cfq_text.status_entry("Telemetry", "done", f"nothing to sync · target {sync_repo}")
 
 
-def report_line(html_report, repo_root, batch_name):
-    """The `Report` status line -- the portal sync itself already ran as this same `finish` call's
-    own side effect (`cfq_lib/portal_hook.py`, fired unconditionally below), so this only names
-    where it landed: the batch's own route inside the (already-synced) portal, or `➖ off` when
-    `htmlReport` turns the automatic sync off."""
-    if html_report != "true":
-        return cfq_text.status_entry("Report", "skip", "off · bin/cfq portal sync renders on demand")
-    return cfq_text.status_entry("Report", "done", host_paths.portal_batch_url(repo_root, batch_name))
+def closing_banner(batch_dir, branch_detail):
+    """`cfq_brief.render_banner` for the finished batch. `cfq_brief` exits on an unreadable
+    status.json; `finish` never fails on the banner, so that falls back to the bare headline."""
+    try:
+        return cfq_brief.render_banner(batch_dir, branch_detail=branch_detail)
+    except (SystemExit, OSError, ValueError):
+        return f"✅ BATCH {batch_dir.name} COMPLETE"
 
 
 STEP_LABEL = {
@@ -461,7 +461,6 @@ def cmd_finish(args):
         if tel_proc.returncode != 0:
             add_error("telemetry", telemetry)
 
-        html_report = capture(cfq_run("settings", "get", "--repo", str(repo_root), "htmlReport"))
         sync_repo = capture(cfq_run("settings", "get", "--repo", str(repo_root), "telemetrySyncRepo"))
         push = push_state(repo_root, branch) if branch and branch != "HEAD" else None
         if report_path.is_file():
@@ -486,15 +485,15 @@ def cmd_finish(args):
             maintenance_line(maintenance),
             security_diff_line({"planning": planning_json, "now": now_json, "new": new_json}),
             changelog_line(changelog),
-            branch_line(branch, batch_base_name, push),
             skipped_line(len(skipped_slugs), skipped_written, skipped_failed),
             telemetry_line(telemetry, tel_proc.returncode == 0, sync_repo),
-            report_line(html_report, str(repo_root), batch_dir.name),
         ]
         attach_errors(status_lines, errs)
 
         print(render.dump_json({
-            "moved": str(batch_dir), "lang": lang_json, "maintenance": maintenance,
+            "moved": str(batch_dir),
+            "banner": closing_banner(batch_dir, branch_line(branch, batch_base_name, push)["detail"]),
+            "lang": lang_json, "maintenance": maintenance,
             "security": {"planning": planning_json, "now": now_json, "new": new_json},
             "changelog": changelog, "telemetry": telemetry, "lock": "released", "errors": errs,
             "branch": {

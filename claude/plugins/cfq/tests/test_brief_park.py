@@ -566,6 +566,74 @@ class BriefOverviewTest(PhaseDirsStatus, CfqTestCase):
         self.assertNotEqual(proc.returncode, 0, "--overview and --with-done together should exit non-zero")
 
 
+class BriefBannerTest(PhaseDirsStatus, CfqTestCase):
+    """`bin/cfq brief <batch-dir> --banner [--continue] [--failed <NN>]` -- the closing banner of
+    a phase or batch."""
+    def _batch(self, name, settings=None):
+        repo = self._repos_dir / f"repo-{name}"
+        batch = repo / ".claude" / "cfq" / "impl" / name
+        batch.mkdir(parents=True)
+        if settings is not None:
+            (repo / ".claude" / "cfq" / "settings.json").write_text(json.dumps(settings))
+        for slug in ("01-a", "02-b"):
+            (batch / f"{slug}.md").write_text(f"# {slug}\n")
+        url = f"  Report   file://{repo}/.claude/cfq/reports/index.html#/batch/{name}"
+        return batch, url
+
+    def _banner(self, batch, *extra):
+        return self.run_cfq(
+            "brief", str(batch), "--banner", *extra, env=POSIX_HOST, check=True,
+        ).stdout.splitlines()
+
+    def test_all_done_is_batch_complete(self):
+        batch, url = self._batch("150-2026-04-01-complete")
+        write_status(batch, **{"01_a": "done", "02_b": "done"})
+        self.assertEqual(self._banner(batch), ["✅ BATCH 150 COMPLETE · 2/2 green", url])
+
+    def test_skipped_phase_is_counted_apart(self):
+        batch, url = self._batch("151-2026-04-02-skipped")
+        write_status(batch, **{"01_a": "done", "02_b": {"status": "skipped", "reason": "obsolete"}})
+        self.assertEqual(
+            self._banner(batch), ["✅ BATCH 151 COMPLETE · 1/2 green · 1 skipped", url],
+        )
+
+    def test_done_plus_open_is_phase_done_and_continue_keeps_the_headline(self):
+        batch, url = self._batch("152-2026-04-03-open")
+        write_status(batch, **{"01_a": "done"})
+        self.assertEqual(
+            self._banner(batch),
+            ["✅ PHASE 01/02 DONE · 1 open", "  Next     /clear → /ifq resume", url],
+        )
+        self.assertEqual(self._banner(batch, "--continue"), ["✅ PHASE 01/02 DONE · 1 open"])
+
+    def test_error_phase_or_failed_option_is_phase_failed(self):
+        batch, url = self._batch("153-2026-04-04-failed")
+        write_status(batch, **{"01_a": "done"})
+        expected = ["❌ PHASE 02/02 FAILED · batch stopped", url]
+        self.assertEqual(self._banner(batch, "--failed", "02"), expected)
+        write_status(batch, **{"01_a": "done", "02_b": "error"})
+        self.assertEqual(self._banner(batch), expected)
+
+    def test_nothing_done_is_batch_paused(self):
+        batch, url = self._batch("154-2026-04-05-paused")
+        self.assertEqual(
+            self._banner(batch),
+            ["➖ BATCH 154 PAUSED · 2 open", "  Next     /clear → /ifq resume", url],
+        )
+
+    def test_unnumbered_batch_and_html_report_off(self):
+        batch, _ = self._batch("2026-04-06-legacy", settings={"htmlReport": False})
+        write_status(batch, **{"01_a": "done", "02_b": "done"})
+        self.assertEqual(self._banner(batch), ["✅ BATCH 2026-04-06-legacy COMPLETE · 2/2 green"])
+
+    def test_banner_options_need_the_banner_mode(self):
+        batch, _ = self._batch("155-2026-04-07-flags")
+        for extra in (("--continue",), ("--failed", "01"), ("--banner", "--overview")):
+            proc = self.run_cfq("brief", str(batch), *extra)
+            self.assertEqual(proc.returncode, 2, f"{extra}: {proc.stdout}{proc.stderr}")
+            self.assertEqual(proc.stdout, "", extra)
+
+
 class BriefRemovedFlagsTest(PhaseDirsStatus, CfqTestCase):
     """The plan review digest modes are gone; `brief` rejects their flags like any unknown one."""
     def test_removed_flags_are_rejected(self):

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-# Usage: cfq_brief.py <batch-dir> [--phase <NN> [--classic-fallback]|--with-done|--overview [--list]]
+# Usage: cfq_brief.py <batch-dir> [--phase <NN> [--classic-fallback]|--with-done|--overview [--list]
+#        |--banner [--continue] [--failed <NN>]]
 """Prints the flat batch listing the dashboard's next-batch expansion shows (default mode), or (with
 --phase <NN>) the two-line phase announcement (position and title, then size), or (with
 --with-done) the same flat listing with done phases listed first, ticked, and skipped ones after
 them, or (with --overview) the batch header `ifq` prints when it starts or resumes a batch (batch
 number and slug, goal in at most 3 lines, phase counts and, with the report portal on, its link);
 --list appends the phase table shown at the start gate, with the worker model per phase while
-orchestratorMode is on. Batch mode (default and --with-done) prints an optional `goal:` line right
+orchestratorMode is on. With --banner it prints the closing banner of a phase or batch (batch
+complete, phase done, paused or failed, plus the next command and the report link; --continue keeps
+the headline alone, --failed names a phase that did not close). Batch mode (default and --with-done) prints an optional `goal:` line right
 after the header, read from `.batch-context.md`'s `## Goal`; --phase mode never does, since it is
 the per-phase announcement. Read-only except for its own exit code: --phase refuses
 (MODE_MISMATCH, exit 2) when the owning repo has orchestratorMode on, unless --classic-fallback is
@@ -188,16 +191,21 @@ def phase_total(d):
     return sum(len(group) for group in _phase_groups(d))
 
 
+def _batch_id(d):
+    """`(number, slug)` of the batch directory, `number` `None` for a legacy unnumbered one. The
+    numeric prefix is read straight off the directory name rather than re-formatted from
+    `parse_batch_name`'s `int`, so a leading zero survives without this module reimplementing
+    `cfq_batch_id.py`'s `numbered_width`."""
+    parsed = cfq_text.parse_batch_name(d.name)
+    number = None if parsed["number"] is None else d.name.split("-", 1)[0]
+    return number, parsed["slug"]
+
+
 def _overview_header(d):
     """`BATCH <number> · <slug>` for a numbered batch, `BATCH <slug>` alone for a legacy
-    unnumbered one -- never a literal `None` in either case. The numeric prefix is read straight
-    off the directory name rather than re-formatted from `parse_batch_name`'s `int`, so a leading
-    zero survives without this module reimplementing `cfq_batch_id.py`'s `numbered_width`."""
-    parsed = cfq_text.parse_batch_name(d.name)
-    if parsed["number"] is None:
-        return f"BATCH {parsed['slug']}"
-    number = d.name.split("-", 1)[0]
-    return f"BATCH {number} · {parsed['slug']}"
+    unnumbered one -- never a literal `None` in either case."""
+    number, slug = _batch_id(d)
+    return f"BATCH {slug}" if number is None else f"BATCH {number} · {slug}"
 
 
 def _worker_settings(d):
@@ -363,6 +371,46 @@ def _portal_line(d):
     return f"  Report   {host_paths.portal_batch_url(repo, d.name)}"
 
 
+def render_banner(batch_dir, branch_detail=None, mid_session=False, failed=None):
+    """The closing banner of a phase or batch, from status.json: `FAILED` (`failed` names the phase
+    that did not close, else the pending phase in `error`), `PHASE .. DONE`, `PAUSED` (nothing done
+    yet) or `COMPLETE`. `mid_session` returns the headline alone."""
+    d = pathlib.Path(batch_dir)
+    done, skipped, pending = _phase_groups(d)
+    total = len(done) + len(skipped) + len(pending)
+    number, slug = _batch_id(d)
+    batch = number or slug
+    if failed is None:
+        failed = next((r["num"] for r in pending if r["status"] == "error"), None)
+
+    resume = False
+    if failed is not None:
+        headline = f"❌ PHASE {failed.zfill(2)}/{total:02d} FAILED · batch stopped"
+    elif pending and done:
+        last = max(r["num"] for r in done)
+        headline = f"✅ PHASE {last}/{total:02d} DONE · {len(pending)} open"
+        resume = True
+    elif pending:
+        headline = f"➖ BATCH {batch} PAUSED · {len(pending)} open"
+        resume = True
+    else:
+        headline = f"✅ BATCH {batch} COMPLETE · {len(done)}/{total} green"
+        if skipped:
+            headline += f" · {len(skipped)} skipped"
+    if mid_session:
+        return headline
+
+    lines = [headline]
+    if branch_detail is not None:
+        lines.append(f"  Branch   {branch_detail}")
+    if resume:
+        lines.append("  Next     /clear → /ifq resume")
+    portal = _portal_line(d)
+    if portal is not None:
+        lines.append(portal)
+    return "\n".join(lines)
+
+
 def _check_orchestrator_gate(batch_dir):
     """The classic-mode phase announcement (`brief --phase`) refuses to run while orchestratorMode
     is on for the owning repo -- the one deterministic point where a session that skipped the
@@ -414,6 +462,10 @@ def cmd_brief(args):
         print(render_overview(d, with_list=args.list))
         return
 
+    if args.banner:
+        print(render_banner(d, mid_session=args.mid_session, failed=args.failed))
+        return
+
     name = d.name
     priority_file = d / ".priority"
     priority = priority_file.read_text().strip() if priority_file.is_file() else ""
@@ -452,7 +504,10 @@ def build_parser():
     group.add_argument("--phase")
     group.add_argument("--with-done", action="store_true")
     group.add_argument("--overview", action="store_true")
+    group.add_argument("--banner", action="store_true")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--continue", dest="mid_session", action="store_true")
+    parser.add_argument("--failed", metavar="NN")
     parser.add_argument("--classic-fallback", action="store_true")
     parser.set_defaults(func=cmd_brief)
     return parser
@@ -463,6 +518,8 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.list and not args.overview:
         parser.error("--list requires --overview")
+    if (args.mid_session or args.failed is not None) and not args.banner:
+        parser.error("--continue and --failed require --banner")
     args.func(args)
 
 
