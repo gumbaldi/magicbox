@@ -1,3 +1,9 @@
+- batchNumber: 77
+  batch: 077-2026-12-08-ifq-terminal-output-and-follow-ups
+  branch: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
+  base: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
+  started: 2026-12-08
+  status: in-progress
 - batchNumber: 76
   batch: 076-2026-12-06-tester-plan-errors-and-verification-rules
   branch: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
