@@ -116,7 +116,7 @@ owns directory creation and the Git-state policy below):
 until every named one is in `impl/done/`; an unresolvable name is reported, never blocking),
 `report.json` (per-phase implementation report plus telemetry — a phase entry also carries
 `diffstat` (`{files, insertions, deletions, paths}`, computed from the commit by `phase commit`) and
-the optional model-written `observations`; the top level carries `planning` (the planning
+the optional model-written `observations`; `telemetry record` adds `checkTimings` (up to ten `{command, by, seconds, runs}` entries for the phase's `## Verification` commands, read from the session and sub-agent transcripts) and `checkSeconds` (their sum); the top level carries `planning` (the planning
 session's telemetry), `finish` (the closing snapshot `cfq finish` takes), `notes` (the ledger of
 `plan/`/`todo/` entries written during the batch, appended by `cfq note`) and `fromPlan` (the
 `plan/` entries `park --from-plan` consumed) — closed onto the ledger together

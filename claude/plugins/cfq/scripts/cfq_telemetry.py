@@ -34,8 +34,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from cfq_lib import errors  # noqa: E402
 from cfq_lib import paths as cfq_lib_paths  # noqa: E402
 from cfq_lib import render  # noqa: E402
+from cfq_lib import check_timings  # noqa: E402
 from cfq_lib.proc import cfq_run, settings_get  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
+from cfq_tester import verifications  # noqa: E402
 
 PROG = "cfq_telemetry.py"
 
@@ -523,6 +525,33 @@ def _phase_count(dir_):
         return 0
 
 
+def phase_check_timings(dir_, phase, tf, since, subagents_dir):
+    """`{"checkTimings": [...], "checkSeconds": n}` for the phase's `## Verification` commands,
+    read from the session transcript (role `main`) and every attributed sub-agent transcript; `{}`
+    when there is no phase file, no command, no matching call or anything cannot be read."""
+    try:
+        text = ""
+        for candidate in (pathlib.Path(dir_, f"{phase}.md"), pathlib.Path(dir_, "done", f"{phase}.md")):
+            if candidate.is_file():
+                text = candidate.read_text()
+                break
+        commands = [v["command"] for v in verifications(text)] if text else []
+        if not commands:
+            return {}
+        main_entries = parse_transcript(tf)
+        calls_by_role = {"main": check_timings.bash_calls(main_entries, since)}
+        nodes, _ = collect_agent_nodes(since, "", tool_use_timestamps(main_entries), subagents_dir)
+        for node in nodes:
+            try:
+                entries = parse_transcript(os.path.join(subagents_dir, f"agent-{node['id']}.jsonl"))
+            except (OSError, ValueError):
+                continue
+            calls_by_role.setdefault(node["layer"], []).extend(check_timings.bash_calls(entries))
+        return check_timings.summarize(calls_by_role, commands)
+    except (OSError, ValueError):
+        return {}
+
+
 def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
     tf, sid = session_identity()
     if not tf or not os.path.isfile(tf):
@@ -568,6 +597,7 @@ def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
         # it's already on telemetry.jsonl above -- report.json is simply left untouched.
         if isinstance(last, dict) and last.get("phase") == phase:
             last["telemetry"] = rec
+            last.update(phase_check_timings(dir_, phase, tf, since, subagent_dir()))
             render.write_json(report_path, data)
         else:
             last_phase = last.get("phase") if isinstance(last, dict) else last
