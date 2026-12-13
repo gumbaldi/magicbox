@@ -1148,3 +1148,11 @@ one parser per runner. A call that ran in the background has no result in the tr
 the commit and is skipped, so a phase can store fewer entries than it named commands. The outlier rules
 use medians with a floor of 60 seconds instead of a percentile, because a percentile always reports
 something, even for a healthy suite.
+
+## pfq: why the maintenance run reviews slow checks
+
+Decided on 2026-12-13. A suite grows slowly across many phases and no single phase shows the change, so
+the periodic maintenance run is the place that looks at the whole series. The data comes from the check
+durations in the batch ledgers through `bin/cfq report check-times`, so the run spends no turns
+searching logs. There is no setting for it, because the task costs one script call and `maintenanceEvery`
+set to 0 already switches the whole maintenance off.
