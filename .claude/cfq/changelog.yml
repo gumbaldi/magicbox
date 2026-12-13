@@ -3,7 +3,30 @@
   branch: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
   base: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
   started: 2026-12-13
-  status: in-progress
+  status: done
+  finished: 2026-12-13
+  phases:
+    - phase: "01-add-test-cost-rule-to-planning-and-worker"
+      status: "green"
+      summary: "Added planning rule 13 to phase-quality.md, the Test Isolation and Timing section to ifq-phase.md with pointers in ifq-classic.md and the worker definition, and a design-notes section."
+    - phase: "02-add-module-measuring-check-durations"
+      status: "green"
+      summary: "Added cfq_lib/check_timings.py (parse_iso, normalize, bash_calls, summarize) with its nine tests."
+    - phase: "03-store-check-durations-in-the-phase-ledger-entry"
+      status: "green"
+      summary: "telemetry record now writes checkTimings and checkSeconds into the phase's ledger entry (new phase_check_timings in cfq_telemetry.py), with five new tests and the report.json description in the plugin CLAUDE.md extended"
+    - phase: "04-add-report-check-times-command"
+      status: "green"
+      summary: "Added the pure check_stats module and the `report check-times` command with tests, README and design-notes entries"
+    - phase: "05-add-slow-check-review-to-the-maintenance-run"
+      status: "green"
+      summary: "Added a slow-checks task 3 to the maintenance run, renumbered the later steps, changed the two-task wording and added the design-notes section."
+    - phase: "06-add-effort-override-and-escalation-log-to-worker-briefing"
+      status: "green"
+      summary: "worker brief --effort-override next, an escalation log per phase read by later briefs, the {next, nextEffort, used} escalation object, and escalations copied into the ledger by phase commit and phase record"
+    - phase: "07-let-the-orchestrator-choose-effort-model-or-asking"
+      status: "green"
+      summary: "Orchestrator ladder prose (effort retry, model retry, asking, at most one of each), worker definition, README, usage guide and design notes updated, version 0.59.0"
 - batchNumber: 77
   batch: 077-2026-12-08-ifq-terminal-output-and-follow-ups
   branch: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
