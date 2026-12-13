@@ -1,3 +1,9 @@
+- batchNumber: 78
+  batch: 078-2026-12-13-test-cost-check-timings-and-effort-escalation
+  branch: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
+  base: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
+  started: 2026-12-13
+  status: in-progress
 - batchNumber: 77
   batch: 077-2026-12-08-ifq-terminal-output-and-follow-ups
   branch: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
