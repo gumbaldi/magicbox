@@ -11,6 +11,7 @@
 - Skipping a Phase
 - Commit Result Rendering
 - Phase Commit Trailers
+- Test Isolation and Timing
 - Research and Verification Delegation
 - Reusing a Warm Explore Agent
 
@@ -251,6 +252,25 @@ passes the message through unchanged — never invent a `CFQ-Batch-Number` for o
 The phase JSON's `phase` field is the full phase slug — the same value that ends up in the trailer,
 in the `report.json` entry, and in `bin/cfq report last-failure`'s lookup — one identifier
 everywhere, never the bare number.
+
+## Test Isolation and Timing
+
+Applies to every test a phase adds or changes, in classic mode and inside a worker.
+
+- Use the repository's existing fixtures and runner. Share immutable inputs only within one verified
+  source, build, toolchain and configuration; give each test its own writable copy, database,
+  temporary directory, credentials and process lifecycle. Prefer ports the operating system assigns,
+  group consumers of a fixed resource, and make sure a nested runner cannot reuse or delete the
+  workspace of the runner that started it.
+- Wait for observable readiness with a bounded deadline. Keep a real deadline where expiry,
+  cancellation or recovery is the behavior under test, and keep independent builds where
+  reproducibility is. Never weaken a check, lengthen a timeout, silence a warning or remove a
+  required scenario to make a run faster.
+- Use focused checks while editing and run every verification the phase names at its stage. When a
+  phase changes how tests run, state the case counts (passed, failed, skipped) before and after in
+  the report's `verification` and explain every intended difference. A case that passes alone after a
+  suite failure does not clear the failure: keep the original result in the report and name what was
+  checked (ordering, fixed ports, shared directories, leftover processes).
 
 ## Research and Verification Delegation
 

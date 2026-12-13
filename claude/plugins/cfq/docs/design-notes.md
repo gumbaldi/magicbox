@@ -1129,3 +1129,12 @@ and does not know the worker's shell; in batch 142 the tester ran restored specs
 settings and rejected the phase. Rejected: `command grep` with a manual exclusion list (it sees caches
 and administration folders, and every exclusion has to be right by hand) and a new briefing field for
 the environment (a larger change to worker, report and tester for a case an inline assignment covers).
+
+## pfq/ifq: why tests are sized to the risk they cover
+
+Decided on 2026-12-13. Slow suites grow from tests added without asking what each one must catch, and
+a worker under time pressure then makes them fast by weakening them. Planning rule 13 and the worker
+section **Test Isolation and Timing** are runner-neutral prose, because runner-specific parallelism
+advice dates quickly and differs per project. The tester agent is unchanged: a phase that changes how
+tests run writes the expected case counts into its `Expected:` line, which the tester already compares
+with, and a baseline run would double the cost of the suite the rule is meant to shorten.

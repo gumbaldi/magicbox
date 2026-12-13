@@ -6,11 +6,11 @@ introduces non-trivial logic of its own (a branch, a loop, a parser, a multi-ste
 an adapter). Rules 1-4 name their own trigger condition inline, so a phase outside that condition
 simply has nothing to apply for that rule; rule 5 steers the phase's `Size` letter; rules 6, 7, 9, 10
 and 12 apply to every phase without exception; rule 8 is optional; rule 11 applies to cheaper-worker
-phases. This file governs what a phase's text must contain once it exists;
+phases; rule 13 applies to every phase that adds or changes a test. This file governs what a phase's text must contain once it exists;
 `<plugin-root>/references/plan-self-critique.md`'s **Self-Critique of the Phase Cut** governs
 whether the phase should exist at all — keep the two separate.
 
-The twelve rules below are a standing checkpoint against runaway debugging tokens and untested
+The thirteen rules below are a standing checkpoint against runaway debugging tokens and untested
 verbatim moves, not a one-time lesson repeated only in a post-mortem.
 
 ## Contents
@@ -27,6 +27,7 @@ verbatim moves, not a one-time lesson repeated only in a post-mortem.
 - 10. Facts about the current state are verified while planning
 - 11. A phase for a cheaper worker is decision-complete
 - 12. No placeholders, an explicit `## Out of Scope`
+- 13. Tests are sized to the risk they cover
 - Phase File Structure
 
 ## 1. Test-first, not shell exploration
@@ -248,6 +249,24 @@ This rule applies to every phase, without exception.
 - Every phase has a `## Out of Scope` section after `## Changes`, with 1-3 bullets naming what the
   phase deliberately leaves untouched, often what a named later phase does. Lint
   `out-of-scope-missing` only warns, so an older batch still starts.
+
+## 13. Tests are sized to the risk they cover
+
+This rule applies to every phase that adds or changes a test.
+
+For each changed behavior the phase names the failure its test must detect. It checks the existing
+tests first and extends one that covers the same risk at the same boundary instead of adding a
+second one. It uses the smallest test that can detect the defect and keeps integration-level proof
+for interactions such as authorization, persistence, installation, recovery and concurrency.
+
+For an expensive check the phase names the setup that can be reused, the resources that need
+isolation (state, directories, ports) and any real timing or ordering requirement. Related cases run
+in one runner invocation. A check that runs a whole suite activates the runner's own duration listing
+where it has one, so the slowest cases show in the output.
+
+A phase that changes how tests run (parallel workers, fixtures, case selection) writes the case
+counts that must hold into its `Expected:` line: passed, failed and skipped, with the reason for every
+intended difference. The worker reports the counts before and after in its `verification`.
 
 ---
 
