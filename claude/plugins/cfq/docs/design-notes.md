@@ -1138,3 +1138,13 @@ section **Test Isolation and Timing** are runner-neutral prose, because runner-s
 advice dates quickly and differs per project. The tester agent is unchanged: a phase that changes how
 tests run writes the expected case counts into its `Expected:` line, which the tester already compares
 with, and a baseline run would double the cost of the suite the rule is meant to shorten.
+
+## ifq: why check durations are measured per command from the transcript
+
+Decided on 2026-12-13. Durations come from the timestamps of the tool call and its result in the session
+transcripts, so they are deterministic: no model estimate and no extra tool call in the phase. The
+measure is per check command, because the per-case times a runner prints are not generic and would need
+one parser per runner. A call that ran in the background has no result in the transcript at the time of
+the commit and is skipped, so a phase can store fewer entries than it named commands. The outlier rules
+use medians with a floor of 60 seconds instead of a percentile, because a percentile always reports
+something, even for a healthy suite.

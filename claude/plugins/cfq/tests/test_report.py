@@ -535,6 +535,45 @@ class TestReport(CfqTestCase):
         self.assertEqual(out["models"], ["haiku", "sonnet"])
         self.assertEqual(out["efforts"], ["low", "medium"])
 
+    def _write_timed_report(self, directory, phases):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "report.json").write_text(json.dumps({"phases": phases}))
+
+    def _timed_phase(self, slug, finished, seconds):
+        return {"phase": slug, "status": "green", "finished": finished, "checkSeconds": seconds,
+                "checkTimings": [{"command": "pytest", "by": "main", "seconds": seconds, "runs": 1}]}
+
+    def test_check_times_reads_open_and_done_batches(self):
+        repo = self.make_repo("check-times")
+        impl = repo / ".claude" / "cfq" / "impl"
+        self._write_timed_report(impl / "001-2026-12-01-a", [
+            self._timed_phase("02-b", "2026-12-05T10:00:00Z", 40.0),
+            self._timed_phase("01-a", "2026-12-04T10:00:00Z", 20.0),
+        ])
+        self._write_timed_report(impl / "done" / "002-2026-12-03-b", [
+            self._timed_phase("01-c", "2026-12-03T10:00:00Z", 60.0),
+            {"phase": "02-d", "status": "green", "finished": "2026-12-06T10:00:00Z"},
+        ])
+        out = json.loads(self.run_cfq("report", "check-times", str(repo), check=True).stdout)
+        self.assertEqual(out["status"], "OK")
+        self.assertEqual(out["phases"], 3)
+        self.assertEqual(out["commands"][0]["command"], "pytest")
+        self.assertEqual(out["commands"][0]["phases"], 3)
+        # file order (open batch, then done batch) would end on 60.0; finish order ends on 40.0
+        self.assertEqual(out["commands"][0]["last"], 40.0)
+        self.assertEqual(out["commands"][0]["total"], 120.0)
+        self.assertEqual(out["phaseTotals"], {"phases": 3, "median": 40.0, "last": 40.0, "total": 120.0})
+
+    def test_check_times_without_data_is_empty(self):
+        repo = self.make_repo("check-times-empty")
+        out = json.loads(self.run_cfq("report", "check-times", str(repo), check=True).stdout)
+        self.assertEqual(out, {"status": "OK", "phases": 0, "phaseTotals": None,
+                               "commands": [], "outliers": []})
+
+    def test_check_times_rejects_a_missing_directory(self):
+        proc = self.run_cfq("report", "check-times", str(self._repos_dir / "nope"))
+        self.assertNotEqual(proc.returncode, 0)
+
 # ---- phase 01: derivation helpers cfq_report.py's summary and the portal funnel through --
 # pure functions over a phase dict, no batch directory, no subprocess.
 

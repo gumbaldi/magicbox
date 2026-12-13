@@ -4,6 +4,7 @@
 #        cfq_report.py skills <batch-dir>
 #        cfq_report.py last-failure <batch-dir> <phase-slug>
 #        cfq_report.py summary <batch-dir>
+#        cfq_report.py check-times <repo-root>
 """Implementation reports per batch. The report lives in the batch directory and travels with it.
 
 Ported from cfq-report.sh -- a port, not a redesign: the CLI contract (verbs, argument order,
@@ -21,7 +22,7 @@ from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from cfq_lib import errors, phase_state, render  # noqa: E402
+from cfq_lib import check_stats, errors, paths, phase_state, queue, render  # noqa: E402
 from cfq_lib import sections as cfq_sections  # noqa: E402
 from cfq_lib.proc import cfq_argv  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
@@ -441,6 +442,42 @@ def read_batch_context(dir_):
     return result
 
 
+def _check_time_points(repo):
+    """One point per phase entry that carries a `checkTimings` list, over every batch of the
+    repository (open and done), sorted by `(finished, batch, phase)`. A missing or unreadable
+    report.json counts as no data."""
+    points = []
+    for root in (paths.impl_dir(repo), paths.impl_done_dir(repo)):
+        for batch_dir in queue.list_batch_dirs(pathlib.Path(root)):
+            try:
+                data = json.loads((batch_dir / "report.json").read_text())
+            except (OSError, ValueError):
+                continue
+            entries = data.get("phases") if isinstance(data, dict) else None
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict) or not isinstance(entry.get("checkTimings"), list):
+                    continue
+                seconds = entry.get("checkSeconds")
+                points.append({
+                    "batch": batch_dir.name,
+                    "phase": str(entry.get("phase", "")),
+                    "finished": phase_finished(entry),
+                    "timings": [t for t in entry["checkTimings"] if isinstance(t, dict)],
+                    "seconds": seconds if isinstance(seconds, (int, float)) else None,
+                })
+    points.sort(key=lambda p: (p["finished"], p["batch"], p["phase"]))
+    return points
+
+
+def cmd_check_times(args):
+    """Print, as one JSON object, every check command of the repository's batches with its phase
+    count, median, latest value, total and share of all check time, plus the commands that
+    jumped or keep drifting up (rules in `cfq_lib/check_stats.py`)."""
+    if not os.path.isdir(args.repo):
+        errors.die(f"not a directory: {args.repo}")
+    print(render.dump_json({"status": "OK", **check_stats.analyze(_check_time_points(args.repo))}))
+
+
 # ---- argument parsing ------------------------------------------------------------------------
 
 def build_parser():
@@ -471,6 +508,10 @@ def build_parser():
     p.add_argument("dir")
     p.set_defaults(func=cmd_summary)
 
+    p = sub.add_parser("check-times")
+    p.add_argument("repo")
+    p.set_defaults(func=cmd_check_times)
+
     return parser
 
 
@@ -484,7 +525,8 @@ def main(argv):
             f"set-commit <batch-dir> <phase-slug> <sha> | "
             f"skills <batch-dir> | "
             f"last-failure <batch-dir> <phase-slug> | "
-            f"summary <batch-dir>"
+            f"summary <batch-dir> | "
+            f"check-times <repo-root>"
         )
     func(args)
 
