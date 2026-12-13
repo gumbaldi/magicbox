@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Usage: cfq_worker.py brief <batch-dir> --phase <NN> [--model-override <name>] [--handover-file <path>]
-#                            [--defer-commit]
+# Usage: cfq_worker.py brief <batch-dir> --phase <NN> [--model-override <name>] [--effort-override next]
+#                            [--handover-file <path>] [--defer-commit]
 #        cfq_worker.py report <batch-dir> <report-json-file|-> [--message-file <path>]
 #        cfq_worker.py verdict <batch-dir> [--from-file]
 #        cfq_worker.py commit <batch-dir>
@@ -18,6 +18,9 @@ does not resolve prints `NO_BATCH` and writes no file; an unwritable file exits 
 line on standard error and nothing on standard output. `brief` removes an earlier phase's
 `<batch-dir>/.worker-report.json` and `<batch-dir>/.worker-commit.json`. Its `commands` always hold
 `phaseReopen` and, only while `strictWorkerReport` is on, `workerReport` (the call to `report`).
+`--effort-override next` raises the effort by one step (`EFFORT_OVERRIDE_NOT_ALLOWED` at the top);
+each applied override is appended to `<batch-dir>/.escalation-log.json`, which later calls for the same
+phase read: a logged model escalation stays in force, and `escalation` is `{next, nextEffort, used}`.
 `commitMode` is `worker`, or `deferred` under `--defer-commit`: the worker then stops at "staged",
 `commands` holds no `phaseCommit` and always holds `workerReport`, ending in `--message-file`.
 
@@ -92,7 +95,7 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_brief import parse_phase_body, phase_num, phase_total, render_phase  # noqa: E402
-from cfq_lib import errors, left_out, phase_state, render, text  # noqa: E402
+from cfq_lib import errors, escalation, left_out, phase_state, render, text  # noqa: E402
 from cfq_lib.findings import (  # noqa: E402
     failure_line, note_followup, park_out_of_scope, valid_out_of_scope,
 )
@@ -106,6 +109,7 @@ BRIEF_FILE = ".worker-brief.json"
 REPORT_FILE = ".worker-report.json"
 COMMIT_FILE = ".worker-commit.json"
 TESTER_STATE_FILE = ".tester-state.json"
+ESCALATION_FILE = escalation.FILE
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -131,6 +135,27 @@ def next_stronger(model, settings):
         pool.add(default)
     above = [m for m in pool if m in MODEL_RANK and MODEL_RANK.index(m) > MODEL_RANK.index(model)]
     return min(above, key=MODEL_RANK.index) if above else None
+
+
+def next_effort(effort):
+    """The entry of `EFFORTS` after `effort`, or None at the top or for an unknown name."""
+    if effort not in EFFORTS or effort == EFFORTS[-1]:
+        return None
+    return EFFORTS[EFFORTS.index(effort) + 1]
+
+
+def write_escalation_log(batch_dir, phase, entries):
+    render.write_json(batch_dir / ESCALATION_FILE, {"phase": phase, "entries": entries})
+
+
+def escalation_object(model, effort, settings, entries):
+    """`{next, nextEffort, used}`: the model and effort retries still open for this phase."""
+    used = [kind for kind in ("effort", "model") if any(e.get("kind") == kind for e in entries)]
+    return {
+        "next": None if "model" in used else next_stronger(model, settings),
+        "nextEffort": None if "effort" in used else next_effort(effort),
+        "used": used,
+    }
 
 
 def find_phase_file(batch_dir, phase_num):
@@ -287,6 +312,9 @@ def cmd_brief(args):
 
     model, model_source = resolve_model(fields.get("model"), settings, failed_attempt.get("found"))
     handover = None
+    log_entries = escalation.read_entries(batch_dir, phase_slug)
+    new_entries = []
+    logged_models = [e.get("to") for e in log_entries if e.get("kind") == "model" and e.get("to")]
     if args.model_override:
         allowed = set(allowed_models(settings)) | {default_model(settings)}
         if args.model_override not in allowed:
@@ -295,13 +323,26 @@ def cmd_brief(args):
                 detail=f"{args.model_override!r} is neither in workerModels nor the default model",
             )
             return
+        new_entries.append({"kind": "model", "from": model, "to": args.model_override})
         model, model_source = args.model_override, "escalated"
+    elif logged_models:
+        model, model_source = logged_models[-1], "escalated"
     # An escalated worker gets the setting: the phase's effort was chosen for the planned model.
     phase_effort = fields.get("effort")
-    if args.model_override or phase_effort not in EFFORTS:
+    if model_source == "escalated" or phase_effort not in EFFORTS:
         effort = settings.get("workerEffort") or "high"
     else:
         effort = phase_effort
+    if args.effort_override:
+        raised = next_effort(effort)
+        if raised is None:
+            errors.fail(
+                "EFFORT_OVERRIDE_NOT_ALLOWED",
+                detail=f"effort {effort!r} is already the highest step",
+            )
+            return
+        new_entries.append({"kind": "effort", "from": effort, "to": raised})
+        effort = raised
     if args.handover_file:
         try:
             handover = json.loads(pathlib.Path(args.handover_file).read_text())
@@ -312,6 +353,15 @@ def cmd_brief(args):
     commands = build_commands(
         str(PLUGIN_ROOT), repo_root, batch_dir, phase_slug, deferred=args.defer_commit,
     )
+
+    if new_entries:
+        log_entries = log_entries + new_entries
+        try:
+            write_escalation_log(batch_dir, phase_slug, log_entries)
+        except OSError as e:
+            errors.die(f"cannot write the escalation log in {batch_dir}: {e}")
+            return
+    escalation_info = escalation_object(model, effort, settings, log_entries)
 
     brief_file = batch_dir / BRIEF_FILE
     try:
@@ -339,7 +389,7 @@ def cmd_brief(args):
             "modelSource": model_source,
             "commitMode": "deferred" if args.defer_commit else "worker",
             "effort": effort,
-            "escalation": {"next": next_stronger(model, settings)},
+            "escalation": escalation_info,
             "handover": handover,
             "priorDeviations": prior_deviations,
             "commands": commands,
@@ -357,7 +407,7 @@ def cmd_brief(args):
         "prompt": f"Read your briefing at {brief_file} first, then implement that phase.",
         "model": model,
         "effort": effort,
-        "escalation": {"next": next_stronger(model, settings)},
+        "escalation": escalation_info,
         "announcement": render_phase(
             phase_num(phase_file), fields, phase_total(batch_dir), worker=model,
         ),
@@ -639,6 +689,7 @@ def build_parser():
     p.add_argument("batch_dir")
     p.add_argument("--phase", required=True)
     p.add_argument("--model-override")
+    p.add_argument("--effort-override", choices=["next"])
     p.add_argument("--handover-file")
     p.add_argument("--defer-commit", action="store_true")
     p.set_defaults(func=cmd_brief)
