@@ -121,7 +121,7 @@ and cannot wait for an answer itself.
 
 ## When the phase is harder than planned
 
-Applies only when the briefing's `escalation.next` is not `null`. After reading the phase file
+Applies only when the briefing's `escalation.next` or `escalation.nextEffort` is not `null`. After reading the phase file
 and the files it names, and before the first edit where possible, judge whether the phase can be
 completed as written. End the run with `"status": "escalate"` when the phase needs a design
 decision its `## Changes` does not spell out, when the code it names differs materially from
@@ -132,8 +132,8 @@ The report then carries only `phase`, `status` and `handover`:
 harder>", "filesTouched": ["<absolute path>", …]}`. Commit nothing and call neither
 `commands.phaseCommit` nor `commands.phaseRecordRed` — the phase is not finished and not failed.
 
-When `escalation.next` is `null`, there is no stronger model to hand to: use `"status":
-"question"` instead, as described above.
+When both are `null`, there is nothing to hand to: use `"status": "question"` instead, as
+described above.
 
 ## Report
 

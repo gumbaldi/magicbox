@@ -1156,3 +1156,7 @@ the periodic maintenance run is the place that looks at the whole series. The da
 durations in the batch ledgers through `bin/cfq report check-times`, so the run spends no turns
 searching logs. There is no setting for it, because the task costs one script call and `maintenanceEvery`
 set to 0 already switches the whole maintenance off.
+
+## ifq: why an escalation can raise the effort before the model
+
+Decided on 2026-12-13. With the default worker models there is no stronger model, so every escalation ended in a question to the user, and one step more effort is the cheapest retry and needs no other model. The orchestrator chooses between more effort, a stronger model and asking, because the handover text tells it what went wrong and no fixed trigger can read that. The choice is recorded in the ledger as `escalations`, so it can be compared later. A model retry starts at the base effort, not at the raised one.

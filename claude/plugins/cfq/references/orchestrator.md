@@ -90,14 +90,28 @@ follow **Plain Messages** in `<plugin-root>/references/output-format.md`.
   A deviation starting `CLAUDE.md edit left out:` is not resolved this way; it follows
   **Left-out `CLAUDE.md` edit** below, before any other question of the same report. A skipped check
   whose `reason` starts `depends on the left-out CLAUDE.md edit` is part of that path.
-- `ESCALATE` → the worker judged the phase harder than planned. If the brief call's
-  `escalation.next` is `null`, or this phase was already escalated once in this session, handle
-  it exactly as `ASK`, with the worker's `handover.remaining` as the question. Otherwise write
-  the verdict's `handover` object to a temp file, re-run `bin/cfq worker brief "<batch-dir>"
-  --phase <NN> --model-override <escalation.next> --handover-file <file>`, print `⚠️ Escalation`
-  with the phase and `<from> → <to>` and `handover.remaining` on a `   └ ` sub-line, and spawn a
-  new worker with the new call's `prompt` and `model`; the handover reaches it through the
-  rewritten briefing file. No question — the user chose automatic escalation.
+- `ESCALATE` → the worker judged the phase harder than planned. Read `handover.remaining` and
+  choose one of three moves. More effort fits when the remaining work is hard thinking on code the
+  worker already understands (a race that still reproduces, a design choice whose options the plan
+  names). A stronger model fits when the work is beyond what this model can do even with more
+  effort (the code differs from the plan in many places, the same file is misread repeatedly).
+  Asking the user fits when the remaining question is missing information or a decision only the
+  user can give.
+  The brief call's `escalation` object names what is possible: a move whose value is `null` is not
+  available (`nextEffort` for more effort, `next` for a stronger model). With both `null`, or when
+  neither retry fits, handle it exactly as `ASK`, with the worker's `handover.remaining` as the
+  question.
+  - Effort retry: write the verdict's `handover` object to a temp file, re-run `bin/cfq worker
+    brief "<batch-dir>" --phase <NN> --effort-override next --handover-file <file>` (plus
+    `--defer-commit` when section 2 requires it), print `⚠️ Escalation` with the phase and
+    `effort <from> → <to>` and `handover.remaining` on a `   └ ` sub-line, and spawn a new worker
+    with the new call's `prompt`, `model` and `effort`; the handover reaches it through the
+    rewritten briefing file. No question.
+  - Model retry: the same, with `--model-override <escalation.next>` instead, printing
+    `<from> → <to>` of the model; the effort is the base value (`workerEffort`), not the raised
+    one. No question.
+  - At most two retries per phase and session, one of each kind; `escalation.used` of the next
+    brief call enforces it, so no memory of the session is needed.
 - `STOP` → the batch ends. `errors` prints unmodified, exactly as `<plugin-root>/references/ifq-classic.md`'s **Implementation** red case does, and those `statusLines`
   are printed right after `errors`; run `POSTCHECKS` and end on
   `bin/cfq brief "<batch-dir>" --banner --failed <NN>`.
@@ -124,8 +138,8 @@ to the user follow **Plain Messages** in `<plugin-root>/references/output-format
    it returns `TEST` again.
 6. `ESCALATE` → like section 3's `ESCALATE`. The handover is `{"done": report.implemented,
    "remaining": <findings joined>, "filesTouched": report.filesTouched}`, `report` being the last
-   `TEST` result's. With `escalation.next` `null`, or when this phase was already escalated once in
-   this session, run one decision round instead: send the findings to the same worker per section 4
+   `TEST` result's. With neither `escalation.next` nor `escalation.nextEffort` available, run one
+   decision round instead: send the findings to the same worker per section 4
    (`SendMessage`) with the instruction to fix them and store the report again, or, only when a fix
    needs a decision from the user that `.batch-context.md`, the phase file and the settings cannot
    give, to end with a `question` report. The worker never discards a finding. After its

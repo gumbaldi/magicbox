@@ -154,9 +154,10 @@ A tester checks each phase before its commit while `testerModel` is not `off` (d
 The worker stops at a staged tree, and the `cfq-phase-tester` agent re-runs the planned checks and
 matches every planned step against the diff. A pass lets the orchestrator commit the phase
 (`bin/cfq worker commit`). On a finding the same worker gets one fix round, then the phase goes to
-the next stronger worker model; where there is none, or the phase was already escalated, you are
-asked. A tester that fails twice (no usable report, or a changed staged tree) does not ask: the phase is
-committed unchecked, with a `Tester` warning line. A spec that fails in the tester's run is re-run
+a retry: the orchestrator may retry once with one step more effort and once with a stronger model
+from `workerModels`, in the order it judges fitting, or ask you straight away; after that you are
+asked. Each escalation is recorded in the phase's entry of the batch report. A tester that fails twice (no usable report, or a changed staged tree) does not
+ask: the phase is committed unchecked, with a `Tester` warning line. A spec that fails in the tester's run is re-run
 once on its own; if it then passes it is noted as `flaky:` and does not count as a failure. The tester's report must cover the briefed steps and checks: a
 report that misses a step, lists fewer checks than briefed or fails without naming one is rejected
 and counted, and `testerStrictReport false` switches that off. A check the worker could not run for a
