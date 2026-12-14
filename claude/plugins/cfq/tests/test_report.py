@@ -574,6 +574,106 @@ class TestReport(CfqTestCase):
         proc = self.run_cfq("report", "check-times", str(self._repos_dir / "nope"))
         self.assertNotEqual(proc.returncode, 0)
 
+    # ---- gates report -----------------------------------------------------------------------
+
+    @staticmethod
+    def _gl(turns=0, billable_in=0, count=None):
+        layer = {"turns": turns, "output": 0, "billable_in": billable_in}
+        if count is not None:
+            layer["count"] = count
+        return layer
+
+    def _write_done_batch(self, repo, name, data):
+        d = repo / ".claude" / "cfq" / "impl" / "done" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "report.json").write_text(data if isinstance(data, str) else json.dumps(data))
+
+    def _full_gates_batch(self):
+        gl = self._gl
+        planning_layers = {
+            "main": gl(10, 1000), "main_explore": gl(2, 200), "worker": {}, "worker_explore": {},
+            "tester": {}, "proofread": gl(3, 300),
+        }
+
+        def phase(slug, tester_layer, tester):
+            layers = {"main": gl(5, 400), "main_explore": {}, "worker": gl(20, 3000),
+                      "worker_explore": {}, "tester": tester_layer, "proofread": {}}
+            return {"phase": slug, "status": "green", "telemetry": {"layers": layers}, "tester": tester}
+
+        return {
+            "planning": {"layers": planning_layers, "critique_corrections": 2, "dry_run_hits": 1},
+            "audit": [{"findings": 3, "applied": 2, "proofread": "ok"},
+                      {"findings": 1, "applied": 0, "proofread": "skipped"}],
+            "phases": [
+                phase("01-a", gl(4, 600, count=1), {"rounds": 1, "fixRounds": 1, "planErrors": [{"item": "x"}]}),
+                phase("02-b", gl(6, 1000, count=2), {"rounds": 0, "fixRounds": 2, "planErrors": []}),
+            ],
+        }
+
+    def _old_gates_batch(self):
+        gl = self._gl
+        layers = {"main": gl(5, 400), "main_explore": {}, "worker": gl(20, 3000),
+                  "worker_explore": {}, "tester": {}}
+        return {
+            "planning": {"layers": {"main": gl(10, 1000)}},
+            "audit": [{"findings": 2}],
+            "phases": [{"phase": "01-a", "status": "green", "telemetry": {"layers": layers}},
+                       {"phase": "02-b", "status": "green"}],
+        }
+
+    def _gates(self, repo, *extra):
+        return json.loads(self.run_cfq("report", "gates", str(repo), "--json", *extra, check=True).stdout)
+
+    def test_gates_json_reads_a_batch_with_all_fields(self):
+        repo = self.make_repo("gates-full")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._full_gates_batch())
+        out = self._gates(repo)
+        self.assertEqual(out["last"], 8)
+        self.assertEqual(out["batches"], [{
+            "batch": "001-2026-12-01-a",
+            "planning": {"turns": 15, "billable_in": 1500},
+            "proofread": {"turns": 3, "billable_in": 300, "status": "skipped"},
+            "audit": {"runs": 2, "findings": 4, "applied": 2},
+            "critique": {"corrections": 2, "dryRunHits": 1},
+            "tester": {"spawns": 3, "turns": 10, "billable_in": 1600, "share": 0.19,
+                       "fixRounds": 3, "phasesWithFix": 1, "planErrors": 1, "phases": 2},
+        }])
+
+    def test_gates_shows_null_for_an_older_batch(self):
+        repo = self.make_repo("gates-old")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._old_gates_batch())
+        batch = self._gates(repo)["batches"][0]
+        self.assertEqual(batch["proofread"], {"turns": None, "billable_in": None, "status": None})
+        self.assertEqual(batch["audit"], {"runs": 1, "findings": 2, "applied": None})
+        self.assertEqual(batch["critique"], {"corrections": None, "dryRunHits": None})
+        self.assertEqual(batch["tester"]["fixRounds"], None)
+        self.assertEqual(batch["tester"]["planErrors"], None)
+        self.assertEqual(batch["tester"]["phasesWithFix"], None)
+        self.assertEqual(batch["tester"]["phases"], 2)
+
+    def test_gates_last_takes_the_newest_batches_by_name(self):
+        repo = self.make_repo("gates-last")
+        for name in ("003-2026-12-03-c", "001-2026-12-01-a", "002-2026-12-02-b"):
+            self._write_done_batch(repo, name, self._old_gates_batch())
+        out = self._gates(repo, "--last", "2")
+        self.assertEqual(out["last"], 2)
+        self.assertEqual([b["batch"] for b in out["batches"]], ["002-2026-12-02-b", "003-2026-12-03-c"])
+
+    def test_gates_skips_an_unreadable_report(self):
+        repo = self.make_repo("gates-bad")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._old_gates_batch())
+        self._write_done_batch(repo, "002-2026-12-02-b", "not json")
+        self.assertEqual([b["batch"] for b in self._gates(repo)["batches"]], ["001-2026-12-01-a"])
+
+    def test_gates_text_prints_a_dash_for_missing_figures(self):
+        repo = self.make_repo("gates-text")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._old_gates_batch())
+        out = self.run_cfq("report", "gates", str(repo), check=True).stdout
+        self.assertIn("tester_share", out)
+        self.assertIn("001-2026-12-01-a", out)
+        self.assertIn("-", out.splitlines()[-1])
+        self.assertNotIn("None", out)
+
 # ---- phase 01: derivation helpers cfq_report.py's summary and the portal funnel through --
 # pure functions over a phase dict, no batch directory, no subprocess.
 
