@@ -1,3 +1,9 @@
+- batchNumber: 80
+  batch: 080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
+  branch: cfq/080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
+  base: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
+  started: 2026-12-14
+  status: in-progress
 - batchNumber: 79
   batch: 079-2026-12-13-token-audit-measurement-and-tester-fixes
   branch: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
