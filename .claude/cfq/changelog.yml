@@ -3,7 +3,39 @@
   branch: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
   base: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
   started: 2026-12-14
-  status: in-progress
+  status: done
+  finished: 2026-12-14
+  phases:
+    - phase: "01-empty-the-blocked-plugins-default"
+      status: "green"
+      summary: "Both blocked-plugins settings now default to an empty list; the test expectation, the schema defaults and the configuration docs follow."
+    - phase: "02-remove-the-unused-duration-helper"
+      status: "green"
+      summary: "Deleted the fmt_duration function from scripts/cfq_report.py and its two tests plus the section comment reference in tests/test_report.py."
+    - phase: "03-forbid-pattern-based-kills-in-the-tester"
+      status: "green"
+      summary: "Added the rule against stopping a process by pattern to the tester agent's Rules and a test that keeps it."
+    - phase: "04-match-left-out-claude-md-steps-by-number"
+      status: "green"
+      summary: "parse_deviation reads an optional step number, the tester brief exempts the step with that number (path match kept as fallback), leftOut stays {path, where}, and the worker's note format names the step."
+    - phase: "05-read-the-last-line-of-phase-commit-output"
+      status: "green"
+      summary: "cmd_commit parses the last non-empty line of the inner phase commit output, plus a test with a telemetry line before the result"
+    - phase: "06-count-every-tester-fix-round"
+      status: "green"
+      summary: "New `fixRounds` counter in the tester state: set to 0 in `tester brief` (fresh state and setdefault for older states), +1 on every failing report in `tester verdict`, never reset; documented in the module docstring."
+    - phase: "07-record-audit-critique-and-grep-outcomes"
+      status: "green"
+      summary: "batch audit done takes --applied and --proofread; planning close and telemetry record carry --critique-corrections and a derived dry_run_hits into the planning record; docs and tests updated"
+    - phase: "08-add-a-gates-report"
+      status: "green"
+      summary: "The verb `report gates <repo-root> [--last N] [--json]` with gates(), cmd_gates(), the sub-parser and usage lines, plus five gates tests."
+    - phase: "09-dry-run-must-match-nothing-greps"
+      status: "green"
+      summary: "A lint rule that runs a lone `git grep` check that must match nothing once and warns with verification-grep-hit about hits in files no phase of the batch or its dependencies changes, plus the template, quality-rule and plan-for-queue Step 13 text. The grep options are limited to an allowlist and the grep runs with the pager switched off."
+    - phase: "10-document-the-new-fields-and-verbs"
+      status: "green"
+      summary: "Documented the full tester state, step-number exemption, audit and planning-record fields and the gates report in CLAUDE.md and the README, corrected the language sentence, added the design-notes section and fixed the one test that still expected a blocked plugin."
 - batchNumber: 78
   batch: 078-2026-12-13-test-cost-check-timings-and-effort-escalation
   branch: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
