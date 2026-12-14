@@ -541,6 +541,18 @@ class SettingsTest(CfqTestCase):
         ).stdout.strip()
         self.assertEqual(got, "10", msg=f"env override maintenanceEvery -> got '{got}'")
 
+    def test_todo_stale_days_int_default_env(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "todoStaleDays").stdout.strip()
+        self.assertEqual(got, "30", msg=f"default todoStaleDays = '{got}', want 30")
+
+        proc = self.run_cfq("settings", "set", "todoStaleDays", "0", home=self.home)
+        self.assertNotEqual(proc.returncode, 0, msg="set todoStaleDays 0 should fail")
+
+        got = self.run_cfq(
+            "settings", "get", "todoStaleDays", home=self.home, env={"CFQ_TODO_STALE_DAYS": "7"}
+        ).stdout.strip()
+        self.assertEqual(got, "7", msg=f"env override todoStaleDays -> got '{got}'")
+
     # 7. codeLanguage, docLanguages, docLevel: defaults, set, invalid, env override, gone key
     def test_07_code_language_doc_languages_doc_level(self):
         got = self.run_clean(
@@ -1282,7 +1294,7 @@ class SettingsTest(CfqTestCase):
             },
             "limits": {
                 "stopUsed", "stopFiveHourPct", "stopSevenDayPct", "ctxWindowLimits",
-                "sessionStaleSeconds",
+                "sessionStaleSeconds", "todoStaleDays",
             },
             "language": {"codeLanguage", "docLanguages", "docLevel", "i18nExcludePatterns"},
             "maintenance": {

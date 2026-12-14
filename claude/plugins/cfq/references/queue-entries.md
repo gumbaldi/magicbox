@@ -105,10 +105,17 @@ own; pass `--batch <batch-name>` only once the lock is released.
 
 ## Follow-Up (`todo/<YYYY-MM-DD>-<slug>.md`)
 
-Same call, `note todo`: H1 title, one or two sentences describing what to do, optionally a `check:
-<shell-command>` line (exit `0` means done). `note todo` prints a non-fatal stderr warning when the
-body carries no `check:` line — the entry is still written, the warning only names that `note sweep`
-can never close it. Plus `## Origin`, same as above. `bin/cfq note sweep`
+`todo/` holds a step only the user can do by hand, or waiting for a condition. Anything that needs a
+decision or a code change is a `plan/` entry instead.
+
+Same call, `note todo`: H1 title, one or two sentences describing what to do, and a `check:
+<shell-command>` line (exit `0` means done) or a `due: YYYY-MM-DD` line. A body with neither is
+refused with `TODO_NEEDS_CHECK_OR_DUE` and nothing is written. Plus `## Origin`, same as above.
+`bin/cfq note todos <repo-root>` prints how many entries are waiting, snoozed (a `due:` date in the
+future), stale (waiting for `todoStaleDays` days or more) and unscheduled, with the oldest waiting
+entry and the next due date. `bin/cfq note snooze <repo-root> <entry> --until YYYY-MM-DD` moves an
+entry's `due:` line to a later date. `bin/cfq note schedule <repo-root>` runs once per repository
+that has older entries: every entry with neither line gets `due: <today + todoStaleDays days>`. `bin/cfq note sweep`
 is what executes those `check:` lines and closes the green entries — never a hand-run shell command.
 Write a `check:` that asserts the *outcome*, not a count of files that happen to hold it today: the
 entry asserting that four `SKILL.md` files contain a clause has been unfalsifiably red since that

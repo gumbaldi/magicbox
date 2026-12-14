@@ -188,6 +188,7 @@ setting; the rule is fixed, never a judgment call.
 | `stopSevenDayPct` | `CFQ_STOP_SEVEN_DAY_PCT` | `95` | global, repo | seven-day rate-limit usage in percent at which `ifq` emits a `WARN` before starting another phase, instead of continuing silently; `-1` disables the check |
 | `ctxWindowLimits` | — | see `describe ctxWindowLimits` | global, repo | context-window size in tokens per model, keyed by whether the model gets the large window |
 | `sessionStaleSeconds` | `CFQ_SESSION_STALE_SECONDS` | `1800` | global, repo | seconds since a session transcript was last touched before it's considered stale (lock takeover, resume staleness) |
+| `todoStaleDays` | `CFQ_TODO_STALE_DAYS` | `30` | global, repo | days after which a waiting `todo/` entry counts as old and is flagged |
 
 ### Language & docs
 
