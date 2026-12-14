@@ -154,9 +154,10 @@ A tester checks each phase before its commit while `testerModel` is not `off` (d
 The worker stops at a staged tree, and the `cfq-phase-tester` agent re-runs the planned checks and
 matches every planned step against the diff. A pass lets the orchestrator commit the phase
 (`bin/cfq worker commit`). On a finding the same worker gets one fix round, then the phase goes to
-the next stronger worker model; where there is none, or the phase was already escalated, you are
-asked. A tester that fails twice (no usable report, or a changed staged tree) does not ask: the phase is
-committed unchecked, with a `Tester` warning line. A spec that fails in the tester's run is re-run
+a retry: the orchestrator may retry once with one step more effort and once with a stronger model
+from `workerModels`, in the order it judges fitting, or ask you straight away; after that you are
+asked. Each escalation is recorded in the phase's entry of the batch report. A tester that fails twice (no usable report, or a changed staged tree) does not
+ask: the phase is committed unchecked, with a `Tester` warning line. A spec that fails in the tester's run is re-run
 once on its own; if it then passes it is noted as `flaky:` and does not count as a failure. The tester's report must cover the briefed steps and checks: a
 report that misses a step, lists fewer checks than briefed or fails without naming one is rejected
 and counted, and `testerStrictReport false` switches that off. A check the worker could not run for a
@@ -274,6 +275,8 @@ still on the old layout needs an older plugin version to run the migration first
   `ifq` writes them, `/cfq` works them off for the current repo via `note sweep` (runs the `check:`
   lines and moves the green cards into `todo/done/`), An entry may
   carry a `check: <shell-command>` line — exit 0 means it is done.
+  Waiting entries show in the planning start and, with the age of the oldest one, in the queue
+  overview; `note snooze` pushes one to a later date.
 
 ```mermaid
 flowchart TB
@@ -311,7 +314,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 
 | Noun | Purpose |
 |---|---|
-| `batch` | Numbered batch identity: `allocate`/`reconcile` the ledger, `verify`/`recover` a batch's completion state, `ready` to clear `.planning` (it refuses while `.audit` exists). |
+| `batch` | Numbered batch identity: `allocate` the next number from the changelog and queue folders, `verify`/`recover` a batch's completion state, `ready` to clear `.planning` (it refuses while `.audit` exists). |
 | `branch` | Resolves and creates the per-batch branch (`plan`), checks a candidate name (`check`). |
 | `brief` | Renders a batch or single-phase announcement, or the closing banner (`--banner`), from the phase files on disk. |
 | `changelog` | Reads and writes the changelog (`changelogFile`, default `.claude/cfq/changelog.yml`) (`init`, `commit-message`, `commit`, `normalize`, status lookups). |
@@ -333,7 +336,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 | `registry` | The cross-repo repo list in `~/.claude/cfq/repos.json`. |
 | `planning` | `/pfq`'s two bundled protocol steps: `open` (security snapshot, batch allocation, queue snapshot) and `close` (lint, `batch ready`, telemetry record/sync/show, portal link; `--preflight injected|fallback` records which preflight path the session used), each one JSON result. |
 | `portal` | The report portal's data layer — `sync` writes the data files and the viewer shell, `rebuild` rewrites everything. |
-| `report` | The batch ledger (`report.json`) — `set-commit`, `skills`, `summary`, `last-failure`, `security`. |
+| `report` | The batch ledger (`report.json`) — `set-commit`, `skills`, `summary`, `last-failure`, `security`, `check-times`, `gates`. |
 | `resume` | Done/open phases, last commit, deviations, red-phase history for a batch. |
 | `runtime` | Session id, transcript path, model name, context usage — the one Claude-Code-specific adapter. |
 | `scan` | Every registered/discovered repo's queues, counted live from disk. |
@@ -455,6 +458,17 @@ closed (language findings, maintenance, security, changelog, errors). Everything
 summary, deviations and observations is written by scripts, at zero model-token cost. The file
 lives in the batch directory, so it travels with the batch into `done/` and is covered by the same
 `.git/info/exclude` entry as the rest of the queue.
+
+`bin/cfq report check-times <repo-root>` lists every check command of the repository with its median
+time, its latest time and its share of all check time, and names the commands that jumped or keep
+drifting up. The periodic maintenance run reads it.
+
+`bin/cfq report gates <repo-root> [--last N] [--json]` prints one row per finished batch (the last 8
+by default) with what the plan checks cost and found: the planning input tokens, the proof-reader's
+input tokens, the audit's runs, findings and applied findings, the self-critique's corrections, the
+tester's spawns, input tokens and share of the batch, and its fix rounds. `--json` prints the same
+figures as JSON. A dash means the figure was not recorded for that batch, which is not the same as
+zero.
 
 Open `<repo>/.claude/cfq/reports/index.html` for the list of batches and their reports.
 
@@ -609,6 +623,9 @@ Change via `/cfq`, or `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings set [--repo <pat
 
 See [`docs/configuration.md`](docs/configuration.md) for the full settings reference, including
 the language and documentation-level settings.
+
+`conversationLevel` (`expert`, `developer`, `admin` or `eli5`; default `admin`) sets how simply
+questions, messages and plan summaries explain things.
 
 A repo can list the tools it needs in `requiredTools` (for example `py:pytest`): `/ifq` stops when
 one is missing, `/pfq` only warns. Entries are names that are looked up, never commands that are run.

@@ -91,6 +91,8 @@ language, in user-visible terms (what the user sees or does), not code identifie
   `description`. A list that is to be confirmed goes in the `question` text or a `preview`, within **Dialog Size**'s budget.
 - **Recommendation** — marked in the first option's `label` (`(Recommended)`) and named with `➡️`
   in the `question` text.
+- **Level** — question and option texts follow the active `conversationLevel`
+  (`<plugin-root>/references/conversation-level.md`); at the default `admin` nothing extra is read.
 
 Text before the call is allowed as a courtesy for readers of the scrollback, but is never the only
 place a fact lives. Code names may appear in parentheses after the plain description, never

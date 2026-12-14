@@ -75,7 +75,8 @@ written in every `language.docLanguages` entry before it goes green, per
 `<plugin-root>/references/doc-style.md` or the target repo's own `docs/STYLE.md` if one exists.
 Never delegate implementation, test writing or documentation themselves — only research and
 green-run filtering, per `<plugin-root>/references/ifq-phase.md`'s **Research and Verification
-Delegation**.
+Delegation**. Tests the phase adds or changes follow `<plugin-root>/references/ifq-phase.md`'s
+**Test Isolation and Timing**.
 
 Before finalizing the report, run the same mandatory file-scope comparison `<plugin-root>/references/ifq-classic.md` runs before
 closing every green phase — `<plugin-root>/references/ifq-phase.md`'s **File-Scope Deviation** —
@@ -90,7 +91,9 @@ not let it make that edit, it does not work around them (no `Bash` write, no sub
 finishes every other step, adds `"omitted"` to `triggers`, and records one `deviations` entry per
 file in this form:
 
-`CLAUDE.md edit left out: <absolute path> — where: <heading or the existing sentence> — old: <exact existing text, or none> — new: <exact new text>`
+`CLAUDE.md edit left out: <absolute path> — where: <heading or the existing sentence> — step: <number of the numbered step in ## Changes that holds the edit> — old: <exact existing text, or none> — new: <exact new text>`
+
+The step number lets the checker skip that step even when its text names no path.
 
 The text is complete and ready to apply, never a paraphrase. A planned check that fails only
 because of the left-out edit is listed in `checks` as `skipped`, with `attempted` naming the
@@ -120,7 +123,7 @@ and cannot wait for an answer itself.
 
 ## When the phase is harder than planned
 
-Applies only when the briefing's `escalation.next` is not `null`. After reading the phase file
+Applies only when the briefing's `escalation.next` or `escalation.nextEffort` is not `null`. After reading the phase file
 and the files it names, and before the first edit where possible, judge whether the phase can be
 completed as written. End the run with `"status": "escalate"` when the phase needs a design
 decision its `## Changes` does not spell out, when the code it names differs materially from
@@ -131,8 +134,8 @@ The report then carries only `phase`, `status` and `handover`:
 harder>", "filesTouched": ["<absolute path>", …]}`. Commit nothing and call neither
 `commands.phaseCommit` nor `commands.phaseRecordRed` — the phase is not finished and not failed.
 
-When `escalation.next` is `null`, there is no stronger model to hand to: use `"status":
-"question"` instead, as described above.
+When both are `null`, there is nothing to hand to: use `"status": "question"` instead, as
+described above.
 
 ## Report
 
@@ -178,7 +181,8 @@ entries.
 
 `implemented`, `verification`, `deviations`, `observations`, the `reason` of a skipped check,
 `question` and the `title` of an `outOfScope` finding follow **Plain Messages** in
-`<plugin-root>/references/output-format.md`, written in `codeLanguage`. The
+`<plugin-root>/references/output-format.md`, at the level the briefing's `conversationLevel` names
+(`<plugin-root>/references/conversation-level.md`), written in `codeLanguage`. The
 `CLAUDE.md edit left out:` deviation keeps its fixed form, and a `reason` that depends on it keeps
 its fixed start.
 

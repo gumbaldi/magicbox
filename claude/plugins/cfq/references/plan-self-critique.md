@@ -130,8 +130,10 @@ never sees: a phase whose `Verification` depends on a file only a later phase cr
      question. The wait applies whether or not `auditBarrier` is on — the setting only removes the
      script-level refusal in `batch ready`.
   4. When the result of every spawned agent has arrived: apply the fixes for the findings of both
-     (**How findings are handled**), run `bin/cfq batch audit "<batch-dir>" done --findings <n>`,
-     where `<n>` counts the entries of both lists, print the `Phase Audit` line and then the
+     (**How findings are handled**), run `bin/cfq batch audit "<batch-dir>" done --findings <n> --applied <m> --proofread <ran|off|no-cheaper-phase>`,
+     where `<n>` counts the entries of both lists, `<m>` counts the findings that led to an edit of a
+     plan file and the `--proofread` value is the state the `Proof-Read` line reports (`ran` for ✅
+     and ⚠️, `off`, `no-cheaper-phase`), print the `Phase Audit` line and then the
      `Proof-Read` line, and continue with **Maintenance** and then `bin/cfq planning close`, which
      runs the lint.
 - **Who.** One Explore subagent on `planningPolicy.planExploreModelComplex` with effort

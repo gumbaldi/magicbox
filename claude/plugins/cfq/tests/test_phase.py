@@ -327,6 +327,46 @@ class TestPhase(CfqTestCase):
         self.assertEqual(self.json_out(proc)["parkedPlanEntries"], [])
         self.assertEqual(self._plan_files(repo), [])
 
+    def _escalation_log(self, batch, phase):
+        entries = [{"kind": "effort", "from": "high", "to": "xhigh"},
+                   {"kind": "model", "from": "haiku", "to": "sonnet"}]
+        (batch / ".escalation-log.json").write_text(json.dumps({"phase": phase, "entries": entries}))
+        return entries
+
+    def test_commit_copies_the_escalation_log_into_the_entry(self):
+        repo, batch = self._git_batch("esc-commit-repo", "043-2026-03-02-esctopic")
+        self._write_phase_md(batch, "01-a")
+        self._write_report(batch, [])
+        self._stage_change(repo)
+        entries = self._escalation_log(batch, "01-a")
+        pf = self._phase_file(batch, {"phase": "01-a", "status": "green", "summary": "ok"})
+        proc = self.run_cfq("phase", "commit", str(batch), str(pf), str(self._message_file(batch)))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._report_json(batch)["phases"][0]["escalations"], entries)
+        self.assertFalse((batch / ".escalation-log.json").exists())
+
+    def test_record_copies_the_escalation_log_into_the_entry(self):
+        batch = self._batch("2026-02-10-esc")
+        self._write_phase_md(batch, "04-other-slug")
+        self._write_report(batch, [])
+        entries = self._escalation_log(batch, "04-other-slug")
+        pf = self._phase_file(batch, {"phase": "04-other-slug", "status": "red", "errors": ["x"]})
+        proc = self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._report_json(batch)["phases"][0]["escalations"], entries)
+        self.assertFalse((batch / ".escalation-log.json").exists())
+
+    def test_escalation_log_of_another_phase_is_ignored_and_kept(self):
+        batch = self._batch("2026-02-11-esc")
+        self._write_phase_md(batch, "04-other-slug")
+        self._write_report(batch, [])
+        self._escalation_log(batch, "09-elsewhere")
+        pf = self._phase_file(batch, {"phase": "04-other-slug", "status": "red", "errors": ["x"]})
+        proc = self.run_cfq("phase", "record", str(batch), str(pf), "--no-telemetry")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("escalations", self._report_json(batch)["phases"][0])
+        self.assertTrue((batch / ".escalation-log.json").exists())
+
     def test_commit_green_routine_moves_records_commits_and_pushes(self):
         repo, batch = self._git_batch("commit-repo", "042-2026-03-01-committopic")
         self._write_phase_md(batch, "01-a")

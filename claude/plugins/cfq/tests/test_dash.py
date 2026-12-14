@@ -813,6 +813,16 @@ class TestDashRenderPinnedPreShared(unittest.TestCase):
             "setup wizard   /cfq setup",
         )
 
+    def test_todo_cell_shows_oldest_age(self):
+        base = {"plan": 0, "open": 0, "done": 0, "reports": 0, "status": "OK"}
+        repos = [
+            {**base, "name": "with-todo", "path": "/x/with-todo", "todo": 1, "todoOldestDays": 7},
+            {**base, "name": "no-todo", "path": "/x/no-todo", "todo": 0, "todoOldestDays": None},
+        ]
+        out = cfq_dash.render_body(repos, None, [], False, "", "", "")
+        self.assertIn("| with-todo | 0 | 1 (oldest 7d) | 0/0 | 0 | OK |", out)
+        self.assertIn("| no-todo | 0 | 0 | 0/0 | 0 | OK |", out)
+
     def test_render_body_byte_identical_with_queue_entries(self):
         # Also pins the :258 two-column ACTIONS block for both a short left value ("view
         # reports", 12 chars) and the longest one ("set / remove a dependency", 25 chars) -- the

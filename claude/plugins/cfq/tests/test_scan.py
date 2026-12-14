@@ -2,8 +2,10 @@
 
 import json
 import os
+import pathlib
 import time
 import unittest
+from datetime import date
 
 from cfq_testlib import CfqTestCase, write_status
 
@@ -18,6 +20,19 @@ class ScanTest(CfqTestCase):
     def _scan(self, *args):
         proc = self.run_cfq("scan", *args, env={"CFQ_SCAN_ROOTS": str(self.tmp)})
         return proc.stdout
+
+    def test_todo_oldest_days_in_repo_record(self):
+        with_todo = self.tmp / "with-todo" / ".claude" / "cfq"
+        (with_todo / "todo").mkdir(parents=True)
+        (with_todo / "todo" / "2026-01-01-a.md").write_text("# A\n\ncheck: true\n")
+        without = self.tmp / "without-todo" / ".claude" / "cfq" / "impl"
+        without.mkdir(parents=True)
+        data = json.loads(self._scan())
+        rec = {pathlib.Path(r["path"]).name: r for r in data["repos"]}
+        self.assertEqual(rec["with-todo"]["todo"], 1)
+        self.assertEqual(rec["with-todo"]["todoOldestDays"], (date.today() - date(2026, 1, 1)).days)
+        self.assertEqual(rec["without-todo"]["todo"], 0)
+        self.assertIsNone(rec["without-todo"]["todoOldestDays"])
 
     def test_scan_fixtures(self):
         tmp = self.tmp

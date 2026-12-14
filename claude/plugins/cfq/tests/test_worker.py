@@ -384,7 +384,9 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
             with self.subTest(phase_model=phase_model, settings=settings):
                 body = self._resolved(phase_model, dict(settings, workerModels=[]))
                 self.assertEqual(body["model"], phase_model, body)
-                self.assertEqual(body["escalation"], {"next": expected}, body)
+                self.assertEqual(
+                    body["escalation"], {"next": expected, "nextEffort": "xhigh", "used": []}, body,
+                )
 
     def test_default_model_counts_as_escalation_target(self):
         body = self._resolved("haiku", {
@@ -438,6 +440,92 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
                 body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
                 self.assertEqual((body["effort"], out["effort"]), (effort, effort), body)
                 self.assertEqual(body["exploreEfforts"], {"locate": "medium", "judge": "high"})
+
+    def test_worker_brief_carries_the_conversation_level(self):
+        self._phase("haiku")
+        self._settings()
+        self._brief()
+        body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+        self.assertEqual(body["conversationLevel"], "admin", body)
+
+        self._settings(conversationLevel="developer")
+        self._brief()
+        body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+        self.assertEqual(body["conversationLevel"], "developer", body)
+
+    def _log(self):
+        return json.loads((self.batch_dir / ".escalation-log.json").read_text())
+
+    def test_effort_override_next_raises_one_step(self):
+        rows = [("haiku\nEffort: medium", {}, "high"), ("haiku", {}, "xhigh")]
+        for model_block, settings, effort in rows:
+            with self.subTest(model_block=model_block):
+                self._phase(model_block)
+                self._settings(**settings)
+                out = self.json_out(self._brief("--effort-override", "next"))
+                body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+                self.assertEqual((body["effort"], out["effort"]), (effort, effort), body)
+
+    def test_effort_override_at_the_top_is_refused(self):
+        self._phase("haiku")
+        self._settings(workerEffort="max")
+        proc = self._brief("--effort-override", "next")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stderr)["status"], "EFFORT_OVERRIDE_NOT_ALLOWED")
+        self.assertFalse((self.batch_dir / ".worker-brief.json").exists())
+        self.assertFalse((self.batch_dir / ".escalation-log.json").exists())
+
+    def test_effort_override_with_model_override_starts_from_the_setting(self):
+        self._phase("haiku\nEffort: low")
+        self._settings(workerEffort="medium", implModels=["sonnet", "haiku"])
+        body = self._read(self._brief("--model-override", "sonnet", "--effort-override", "next"))
+        self.assertEqual((body["model"], body["effort"]), ("sonnet", "high"), body)
+
+    def test_escalation_object_lists_next_steps_and_used_kinds(self):
+        self._phase("haiku")
+        self._settings(implModels=["sonnet", "haiku"], workerModels=[])
+        body = self._read(self._brief())
+        self.assertEqual(
+            body["escalation"], {"next": "sonnet", "nextEffort": "xhigh", "used": []}, body,
+        )
+        self._brief("--effort-override", "next")
+        body = self._read(self._brief())
+        self.assertEqual(body["escalation"]["used"], ["effort"], body)
+        self.assertIsNone(body["escalation"]["nextEffort"], body)
+        self.assertEqual(body["escalation"]["next"], "sonnet", body)
+        self._brief("--model-override", "sonnet")
+        body = self._read(self._brief())
+        self.assertEqual(body["escalation"]["used"], ["effort", "model"], body)
+        self.assertIsNone(body["escalation"]["next"], body)
+
+    def test_escalation_log_is_replaced_for_another_phase(self):
+        self._phase("haiku")
+        (self.batch_dir / "03-other.md").write_text(PHASE)
+        self._settings(implModels=["sonnet", "haiku"])
+        self._brief("--effort-override", "next")
+        proc = self.run_cfq("worker", "brief", str(self.batch_dir), "--phase", "03", "--effort-override", "next")
+        self.assertEqual(self.json_out(proc)["status"], "OK")
+        log = self._log()
+        self.assertEqual((log["phase"], len(log["entries"])), ("03-other", 1), log)
+        body = self._read(self._brief())
+        self.assertEqual(body["escalation"]["used"], [], body)
+
+    def test_effort_retry_after_a_model_retry_keeps_the_stronger_model(self):
+        self._phase("haiku")
+        self._settings(implModels=["sonnet", "haiku"], workerEffort="medium")
+        self._brief("--model-override", "sonnet")
+        body = self._read(self._brief("--effort-override", "next"))
+        self.assertEqual((body["model"], body["modelSource"]), ("sonnet", "escalated"), body)
+        self.assertEqual(body["effort"], "high", body)
+
+    def test_escalation_log_entries_record_from_and_to(self):
+        self._phase("haiku")
+        self._settings(implModels=["sonnet", "haiku"])
+        self._brief("--effort-override", "next")
+        self.assertEqual(self._log()["entries"], [{"kind": "effort", "from": "high", "to": "xhigh"}])
+        self._brief("--model-override", "sonnet")
+        self.assertEqual(self._log()["entries"][-1], {"kind": "model", "from": "haiku", "to": "sonnet"})
 
     def test_override_with_handover(self):
         self._phase("haiku")
@@ -1352,6 +1440,31 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertIn("exit 0", body["detail"])
         self.assertTrue(self.report_file.exists())
         self.assertTrue(self.commit_file.exists())
+
+    def test_m_a_progress_line_before_the_result_is_no_recovery(self):
+        self._hand_over()
+        env = {**self._base_env(), "HOME": str(self.home)}
+        real = cfq_worker.cfq_run
+
+        def with_progress_line(*a, **k):
+            proc = real(*a, env=env)
+            return subprocess.CompletedProcess(
+                a, proc.returncode,
+                stdout="telemetry: 3 turns, 10 out / 20 in (5 cached)\n" + proc.stdout,
+                stderr=proc.stderr)
+
+        out, err, code = io.StringIO(), io.StringIO(), None
+        with mock.patch.object(cfq_worker, "cfq_run", with_progress_line), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                cfq_worker.cmd_commit(argparse.Namespace(batch_dir=str(self.batch_dir)))
+            except SystemExit as e:
+                code = e.code
+        self.assertIsNone(code, err.getvalue())
+        body = json.loads(out.getvalue())
+        self.assertEqual(body["status"], "OK")
+        self.assertNotIn("recovered", body)
+        self.assertFalse(body["statusLines"][0]["text"].endswith("recovered"), body["statusLines"])
 
 
 if __name__ == "__main__":

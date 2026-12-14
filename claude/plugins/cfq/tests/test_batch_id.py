@@ -1,6 +1,6 @@
 """Migrated from test-batch-id.sh.
 
-Self-test for scripts/cfq_batch_id.py -- allocation, renumbering and reconcile of the
+Self-test for scripts/cfq_batch_id.py -- allocation and renumbering of the
 numbered-batch-identity ledger.
 """
 
@@ -12,7 +12,7 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from cfq_testlib import CfqTestCase, PLUGIN_ROOT, CFQ_BIN
+from cfq_testlib import CfqTestCase, PLUGIN_ROOT, CFQ_BIN, write_changelog_block
 
 import cfq_batch_id
 
@@ -30,9 +30,6 @@ class BatchIdTest(CfqTestCase):
             ["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", message, *extra_args],
             check=True,
         )
-
-    def _reserve(self, repo, number, batch):
-        return self.run_cfq("changelog", "reserve", str(repo), str(number), batch)
 
     def _next(self, repo, date="2026-08-19", slug="example"):
         return self.run_cfq("batch", "next", str(repo), date, slug)
@@ -71,43 +68,43 @@ class BatchIdTest(CfqTestCase):
 
     def test_sequential_reserve_next(self):
         repo3 = self._plain_repo("repo3")
-        self._reserve(repo3, 1, "001-2026-08-01-a")
-        self._reserve(repo3, 2, "002-2026-08-02-b")
-        self._reserve(repo3, 9, "009-2026-08-03-c")
+        write_changelog_block(repo3, 1, "001-2026-08-01-a")
+        write_changelog_block(repo3, 2, "002-2026-08-02-b")
+        write_changelog_block(repo3, 9, "009-2026-08-03-c")
         out = self.json_out(self._next(repo3))
         self.assertEqual(out["formatted"], "010", "sequential reserve next")
 
     def test_gap_next_no_reuse(self):
         repo4 = self._plain_repo("repo4")
-        self._reserve(repo4, 1, "001-2026-08-01-a")
-        self._reserve(repo4, 4, "004-2026-08-02-b")
+        write_changelog_block(repo4, 1, "001-2026-08-01-a")
+        write_changelog_block(repo4, 4, "004-2026-08-02-b")
         out = self.json_out(self._next(repo4))
         self.assertEqual(out["formatted"], "005", "gap next")
 
     def test_two_to_three_digit_boundary(self):
         repo5 = self._plain_repo("repo5")
-        self._reserve(repo5, 99, "099-2026-08-01-a")
+        write_changelog_block(repo5, 99, "099-2026-08-01-a")
         out = self.json_out(self._next(repo5))
         self.assertEqual(out["formatted"], "100", "099 next")
 
     def test_width_exhausted_requires_migration(self):
         repo6 = self._plain_repo("repo6")
-        self._reserve(repo6, 999, "999-2026-08-01-a")
+        write_changelog_block(repo6, 999, "999-2026-08-01-a")
         proc = self._next(repo6)
         self.assertNotEqual(proc.returncode, 0, "width-exhausted next exited 0")
         self.assertEqual(self._status(proc), "BATCH_WIDTH_MIGRATION_REQUIRED", "width-exhausted status")
 
     def test_numeric_max_beats_lexicographic(self):
         repo7 = self._plain_repo("repo7")
-        self._reserve(repo7, 9, "009-2026-08-01-a")
-        self._reserve(repo7, 10, "010-2026-08-02-b")
+        write_changelog_block(repo7, 9, "009-2026-08-01-a")
+        write_changelog_block(repo7, 10, "010-2026-08-02-b")
         out = self.json_out(self._next(repo7))
         self.assertEqual(out["formatted"], "011", "numeric-max next")
 
     def test_legacy_unnumbered_dir_ignored(self):
         repo8 = self._plain_repo("repo8")
         (repo8 / ".claude/cfq/impl/2026-08-01-legacy-topic").mkdir(parents=True)
-        self._reserve(repo8, 3, "003-2026-08-01-a")
+        write_changelog_block(repo8, 3, "003-2026-08-01-a")
         out = self.json_out(self._next(repo8))
         self.assertEqual(out["formatted"], "004", "legacy dir influenced next")
 
@@ -124,31 +121,38 @@ class BatchIdTest(CfqTestCase):
     def test_changelog_number_higher_than_queue_wins(self):
         repo10 = self._plain_repo("repo10")
         (repo10 / ".claude/cfq/impl/002-2026-08-01-a").mkdir(parents=True)
-        self._reserve(repo10, 5, "005-2026-08-02-b")
+        write_changelog_block(repo10, 5, "005-2026-08-02-b")
         out = self.json_out(self._next(repo10))
         self.assertEqual(out["formatted"], "006", "changelog-higher next")
 
-    def test_queue_higher_than_changelog_is_ledger_mismatch(self):
+    def test_queue_higher_than_changelog_is_not_an_error(self):
         repo11 = self._plain_repo("repo11")
-        (repo11 / ".claude/cfq/impl/009-2026-08-01-a").mkdir(parents=True)
-        self._reserve(repo11, 5, "005-2026-08-02-b")
+        (repo11 / ".claude/cfq/impl/005-2026-08-01-a").mkdir(parents=True)
+        write_changelog_block(repo11, 3, "003-2026-08-02-b")
         proc = self._next(repo11)
-        self.assertNotEqual(proc.returncode, 0, "queue-higher next exited 0")
-        self.assertEqual(self._status(proc), "BATCH_LEDGER_MISMATCH", "queue-higher status")
+        self.assertEqual(proc.returncode, 0, "queue-higher next did not exit 0")
+        out = self.json_out(proc)
+        self.assertEqual(out["status"], "OK", "queue-higher status")
+        self.assertEqual(out["batchNumber"], 6, "queue-higher next number")
 
-    def test_allocate_creates_ledger_and_queue_dir(self):
+    def test_next_number_counts_finished_batch_directories(self):
+        repo = self._plain_repo("repo-fin")
+        (repo / ".claude/cfq/impl/done/005-2026-01-01-a").mkdir(parents=True)
+        out = self.json_out(self._next(repo))
+        self.assertEqual(out["batchNumber"], 6, "finished-batch directory not counted")
+
+    def test_old_parked_block_still_counts_for_the_next_number(self):
+        repo = self._plain_repo("repo-oldparked")
+        write_changelog_block(repo, 9, "009-2026-08-01-a")
+        out = self.json_out(self._next(repo))
+        self.assertEqual(out["batchNumber"], 10, "old parked block not counted")
+
+    def test_allocate_creates_queue_dir(self):
         repo12 = self._plain_repo("repo12")
         out = self.json_out(self._allocate(repo12, "2026-08-19", "my-feature"))
         self.assertEqual(out["status"], "OK", "allocate status")
         batch = out["batch"]
         self.assertEqual(batch, "001-2026-08-19-my-feature", "allocate batch")
-        target = repo12 / ".claude/cfq/changelog.yml"
-        text = target.read_text()
-        self.assertEqual(
-            len([l for l in text.splitlines() if l.startswith("- batchNumber:")]), 1,
-            "allocate did not reserve exactly one changelog entry",
-        )
-        self.assertIn("  status: parked\n", text, "allocate did not write status: parked")
         self.assertTrue(
             (repo12 / ".claude/cfq/impl" / batch).is_dir(),
             "allocate did not create the queue directory",
@@ -157,6 +161,20 @@ class BatchIdTest(CfqTestCase):
         # a second allocate call in the same repo advances past the first
         out2 = self.json_out(self._allocate(repo12, "2026-08-20", "second-feature"))
         self.assertEqual(out2["batch"], "002-2026-08-20-second-feature", "second allocate batch")
+
+    def test_allocate_leaves_the_changelog_untouched(self):
+        repo = self._plain_repo("repo-untouched")
+        target = repo / ".claude/cfq/changelog.yml"
+        write_changelog_block(repo, 1, "001-2026-08-01-old", status="in-progress")
+        before = target.read_bytes()
+        out = self.json_out(self._allocate(repo, "2026-08-19", "no-changelog"))
+        self.assertEqual(out["status"], "OK", "allocate status")
+        self.assertEqual(out["batch"], "002-2026-08-19-no-changelog", "allocate batch")
+        self.assertTrue(
+            (repo / ".claude/cfq/impl" / out["batch"] / ".planning").is_file(),
+            "allocate did not create the batch directory with its .planning marker",
+        )
+        self.assertEqual(target.read_bytes(), before, "allocate changed the changelog")
 
     def test_allocate_writes_planning_marker(self):
         # the marker's birth moves to `allocate` -- it exists from the moment the directory does,
@@ -176,27 +194,22 @@ class BatchIdTest(CfqTestCase):
         status = json.loads((repo / ".claude/cfq/impl" / out["batch"] / "status.json").read_text())
         self.assertEqual(status, {"schema": 1, "phases": {}})
 
-    def test_failed_allocate_does_not_leak_number(self):
-        # simulated failure after changelog reservation never allows the number to be reused: make
-        # the impl directory unwritable so allocate's own mkdir fails after the changelog reserve
-        # succeeds. The invariant: a queue directory never exists without its ledger entry, so on
-        # this failure the *ledger entry* is the state that may remain (recoverable -- reconcile
-        # reports it, a retry moves past it) and the *directory* must not exist (that's the state
-        # that breaks numbering).
+    def test_allocate_failure_consumes_no_number(self):
+        # make the impl directory unwritable so allocate's own mkdir fails; nothing is reserved
+        # (the changelog is not touched, no directory exists), so the same number is offered again
         repo13 = self._plain_repo("repo13")
         self.run_cfq("layout", "ensure", str(repo13), check=True)
         impl_dir = repo13 / ".claude/cfq/impl"
+        first = self.json_out(self._next(repo13))["batchNumber"]
         impl_dir.chmod(0o555)
         try:
             proc = self._allocate(repo13, "2026-08-19", "blocked")
             self.assertNotEqual(proc.returncode, 0, "colliding allocate exited 0")
         finally:
             impl_dir.chmod(0o755)
-        self.assertEqual(self._status(proc), "INTERNAL_ERROR", "colliding allocate status")
-        max_out = self.run_cfq("changelog", "max-batch-number", str(repo13))
-        self.assertEqual(
-            max_out.stdout.strip(), "1", "failed allocate did not consume number 1 (ledger entry lost)",
-        )
+        out = self.json_out(proc)
+        self.assertEqual(out["status"], "INTERNAL_ERROR", "colliding allocate status")
+        self.assertIn("nothing was reserved", out["detail"], "failure message does not say so")
         self.assertFalse(
             (impl_dir / "001-2026-08-19-blocked").exists(),
             "failed allocate left an orphaned queue directory",
@@ -205,20 +218,17 @@ class BatchIdTest(CfqTestCase):
             list(impl_dir.rglob(".planning")),
             "failed allocate left a .planning marker somewhere under impl/",
         )
-        action13 = self.json_out(proc)["action"]
-        self.assertIn(
-            ".claude/cfq/changelog.yml", action13,
-            "failed-allocate action does not name the resolved changelog path",
-        )
+        again = self.json_out(self._next(repo13))["batchNumber"]
+        self.assertEqual(again, first, "failed allocate consumed a number")
         out2 = self.json_out(self._allocate(repo13, "2026-08-19", "retry"))
         self.assertEqual(
-            out2["batch"], "002-2026-08-19-retry", "retry after failed allocate reused number 1",
+            out2["batch"], "001-2026-08-19-retry", "retry after failed allocate skipped number 1",
         )
 
     def test_malformed_numbered_dir_ignored(self):
         repo14 = self._plain_repo("repo14")
         (repo14 / ".claude/cfq/impl/0ab-2026-08-19-bad").mkdir(parents=True)
-        self._reserve(repo14, 2, "002-2026-08-01-a")
+        write_changelog_block(repo14, 2, "002-2026-08-01-a")
         out = self.json_out(self._next(repo14))
         self.assertEqual(out["formatted"], "003", "malformed dir influenced next")
 
@@ -267,7 +277,7 @@ class BatchIdTest(CfqTestCase):
     def test_width_migration_blocked_when_queue_active(self):
         repo18 = self._plain_repo("repo18")
         (repo18 / ".claude/cfq/impl/2026-08-01-still-active").mkdir(parents=True)
-        self._reserve(repo18, 999, "999-2026-08-01-a")
+        write_changelog_block(repo18, 999, "999-2026-08-01-a")
         (repo18 / ".claude/cfq/impl/done/999-2026-08-01-a").mkdir(parents=True)
         target = repo18 / ".claude/cfq/changelog.yml"
         before = target.read_text()
@@ -297,9 +307,9 @@ class BatchIdTest(CfqTestCase):
         # becomes width 4 (legacy unnumbered dirs untouched, sort order stays numeric), then
         # 1000-... is allocated
         repo19 = self._plain_repo("repo19")
-        self._reserve(repo19, 1, "001-2026-08-01-a")
-        self._reserve(repo19, 99, "099-2026-08-02-b")
-        self._reserve(repo19, 999, "999-2026-08-03-c")
+        write_changelog_block(repo19, 1, "001-2026-08-01-a")
+        write_changelog_block(repo19, 99, "099-2026-08-02-b")
+        write_changelog_block(repo19, 999, "999-2026-08-03-c")
         done = repo19 / ".claude/cfq/impl/done"
         for name in ("001-2026-08-01-a", "099-2026-08-02-b", "999-2026-08-03-c", "2026-08-01-legacy-topic"):
             (done / name).mkdir(parents=True)
@@ -342,7 +352,7 @@ class BatchIdTest(CfqTestCase):
 
     def test_generic_width_migration_4_to_5(self):
         repo20 = self._plain_repo("repo20")
-        self._reserve(repo20, 9999, "9999-2026-08-01-a")
+        write_changelog_block(repo20, 9999, "9999-2026-08-01-a")
         (repo20 / ".claude/cfq/impl/done/9999-2026-08-01-a").mkdir(parents=True)
         out = self.json_out(self._allocate(repo20, "2026-08-19", "next-after-5"))
         self.assertEqual(out["status"], "OK", "4->5 allocate status")
@@ -362,7 +372,7 @@ class BatchIdTest(CfqTestCase):
     def test_migration_collision_before_rename(self):
         repo21 = self._plain_repo("repo21")
         (repo21 / ".claude/cfq/impl/done/0999-2026-08-01-a").mkdir(parents=True)
-        self._reserve(repo21, 999, "999-2026-08-01-a")
+        write_changelog_block(repo21, 999, "999-2026-08-01-a")
         target = repo21 / ".claude/cfq/changelog.yml"
         before = target.read_text()
         proc = self._allocate(repo21, "2026-08-19", "collide")
@@ -380,8 +390,8 @@ class BatchIdTest(CfqTestCase):
 
     def test_interrupted_migration_recovers(self):
         repo22 = self._plain_repo("repo22")
-        self._reserve(repo22, 1, "0001-2026-08-01-a")
-        self._reserve(repo22, 2, "002-2026-08-02-b")
+        write_changelog_block(repo22, 1, "0001-2026-08-01-a")
+        write_changelog_block(repo22, 2, "002-2026-08-02-b")
         done = repo22 / ".claude/cfq/impl/done"
         (done / "0001-2026-08-01-a").mkdir(parents=True)
         (done / "002-2026-08-02-b").mkdir(parents=True)
@@ -414,94 +424,6 @@ class BatchIdTest(CfqTestCase):
             re.search(r"(^|[^A-Za-z])git([^A-Za-z]|$)", text),
             "cfq_batch_id.py performs Git operations (width migration must never touch Git)",
         )
-
-    def test_action_names_configured_changelog_path_not_default(self):
-        # the reported bug: a non-default changelogFile must appear verbatim in the action, never
-        # the hardcoded default -- this is the assertion that fails against the pre-fix code
-        repo23 = self._plain_repo("repo23")
-        (repo23 / ".claude/cfq/impl/003-2026-08-01-a").mkdir(parents=True)
-        self._set_changelog_file("cfq.changelog.yml")
-        try:
-            proc = self._next(repo23)
-            self.assertNotEqual(proc.returncode, 0, "mismatched-path next exited 0")
-        finally:
-            self._set_changelog_file(".claude/cfq/changelog.yml")
-        self.assertEqual(self._status(proc), "BATCH_LEDGER_MISMATCH", "mismatched-path status")
-        action23 = self.json_out(proc)["action"]
-        self.assertIn(
-            "cfq.changelog.yml", action23, "action does not name the configured changelog path",
-        )
-        self.assertNotIn(
-            ".claude/cfq/changelog.yml", action23, "action still names the hardcoded default path",
-        )
-        self.assertIn(
-            "cfq batch reconcile", action23, "action does not name the repair command",
-        )
-
-    def test_reconcile_reports_orphan_dir(self):
-        repo24 = self._plain_repo("repo24")
-        (repo24 / ".claude/cfq/impl/005-2026-08-19-orphan").mkdir(parents=True)
-        proc = self.run_cfq("batch", "reconcile", str(repo24))
-        self.assertNotEqual(proc.returncode, 0, "reconcile with an orphaned directory exited 0")
-        out = self.json_out(proc)
-        self.assertEqual(out["status"], "OK", "reconcile status")
-        self.assertEqual(len(out["orphanDirs"]), 1, "reconcile orphanDirs count")
-        self.assertEqual(out["orphanDirs"][0], "005-2026-08-19-orphan", "reconcile orphanDirs[0]")
-        self.assertEqual(out["dirMax"], 5, "reconcile dirMax")
-
-    def test_reconcile_fix_resolves_orphan_dir(self):
-        repo25 = self._plain_repo("repo25")
-        (repo25 / ".claude/cfq/impl/006-2026-08-19-orphan").mkdir(parents=True)
-        out = self.json_out(self.run_cfq("batch", "reconcile", str(repo25), "--fix"))
-        self.assertEqual(len(out["orphanDirs"]), 0, f"reconcile --fix left orphanDirs non-empty: {out}")
-        target25 = (repo25 / ".claude/cfq/changelog.yml").read_text()
-        self.assertIn(
-            "  batch: 006-2026-08-19-orphan\n", target25,
-            "reconcile --fix did not reserve the orphaned directory",
-        )
-        self.assertIn("  status: parked\n", target25, "reconcile --fix did not write status: parked")
-        second = self.run_cfq("batch", "reconcile", str(repo25))
-        self.assertEqual(second.returncode, 0, "second reconcile run should be clean")
-
-    def test_reconcile_nothing_to_do(self):
-        repo26 = self._plain_repo("repo26")
-        out = self.json_out(self.run_cfq("batch", "reconcile", str(repo26)))
-        self.assertEqual(out["status"], "OK", "empty-repo reconcile status")
-        self.assertEqual(len(out["orphanDirs"]), 0, "empty-repo reconcile orphanDirs not empty")
-        self.assertEqual(len(out["orphanEntries"]), 0, "empty-repo reconcile orphanEntries not empty")
-
-    def test_reconcile_never_fixes_orphan_entry(self):
-        # edge: a ledger entry with no directory (an abandoned reservation) is reported but never
-        # "fixed" by --fix -- it never deletes anything and never touches this category
-        repo27 = self._plain_repo("repo27")
-        self._reserve(repo27, 8, "008-2026-08-19-abandoned")
-        out = self.json_out(self.run_cfq("batch", "reconcile", str(repo27), "--fix"))
-        self.assertEqual(len(out["orphanEntries"]), 1, "abandoned-reservation reconcile orphanEntries count")
-        self.assertEqual(
-            out["orphanEntries"][0], "008-2026-08-19-abandoned", "abandoned-reservation orphanEntries[0]",
-        )
-        self.assertFalse(
-            (repo27 / ".claude/cfq/impl/008-2026-08-19-abandoned").exists(),
-            "reconcile --fix created a directory for an abandoned reservation",
-        )
-        self.assertEqual(
-            len(out["orphanDirs"]), 0, "abandoned-reservation reconcile unexpectedly reports orphanDirs",
-        )
-
-    def test_reconcile_error_object_has_required_fields(self):
-        repo28 = self._plain_repo("repo28")
-        self._set_changelog_file("")
-        try:
-            proc = self.run_cfq("batch", "reconcile", str(repo28))
-            self.assertNotEqual(proc.returncode, 0, "disabled-changelog reconcile exited 0")
-        finally:
-            self._set_changelog_file(".claude/cfq/changelog.yml")
-        out = self.json_out(proc)
-        self.assertEqual(out["status"], "BATCH_CHANGELOG_REQUIRED", "disabled-changelog reconcile status")
-        for key in ("status", "detail", "action"):
-            self.assertTrue(
-                out.get(key), f"disabled-changelog reconcile error missing/empty field {key}",
-            )
 
     # ---- ready (phase 04: `.planning` removal, no trash -- a heartbeat marker carries no
     # content) -------------------------------------------------------------------------------
@@ -642,6 +564,31 @@ class AuditBarrierTest(CfqTestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertTrue((batch_dir / ".planning").exists())
         self.assertTrue((batch_dir / ".audit").exists())
+
+    def _last_audit(self, batch_dir):
+        return json.loads((batch_dir / "report.json").read_text())["audit"][-1]
+
+    def test_audit_done_records_applied_and_proofread(self):
+        batch_dir = self._batch("repo-au3a")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        self.run_cfq("batch", "audit", str(batch_dir), "done", "--findings", "3", "--applied", "2",
+                     "--proofread", "ran", check=True)
+        entry = self._last_audit(batch_dir)
+        self.assertEqual((entry["findings"], entry["applied"], entry["proofread"]), (3, 2, "ran"))
+
+    def test_audit_done_without_the_new_flags_keeps_the_old_shape(self):
+        batch_dir = self._batch("repo-au3b")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        self.run_cfq("batch", "audit", str(batch_dir), "done", "--findings", "1", check=True)
+        entry = self._last_audit(batch_dir)
+        self.assertNotIn("applied", entry)
+        self.assertNotIn("proofread", entry)
+
+    def test_audit_done_rejects_an_unknown_proofread_value(self):
+        batch_dir = self._batch("repo-au3c")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        proc = self.run_cfq("batch", "audit", str(batch_dir), "done", "--proofread", "maybe")
+        self.assertNotEqual(proc.returncode, 0)
 
     def test_done_removes_marker_records_the_run_and_unblocks_ready(self):
         batch_dir = self._batch("repo-au4")

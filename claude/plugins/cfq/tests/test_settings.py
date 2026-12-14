@@ -213,8 +213,8 @@ class SettingsTest(CfqTestCase):
             "branchPerBatch": "true",
             "changelogFile": ".claude/cfq/changelog.yml",
             "htmlReport": "true",
-            "planBlockedPlugins": "superpowers",
-            "implBlockedPlugins": "superpowers",
+            "planBlockedPlugins": "",
+            "implBlockedPlugins": "",
             "telemetrySyncRepo": "",
         }
         with tempfile.TemporaryDirectory() as reg_home, self._home_as(reg_home):
@@ -540,6 +540,49 @@ class SettingsTest(CfqTestCase):
             "settings", "get", "maintenanceEvery", home=self.home, env={"CFQ_MAINTENANCE_EVERY": "10"}
         ).stdout.strip()
         self.assertEqual(got, "10", msg=f"env override maintenanceEvery -> got '{got}'")
+
+    def test_conversation_level_enum_default_env(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "conversationLevel").stdout.strip()
+        self.assertEqual(got, "admin", msg=f"default conversationLevel = '{got}', want admin")
+
+        listed = self.run_cfq("settings", "list", home=self.home, check=True).stdout
+        self.assertIn("conversationLevel", listed)
+        self.assertIn("admin", [ln for ln in listed.splitlines() if "conversationLevel" in ln][0])
+
+        self.run_cfq("settings", "set", "conversationLevel", "eli5", home=self.home, check=True)
+        got = self.run_cfq("settings", "get", "conversationLevel", home=self.home).stdout.strip()
+        self.assertEqual(got, "eli5", msg=f"set conversationLevel eli5 -> got '{got}'")
+
+        proc = self.run_cfq("settings", "set", "conversationLevel", "junior", home=self.home)
+        self.assertNotEqual(proc.returncode, 0, msg="set conversationLevel junior should fail")
+
+        got = self.run_cfq(
+            "settings", "get", "conversationLevel", home=self.home,
+            env={"CFQ_CONVERSATION_LEVEL": "expert"},
+        ).stdout.strip()
+        self.assertEqual(got, "expert", msg=f"env override conversationLevel -> got '{got}'")
+
+        with tempfile.TemporaryDirectory() as fixture_s:
+            self.run_cfq(
+                "settings", "set", "--repo", fixture_s, "conversationLevel", "developer",
+                home=self.home, check=True,
+            )
+            got = self.run_cfq(
+                "settings", "get", "--repo", fixture_s, "conversationLevel", home=self.home
+            ).stdout.strip()
+            self.assertEqual(got, "developer", msg=f"repo set conversationLevel -> got '{got}'")
+
+    def test_todo_stale_days_int_default_env(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "todoStaleDays").stdout.strip()
+        self.assertEqual(got, "30", msg=f"default todoStaleDays = '{got}', want 30")
+
+        proc = self.run_cfq("settings", "set", "todoStaleDays", "0", home=self.home)
+        self.assertNotEqual(proc.returncode, 0, msg="set todoStaleDays 0 should fail")
+
+        got = self.run_cfq(
+            "settings", "get", "todoStaleDays", home=self.home, env={"CFQ_TODO_STALE_DAYS": "7"}
+        ).stdout.strip()
+        self.assertEqual(got, "7", msg=f"env override todoStaleDays -> got '{got}'")
 
     # 7. codeLanguage, docLanguages, docLevel: defaults, set, invalid, env override, gone key
     def test_07_code_language_doc_languages_doc_level(self):
@@ -1282,9 +1325,9 @@ class SettingsTest(CfqTestCase):
             },
             "limits": {
                 "stopUsed", "stopFiveHourPct", "stopSevenDayPct", "ctxWindowLimits",
-                "sessionStaleSeconds",
+                "sessionStaleSeconds", "todoStaleDays",
             },
-            "language": {"codeLanguage", "docLanguages", "docLevel", "i18nExcludePatterns"},
+            "language": {"codeLanguage", "docLanguages", "docLevel", "conversationLevel", "i18nExcludePatterns"},
             "maintenance": {
                 "maintenanceEvery", "usePonytailAudit", "securityTimeoutSeconds",
                 "securityFindingsCap",

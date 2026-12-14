@@ -1129,3 +1129,60 @@ and does not know the worker's shell; in batch 142 the tester ran restored specs
 settings and rejected the phase. Rejected: `command grep` with a manual exclusion list (it sees caches
 and administration folders, and every exclusion has to be right by hand) and a new briefing field for
 the environment (a larger change to worker, report and tester for a case an inline assignment covers).
+
+## pfq/ifq: why tests are sized to the risk they cover
+
+Decided on 2026-12-13. Slow suites grow from tests added without asking what each one must catch, and
+a worker under time pressure then makes them fast by weakening them. Planning rule 13 and the worker
+section **Test Isolation and Timing** are runner-neutral prose, because runner-specific parallelism
+advice dates quickly and differs per project. The tester agent is unchanged: a phase that changes how
+tests run writes the expected case counts into its `Expected:` line, which the tester already compares
+with, and a baseline run would double the cost of the suite the rule is meant to shorten.
+
+## ifq: why check durations are measured per command from the transcript
+
+Decided on 2026-12-13. Durations come from the timestamps of the tool call and its result in the session
+transcripts, so they are deterministic: no model estimate and no extra tool call in the phase. The
+measure is per check command, because the per-case times a runner prints are not generic and would need
+one parser per runner. A call that ran in the background has no result in the transcript at the time of
+the commit and is skipped, so a phase can store fewer entries than it named commands. The outlier rules
+use medians with a floor of 60 seconds instead of a percentile, because a percentile always reports
+something, even for a healthy suite.
+
+## pfq: why the maintenance run reviews slow checks
+
+Decided on 2026-12-13. A suite grows slowly across many phases and no single phase shows the change, so
+the periodic maintenance run is the place that looks at the whole series. The data comes from the check
+durations in the batch ledgers through `bin/cfq report check-times`, so the run spends no turns
+searching logs. There is no setting for it, because the task costs one script call and `maintenanceEvery`
+set to 0 already switches the whole maintenance off.
+
+## ifq: why an escalation can raise the effort before the model
+
+Decided on 2026-12-13. With the default worker models there is no stronger model, so every escalation ended in a question to the user, and one step more effort is the cheapest retry and needs no other model. The orchestrator chooses between more effort, a stronger model and asking, because the handover text tells it what went wrong and no fixed trigger can read that. The choice is recorded in the ledger as `escalations`, so it can be compared later. A model retry starts at the base effort, not at the raised one.
+
+## Measuring the checks before changing them
+
+Decided on 2026-12-13. Batch 079 measures the checks and changes no default: the tester, the audit and the proof-reader run as before. The records so far show only whether a fix was asked for, not how often, and no batch ran with a check switched off, so a decision to keep, shrink or drop a check would rest on too little. The next batch uses the numbers this one collects, and the quality threshold for dropping a check is set when that batch is planned.
+
+`fixRounds` is a new counter next to `rounds`, because the portal reads `rounds` as a 0/1 flag. The new counter grows with every failing tester report and is never reset.
+
+The self-critique records only its number of corrections (`critique_corrections`). Its cost cannot be separated from the planning session without changing its design, so a cost figure would be a guess.
+
+The dry run of the `Verification` greps at planning close has no setting, by the user's decision: it only warns, and it skips bundles, pipes, variables and anything it cannot read. Its warning count is recorded as `dry_run_hits`, so its effect can still be compared.
+
+## Batch numbers come from the queue directories
+
+Decided on 2026-12-14. Planning a batch used to write a parked block into the versioned changelog, which nothing committed, so the file stayed modified until implementation started and `ifq` had to stash and commit it. The folder `batch allocate` creates under the allocation lock already is the reservation, so the next number is now the highest one found in the changelog and in the folders under `impl/` and `impl/done/`, plus one, and the changelog gains an entry only when implementation starts. A deleted folder frees its number, and two machines still do not see each other's folders, as before. Parked blocks that older versions wrote stay readable and are replaced when the batch starts; they are not migrated. The `reconcile` verb of `batch` and the `reserve` verb of `changelog` repaired or wrote only that block and are removed; `BATCH_LEDGER_MISMATCH` remains for identifiers of mixed width.
+
+## Conversation level
+
+Decided on 2026-12-14. The reader of cfq's questions, messages and plan summaries was fixed as "a junior system administrator" in several files and the user could not change it. One setting, `conversationLevel`, now chooses the reader for conversation and plans alike, so a user does not tune two settings that would drift apart. It also reaches the worker and the checker through their briefings, because their messages are read by the same person.
+
+The level steers terms and background, not length. Length already has its own control (`dialogLines` and the format rules), and a level that also cut or stretched text would make two settings fight over the same output.
+
+The four levels are `expert` (a developer who knows cfq), `developer` (a developer who has not studied cfq), `admin` (a junior system administrator) and `eli5` (no technical background). Each is three lines in `references/conversation-level.md`: reader, terms, background.
+
+The research found no single standard. Common practice is a length control, a jargon rule and a trigger for teaching-style output. Claude Code's own output styles steer teaching and length, not the reader, so they are not used here (integration stays out of scope).
+
+`admin` is the default and keeps the wording that was already in `output-format.md`, `batch-context.md`, `phase-quality.md` and the agent definitions. A session at the default reads nothing extra; each place adds one sentence that sends another level to the reference. A plan or entry already written is not rewritten when the level changes.

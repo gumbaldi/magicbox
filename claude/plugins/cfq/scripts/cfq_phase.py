@@ -42,7 +42,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import cfq_changelog  # noqa: E402
 import cfq_registry  # noqa: E402
 import cfq_report  # noqa: E402
-from cfq_lib import errors, findings, hook_trust, phase_state, portal_hook, render, text  # noqa: E402
+from cfq_lib import errors, escalation, findings, hook_trust, phase_state, portal_hook, render, text  # noqa: E402
 from cfq_lib.proc import git as proc_git, settings_get  # noqa: E402
 
 PROG = "cfq_phase.py"
@@ -117,6 +117,15 @@ def _park_findings(phase_obj, batch_dir, repo_root):
     return findings.park_out_of_scope(entries, batch_dir, phase_obj["phase"], repo_root)
 
 
+def _with_escalations(batch_dir, phase_id, phase_obj, phase_json):
+    """`phase_json` with the batch's escalation log of this phase added as `escalations`; the text
+    unchanged when the log holds no entries for the phase."""
+    entries = escalation.read_entries(batch_dir, phase_id)
+    if not entries:
+        return phase_json
+    return json.dumps({**phase_obj, "escalations": entries}, ensure_ascii=False)
+
+
 def cmd_record(args):
     dir_ = args.dir
     if not pathlib.Path(dir_).is_dir():
@@ -155,6 +164,7 @@ def cmd_record(args):
     if phase_state.locate(batch_dir, phase_id) is None:
         errors.die(f"{PROG} record: no such phase file {batch_dir / (phase_id + '.md')}")
 
+    phase_json = _with_escalations(batch_dir, phase_id, phase_obj, phase_json)
     snap = phase_state.snapshot(batch_dir, phase_id)
     try:
         new_path = phase_state.transition(
@@ -169,6 +179,7 @@ def cmd_record(args):
     except (SystemExit, OSError):
         phase_state.restore(batch_dir, phase_id, snap)
         raise
+    escalation.remove(batch_dir, phase_id)
 
     repo_root = portal_hook.repo_root_from_batch_dir(dir_)
     parked, failures = _park_findings(phase_obj, batch_dir, repo_root)
@@ -322,6 +333,7 @@ def cmd_commit(args):
         print(render.dump_json(result))
         sys.exit(1)
 
+    phase_json = _with_escalations(batch_dir, phase_id, phase_obj, phase_json)
     batch = pathlib.Path(dir_).name
     message = cfq_changelog.compose_commit_message(
         repo_root, batch, phase_id, "green", args.message_file
@@ -342,6 +354,7 @@ def cmd_commit(args):
         result["statusLines"] = [commit_status_line(result)]
         print(render.dump_json(result))
         sys.exit(1)
+    escalation.remove(batch_dir, phase_id)
 
     sha = proc_git(repo_root, "rev-parse", "HEAD").stdout.strip()
     cfq_report.set_commit(dir_, phase_id, sha, diffstat=commit_diffstat(repo_root, sha))

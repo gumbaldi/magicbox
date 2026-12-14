@@ -46,6 +46,7 @@ one JSON object. Then read the phase file at `phaseFile`.
 
 - Never edit, stage, unstage, commit or reset. The only thing you create is the temporary worktree
   of **Checks**.
+- Never stop a process by pattern (`pkill`, `killall`, `pkill -f`): a pattern can match processes of other sessions on the machine. Wait for a long command in the foreground with a timeout (`timeout 600 <command>`). A background command you started yourself is ended with `kill <pid>`, the pid taken from `$!` right after the start.
 - Give no opinion on code quality or style.
 - Filter large output (`tail`, `grep`).
 - A command that cannot run counts as `ok: false`, with the error as `observed`.
@@ -67,7 +68,8 @@ standard input:
 ```
 
 `observed`, `evidence` and `planError` follow **Plain Messages** in
-`<plugin-root>/references/output-format.md`; `observed` of a flaky check still starts with `flaky:`.
+`<plugin-root>/references/output-format.md`, at the level the briefing's `conversationLevel` names
+(`<plugin-root>/references/conversation-level.md`); `observed` of a flaky check still starts with `flaky:`.
 
 `planError` is optional and belongs only on a failed check or a missing step. `verdict` is
 `plan-error` only when every failed check and every missing step carries a `planError`; otherwise it

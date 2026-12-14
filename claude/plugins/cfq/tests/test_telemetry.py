@@ -218,6 +218,7 @@ class TelemetryTest(CfqTestCase):
             "cc_version", "from", "until", "wallclock_s", "active_s", "turns", "input", "output",
             "cache_read", "cache_creation", "billable_in", "Bash",
             "subagent_worker", "subagent_explore", "count", "since", "settled", "rev",
+            "critique_corrections", "dry_run_hits",
         }
         leaves = set(_leaf_keys(rec1))
         extra = leaves - allowed
@@ -939,6 +940,14 @@ class TelemetryTest(CfqTestCase):
         planning = json.loads((self.batch / "report.json").read_text())["planning"]
         self.assertEqual((planning["interview_depth"], planning["phase_count"]), ("thorough", 3))
 
+    def test_planning_record_carries_critique_corrections_and_dry_run_hits(self):
+        self._record(str(self.batch), "planning", "--depth", "quick",
+                     "--critique-corrections", "2", "--dry-run-hits", "1")
+        for rec in (self._last_record(),
+                    json.loads((self.batch / "report.json").read_text())["planning"]):
+            self.assertEqual((rec["critique_corrections"], rec["dry_run_hits"]), (2, 1))
+            self.assertIsInstance(rec["critique_corrections"], int)
+
     def test_planning_record_without_depth(self):
         self._record(str(self.batch), "planning")
         rec = self._last_record()
@@ -1398,6 +1407,130 @@ class TelemetryShowTest(CfqTestCase):
             },
             msg=f"layers = {out}",
         )
+
+
+def _result_line(ts, tool_use_id):
+    """The `user` line that answers a tool call: a tool_result block for `tool_use_id`."""
+    obj = {
+        "type": "user",
+        "timestamp": ts,
+        "message": {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": tool_use_id, "content": "ok"}],
+        },
+    }
+    return json.dumps(obj, separators=(",", ":"))
+
+
+PHASE_WITH_CHECK = "# Foo\n\n## Verification\n\n```bash\npython3 -m unittest x\n```\n\nExpected: OK.\n"
+
+
+class CheckTimingsRecordTest(CfqTestCase):
+    """`telemetry record ... phase <slug>` adds `checkTimings`/`checkSeconds` to the ledger entry."""
+
+    CALL = "cd /r && python3 -m unittest x 2>&1 | tail -3"
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self._repos_dir / "repo"
+        self.repo.mkdir()
+        self.run_clean("git", "init", "-q", cwd=self.repo)
+        self.batch = self.repo / ".claude" / "cfq" / "2026-01-01-demo"
+        (self.batch / "done").mkdir(parents=True)
+        (self.batch / "done" / "01-foo.md").write_text(PHASE_WITH_CHECK)
+
+        slug = re.sub(r"[^A-Za-z0-9]", "-", str(self.repo))
+        self.tdir = self.home / ".claude" / "projects" / slug
+        self.tdir.mkdir(parents=True)
+        self.transcript = self.tdir / "testsid.jsonl"
+        self.jsonl = self.repo / ".claude" / "cfq" / "telemetry.jsonl"
+
+        cfq_report.append_phase(
+            str(self.batch), '{"phase":"01-foo","status":"green","summary":"test"}',
+            record_telemetry=False,
+        )
+
+    def _call_lines(self, mid, tool_id, agent=None, seconds=12.5, command=None):
+        end = "2026-08-13T10:00:%06.3fZ" % (1 + seconds)
+        return [
+            _resp_line(
+                "2026-08-13T10:00:01.000Z", mid, 10,
+                [{"type": "tool_use", "id": tool_id, "name": "Bash",
+                  "input": {"command": command or self.CALL}}],
+                agent=agent,
+            ),
+            _result_line(end, tool_id),
+        ]
+
+    def _record(self, phase="01-foo"):
+        return self.run_cfq(
+            "telemetry", "record", str(self.batch), "phase", phase,
+            cwd=self.repo, env={"CLAUDE_CODE_SESSION_ID": "testsid"}, check=True,
+        )
+
+    def _last_entry(self):
+        return json.loads((self.batch / "report.json").read_text())["phases"][-1]
+
+    def test_check_timings_land_on_the_phase_entry(self):
+        self.transcript.write_text("\n".join(self._call_lines("msg_1", "toolu_1")) + "\n")
+        self._record()
+        entry = self._last_entry()
+        self.assertEqual(
+            entry["checkTimings"],
+            [{"command": "python3 -m unittest x", "by": "main", "seconds": 12.5, "runs": 1}],
+        )
+        self.assertEqual(entry["checkSeconds"], 12.5)
+
+    def test_tester_agent_calls_are_attributed_to_the_tester(self):
+        self.transcript.write_text(_resp_line("2026-08-13T10:00:00.000Z", "msg_m", 5) + "\n")
+        subdir = self.tdir / "testsid" / "subagents"
+        subdir.mkdir(parents=True)
+        (subdir / "agent-t1.jsonl").write_text(
+            "\n".join(self._call_lines("msg_t1", "toolu_t", agent="cfq:cfq-phase-tester")) + "\n"
+        )
+        _write_meta(subdir, "t1", "cfq:cfq-phase-tester")
+        self._record()
+        entry = self._last_entry()
+        self.assertEqual(
+            entry["checkTimings"],
+            [{"command": "python3 -m unittest x", "by": "tester", "seconds": 12.5, "runs": 1}],
+        )
+        self.assertEqual(entry["checkSeconds"], 12.5)
+
+    def test_no_verification_commands_means_no_fields(self):
+        self.transcript.write_text("\n".join(self._call_lines("msg_1", "toolu_1")) + "\n")
+        with self.subTest("phase file without a Verification block"):
+            (self.batch / "done" / "01-foo.md").write_text("# Foo\n\n## Summary\n\nx\n")
+            self._record()
+            entry = self._last_entry()
+            self.assertNotIn("checkTimings", entry)
+            self.assertNotIn("checkSeconds", entry)
+        with self.subTest("no transcript call matches"):
+            (self.batch / "done" / "01-foo.md").write_text(PHASE_WITH_CHECK)
+            self.transcript.write_text(
+                "\n".join(self._call_lines("msg_1", "toolu_1", command="ls -la")) + "\n"
+            )
+            self._record()
+            entry = self._last_entry()
+            self.assertNotIn("checkTimings", entry)
+            self.assertNotIn("checkSeconds", entry)
+
+    def test_fields_follow_the_last_phase_guard(self):
+        (self.batch / "done" / "02-bar.md").write_text(PHASE_WITH_CHECK)
+        self.transcript.write_text("\n".join(self._call_lines("msg_1", "toolu_1")) + "\n")
+        self._record("02-bar")
+        entry = self._last_entry()
+        self.assertEqual(entry["phase"], "01-foo")
+        self.assertNotIn("checkTimings", entry)
+        self.assertNotIn("checkSeconds", entry)
+
+    def test_timings_stay_out_of_the_telemetry_record(self):
+        self.transcript.write_text("\n".join(self._call_lines("msg_1", "toolu_1")) + "\n")
+        self._record()
+        rec = json.loads(self.jsonl.read_text().splitlines()[-1])
+        self.assertNotIn("checkTimings", rec)
+        self.assertNotIn("checkSeconds", rec)
+        self.assertNotIn("checkTimings", set(_leaf_keys(rec)))
 
 
 def _leaf_keys(obj):

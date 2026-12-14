@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Usage: cfq_planning.py open <repo-root> <YYYY-MM-DD> <slug>
-#        cfq_planning.py close <batch-dir> --depth quick|thorough|docs [--preflight injected|fallback]
+#        cfq_planning.py close <batch-dir> --depth quick|thorough|docs [--preflight injected|fallback] [--critique-corrections N]
 """The two bundle commands of a `plan-for-queue` session: `open` runs the security check, the batch
 allocation and the security snapshot, `close` runs lint, release, the planning telemetry and the
 portal link -- each in a fixed order, each printing one JSON object with a `statusLines` array.
@@ -145,6 +145,10 @@ def cmd_close(args):
     record_call = ("telemetry", "record", str(batch_dir), "planning", "--depth", args.depth)
     if args.preflight:
         record_call += ("--preflight", args.preflight)
+    dry_run_hits = sum(1 for w in warnings if "verification-grep-hit" in w)
+    record_call += ("--dry-run-hits", str(dry_run_hits))
+    if args.critique_corrections is not None:
+        record_call += ("--critique-corrections", str(args.critique_corrections))
     for step, call in (
         ("telemetry record", record_call),
         ("telemetry sync", ("telemetry", "sync", str(repo))),
@@ -193,6 +197,7 @@ def build_parser():
     p_close.add_argument("batch_dir")
     p_close.add_argument("--depth", required=True, choices=("quick", "thorough", "docs"))
     p_close.add_argument("--preflight", choices=("injected", "fallback"))
+    p_close.add_argument("--critique-corrections", dest="critique_corrections", type=int)
     p_close.set_defaults(func=cmd_close)
     return parser
 

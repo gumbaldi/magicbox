@@ -247,6 +247,19 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(out["policy"]["dialogLines"], 20, msg=f"policy = {out['policy']}")
 
+    def test_policy_carries_the_conversation_level(self):
+        repo = self._setup_repo("convlevel-policy")
+        batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
+        batch.mkdir(parents=True)
+        (batch / "01-a.md").write_text("# T\n\n## Size\n\nS\n")
+
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["conversationLevel"], "admin", msg=f"policy = {out['policy']}")
+
+        self._cfq_set("--repo", str(repo), "conversationLevel", "eli5")
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["conversationLevel"], "eli5", msg=f"policy = {out['policy']}")
+
     def test_use_ponytail_audit_not_in_policy(self):
         repo = self._setup_repo("ponytail-policy")
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
@@ -1110,7 +1123,9 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         # -> the applicable list is orchestratorModels, not implModels.
         self.assertEqual(gate["detail"], "checked against orchestratorModels", msg=f"gate = {gate}")
         boundaries = next(e for e in out["statusLines"] if e["label"] == "Plugin Boundaries")
-        self.assertEqual(boundaries["icon"], "done", msg=f"boundaries = {boundaries}")
+        # implBlockedPlugins defaults to the empty list -> nothing is blocked.
+        self.assertEqual(boundaries["icon"], "skip", msg=f"boundaries = {boundaries}")
+        self.assertEqual(boundaries["detail"], "none blocked", msg=f"boundaries = {boundaries}")
 
         out = self.json_out(self._run_pf(str(repo), env={"CFQ_ALLOW_ANY_MODEL": "1"}))
         gate = next(e for e in out["statusLines"] if e["label"] == "Model Gate")

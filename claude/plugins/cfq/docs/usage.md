@@ -143,10 +143,12 @@ mode, the default).
 
 ### Escalation and the batch review
 
-`⚠️ Escalation` appears when a worker judged its phase harder than planned and handed it to the
-next stronger model from `workerModels`. That model continues on the working tree with a handover
-note; no question is asked. A phase is escalated once per session, and a worker that cannot
-escalate further asks you instead. A phase that failed on a smaller model than the default is
+`⚠️ Escalation` appears when a worker judged its phase harder than planned and handed it back. The
+orchestrator may retry once with one step more effort and once with a stronger model from
+`workerModels`, in the order it judges fitting, or ask you straight away. The new worker continues
+on the working tree with a handover note; no question is asked for a retry. After both retries, or
+when none is available, you are asked. Each escalation is recorded in the phase's entry of the
+batch report. A phase that failed on a smaller model than the default is
 retried on the default model on the next `/ifq` run.
 
 With `batchReview` set, a `Review` line closes the batch after its last phase is green and a

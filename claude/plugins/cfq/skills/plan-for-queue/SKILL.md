@@ -31,6 +31,7 @@ Plugin root: `${CLAUDE_PLUGIN_ROOT}` — every `<plugin-root>/…` path in a ref
 resolves against it.
 
 Status lines, not prose — read `${CLAUDE_PLUGIN_ROOT}/references/output-format.md` and follow it.
+Reader level other than `admin`: `${CLAUDE_PLUGIN_ROOT}/references/conversation-level.md`.
 
 ## Step 1 — Preflight
 
@@ -53,7 +54,7 @@ already carries.
 `inbox.pendingImport` above `0` → follow **Pending Import** in
 `${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md` before printing anything.
 
-Print `Inbox` as returned, then `inbox.overview` verbatim right after it — always, with or without
+Print `Inbox` as returned (and `Todo` right after it when `statusLines` has one), then `inbox.overview` verbatim right after it — always, with or without
 arguments, zero entries included (`INBOX  empty`). Arguments were passed with the invocation → don't open the inbox question regardless of
 entry count; plan the arguments; entries the finished plan covers are closed at **Park** (**Closing
 Question**). When those arguments refer to or ask about inbox entries, print `inbox.detail` right
@@ -204,13 +205,13 @@ call, because that call records the session's telemetry.
 
 Entering this step closes `POSTCHECKS`.
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/bin/cfq" planning close "<batch-dir>" --depth <quick|thorough|docs> --preflight <injected|fallback>
+"${CLAUDE_PLUGIN_ROOT}/bin/cfq" planning close "<batch-dir>" --depth <quick|thorough|docs> --preflight <injected|fallback> [--critique-corrections <n>]
 ```
-(the interview depth chosen at **Start Block**; `docs` for "Grilling with docs"; `--preflight` is `injected` when the load-time object was used, `fallback` otherwise, `INJECTION_OFF` included) runs lint,
+(the interview depth chosen at **Start Block**; `docs` for "Grilling with docs"; `--preflight` is `injected` when the load-time object was used, `fallback` otherwise, `INJECTION_OFF` included; `<n>` is the number of corrections the **Self-Critique** line named) runs lint,
 releases the batch, records and syncs the planning telemetry and builds the portal link. Print its
 `statusLines` entries verbatim, in order. `LINT_FAILED` → fix every finding in one turn (all
 corrections of one run in one response; several `Edit` calls on one file are applied in the order sent) and call it again; `warn:` lines are fixed when they are
-`changes-steps`, the others don't block. A telemetry failure is one line in the report, never a
+`changes-steps`, the others don't block. A verification-grep-hit warning is read once: the check is fixed when the hit is a real plan defect, otherwise the report names it; it never causes a second close call by itself. A telemetry failure is one line in the report, never a
 stop.
 
 Then the `RESULT · plan-for-queue` block — field list in
