@@ -4,7 +4,7 @@
 #        cfq_batch_id.py reconcile     <repo-root> [--fix]
 #        cfq_batch_id.py verify        <repo-root> [--batch <name>] [--json]
 #        cfq_batch_id.py recover       <repo-root> --batch <name> [--dry-run]
-#        cfq_batch_id.py audit         <batch-dir> start|done [--findings N]
+#        cfq_batch_id.py audit         <batch-dir> start|done [--findings N] [--applied N] [--proofread ran|off|no-cheaper-phase]
 #        cfq_batch_id.py ready         <batch-dir>
 #
 # `audit` holds `ready` while the post-write audit runs: `start` writes `.audit`
@@ -589,8 +589,12 @@ def cmd_audit(args):
     cfq_report.ensure_report(str(batch_dir))
     report_path = batch_dir / "report.json"
     data = json.loads(report_path.read_text())
-    data.setdefault("audit", []).append(
-        {"started": started or render.now_iso(), "finished": render.now_iso(), "findings": findings})
+    entry = {"started": started or render.now_iso(), "finished": render.now_iso(), "findings": findings}
+    if args.applied is not None:
+        entry["applied"] = args.applied
+    if args.proofread:
+        entry["proofread"] = args.proofread
+    data.setdefault("audit", []).append(entry)
     render.write_json(str(report_path), data)
     marker.unlink()
     portal_hook.sync(portal_hook.repo_root_from_batch_dir(batch_dir), batches=[batch_dir.name])
@@ -703,6 +707,8 @@ def build_parser():
     p.add_argument("batch_dir")
     p.add_argument("action", choices=["start", "done"])
     p.add_argument("--findings", type=int, default=0)
+    p.add_argument("--applied", type=int)
+    p.add_argument("--proofread", choices=("ran", "off", "no-cheaper-phase"))
     p.set_defaults(func=cmd_audit)
 
     p = sub.add_parser("ready")
@@ -723,7 +729,8 @@ def main(argv):
             "reconcile <repo-root> [--fix] | "
             "verify <repo-root> [--batch <name>] [--json] | "
             "recover <repo-root> --batch <name> [--dry-run] | "
-            "audit <batch-dir> start|done [--findings N] | ready <batch-dir>"
+            "audit <batch-dir> start|done [--findings N] [--applied N] "
+            "[--proofread ran|off|no-cheaper-phase] | ready <batch-dir>"
         )
     func(args)
 

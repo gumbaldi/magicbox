@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Usage: cfq_telemetry.py record <batch-dir> planning [--depth quick|thorough|docs] [--preflight injected|fallback] | phase <phase-slug>
+# Usage: cfq_telemetry.py record <batch-dir> planning [--depth quick|thorough|docs] [--preflight injected|fallback] [--critique-corrections N] [--dry-run-hits N] | phase <phase-slug>
 #        cfq_telemetry.py record <batch-dir> bootstrap <skill-name> <callCount> <durationMs>
 #        cfq_telemetry.py sync [<repo-root>]
 #        cfq_telemetry.py show <repo-root> [--session]
@@ -43,7 +43,7 @@ PROG = "cfq_telemetry.py"
 
 USAGE = (
     f"usage: {PROG} record <batch-dir> planning [--depth quick|thorough|docs] "
-    "[--preflight injected|fallback] | phase <phase-slug> | "
+    "[--preflight injected|fallback] [--critique-corrections N] [--dry-run-hits N] | phase <phase-slug> | "
     "sync [<repo-root>] | "
     "show <repo-root> [--session] | settle <repo-root>"
 )
@@ -552,7 +552,8 @@ def phase_check_timings(dir_, phase, tf, since, subagents_dir):
         return {}
 
 
-def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
+def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight="", critique_corrections=None,
+                                 dry_run_hits=None):
     tf, sid = session_identity()
     if not tf or not os.path.isfile(tf):
         print(f"{PROG}: no transcript found — skipped", file=sys.stderr)
@@ -572,6 +573,10 @@ def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
         rec["phase_count"] = _phase_count(dir_)
         if preflight:
             rec["preflight"] = preflight
+        if critique_corrections is not None:
+            rec["critique_corrections"] = critique_corrections
+        if dry_run_hits is not None:
+            rec["dry_run_hits"] = dry_run_hits
     if rec["totals"]["turns"] == 0:
         print(f"{PROG}: record for '{phase or 'planning'}' has 0 turns — transcript {tf} holds nothing in this window",
               file=sys.stderr)
@@ -641,8 +646,17 @@ def cmd_record(rest):
             errors.die(USAGE)
         preflight = args[i + 1]
         del args[i:i + 2]
+    counts = {}
+    for flag in ("--critique-corrections", "--dry-run-hits"):
+        if flag in args:
+            i = args.index(flag)
+            if i + 1 >= len(args) or not args[i + 1].isdigit():
+                errors.die(USAGE)
+            counts[flag] = int(args[i + 1])
+            del args[i:i + 2]
     phase = args[0] if args else ""
-    cmd_record_phase_or_planning(dir_, kind, phase, depth, preflight)
+    cmd_record_phase_or_planning(dir_, kind, phase, depth, preflight,
+                                 counts.get("--critique-corrections"), counts.get("--dry-run-hits"))
 
 
 def _record_objects(data):

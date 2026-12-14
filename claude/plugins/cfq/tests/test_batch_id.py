@@ -643,6 +643,31 @@ class AuditBarrierTest(CfqTestCase):
         self.assertTrue((batch_dir / ".planning").exists())
         self.assertTrue((batch_dir / ".audit").exists())
 
+    def _last_audit(self, batch_dir):
+        return json.loads((batch_dir / "report.json").read_text())["audit"][-1]
+
+    def test_audit_done_records_applied_and_proofread(self):
+        batch_dir = self._batch("repo-au3a")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        self.run_cfq("batch", "audit", str(batch_dir), "done", "--findings", "3", "--applied", "2",
+                     "--proofread", "ran", check=True)
+        entry = self._last_audit(batch_dir)
+        self.assertEqual((entry["findings"], entry["applied"], entry["proofread"]), (3, 2, "ran"))
+
+    def test_audit_done_without_the_new_flags_keeps_the_old_shape(self):
+        batch_dir = self._batch("repo-au3b")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        self.run_cfq("batch", "audit", str(batch_dir), "done", "--findings", "1", check=True)
+        entry = self._last_audit(batch_dir)
+        self.assertNotIn("applied", entry)
+        self.assertNotIn("proofread", entry)
+
+    def test_audit_done_rejects_an_unknown_proofread_value(self):
+        batch_dir = self._batch("repo-au3c")
+        self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)
+        proc = self.run_cfq("batch", "audit", str(batch_dir), "done", "--proofread", "maybe")
+        self.assertNotEqual(proc.returncode, 0)
+
     def test_done_removes_marker_records_the_run_and_unblocks_ready(self):
         batch_dir = self._batch("repo-au4")
         self.run_cfq("batch", "audit", str(batch_dir), "start", check=True)

@@ -166,6 +166,14 @@ class TestPlanningClose(PlanningTestBase):
         self.assertIsNone(out["portal"])
         self.assertEqual(self._line(out, "Portal")["icon"], "skip")
 
+    def test_close_records_critique_corrections_and_dry_run_hits(self):
+        batch_dir = self._linted_batch()
+        proc = self._close(batch_dir, env={"CFQ_HTML_REPORT": "false"}, extra=("--critique-corrections", "2"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        planning = json.loads((batch_dir / "report.json").read_text())["planning"]
+        self.assertEqual(planning["critique_corrections"], 2)
+        self.assertEqual(planning["dry_run_hits"], 0)
+
     def test_portal_link_when_html_report_on(self):
         batch_dir = self._linted_batch()
         out = self.json_out(self._close(batch_dir))
