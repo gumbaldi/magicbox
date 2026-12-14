@@ -1,4 +1,5 @@
 import json
+import pathlib
 import unittest
 
 from cfq_testlib import CfqTestCase, write_status
@@ -592,6 +593,12 @@ class TesterTest(CfqTestCase):
         self.assertEqual(result["verdict"], "COMMIT")
         (sub,) = result["statusLines"][0]["sub"]
         self.assertIn("note followup failed", sub)
+
+    def test_tester_agent_forbids_pattern_based_kills(self):
+        path = pathlib.Path(__file__).resolve().parents[1] / "agents" / "cfq-phase-tester.md"
+        text = path.read_text()
+        self.assertIn("never stop a process by pattern", text.lower())
+        self.assertIn("pkill", text)
 
 
 if __name__ == "__main__":
