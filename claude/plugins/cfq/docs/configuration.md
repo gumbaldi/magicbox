@@ -147,7 +147,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 |---|---|---|---|---|
 | `grillMode` | `CFQ_GRILL_MODE` | `stepwise` | global, repo | `stepwise` = batched rounds of up to 4 questions; `classic` = delegates to `mattpocock-skills:grilling`'s own round format |
 | `useMattpocockGrilling` | `CFQ_USE_MATTPOCOCK` | `true` | global, repo | allows `grillMode: classic` |
-| `planBlockedPlugins` | `CFQ_PLAN_BLOCKED_PLUGINS` | `superpowers` | global, repo | prohibition: never used while planning, not even indirectly |
+| `planBlockedPlugins` | `CFQ_PLAN_BLOCKED_PLUGINS` | none | global, repo | prohibition: never used while planning, not even indirectly |
 | `auditBarrier` | `CFQ_AUDIT_BARRIER` | `true` | global, repo | while the post-write audit runs, `batch ready` refuses and `/ifq` never offers the batch; `false` writes no marker and ignores an existing one |
 | `dialogLines` | `CFQ_DIALOG_LINES` | `15` | global, repo | most lines one question in a `/pfq` or `/ifq` dialog may take before it is split into several questions; a value below 1 switches the splitting off |
 | `preflightInjection` | `CFQ_PREFLIGHT_INJECTION` | `true` | global, repo | `/pfq` fetches its read-only preflight when the command loads (`preflight-plan --injected`), so the session starts without a separate preflight call; `false` makes the skill run the preflight itself. A failed injected run reports `PREFLIGHT_ERROR` and the skill falls back to its own call. `/ifq` does the same with `preflight-impl --injected`, but only when started without text; with arguments the skill runs the preflight itself. Check it by running `/pfq` or `/ifq` in a fresh session once with the setting on and once off — see [usage](usage.md) |
@@ -165,7 +165,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | `phaseCommitCommand` | none | empty | repo | shell command `phase commit` runs in the repository root right before every phase commit and after the nothing-staged check, for example `npm run bump-buildversion`; empty turns the hook off. Environment: `CFQ_BATCH_NUMBER` (empty for a legacy batch name), `CFQ_PHASE_NUMBER` (`NN`), `CFQ_FIRST_PHASE` (`1` while no other phase of the batch is `done`, else `0`; a bump that belongs to the batch start checks it). The command stages its own changes (`git add BUILDVERSION`); cfq stages nothing for it. A non-zero exit stops the commit, the phase stays open and `phase commit` reports `HOOK_FAILED` with the last 20 output lines. No timeout; commits made outside `phase commit` are not covered. Repo scope only: a global write is refused and no environment variable overrides it. The command only runs once you approved that exact text in a terminal with `bin/cfq settings trust-hook` (see [Approve the commit hook](#approve-the-commit-hook)); only a state of exactly `trusted` runs it, so until then `phase commit` stops with `HOOK_UNTRUSTED`, the phase stays open and `/ifq` shows a `Commit Hook` line at start. A changed command needs a new approval |
 | `batchReview` | `CFQ_BATCH_REVIEW` | `off` | global, repo | `off`, or the effort level (`low`, `medium`, `high`) of a `/code-review` over the whole batch when its last phase is green |
 | `batchReviewFindings` | `CFQ_BATCH_REVIEW_FINDINGS` | `auto` | global, repo | what the batch review does with findings: `park` all as a plan entry, `fix` all in the session, or `auto` = fix small ones, park the rest |
-| `implBlockedPlugins` | `CFQ_IMPL_BLOCKED_PLUGINS` | `superpowers` | global, repo | prohibition for implementation |
+| `implBlockedPlugins` | `CFQ_IMPL_BLOCKED_PLUGINS` | none | global, repo | prohibition for implementation |
 | `requiredTools` | `CFQ_REQUIRED_TOOLS` | empty | global, repo | tool names a repo needs (`pytest`, `py:pytest`); `ifq` stops before touching anything when one is missing, `pfq` only warns. Names are looked up on the `PATH` (or, with `py:`, as an importable Python module), never run or imported; an entry that is not a plain name counts as missing. With at least one `py:` entry the whole list is checked in the session's shell with its `python3` (the preflight returns the command to run there), and the status line names that interpreter; without one, the preflight checks in its own process |
 
 Worked example for the two review settings: `batchReview: low` with `batchReviewFindings: auto`
@@ -247,7 +247,7 @@ next full sync (`/cfq` or `bin/cfq portal sync <repo-root>`).
 
 The prohibition keys (`planBlockedPlugins`/`implBlockedPlugins`) are worth being conservative with
 even though they're repo-overridable like most others — they also block indirect calls, so set
-them sparingly.
+them sparingly. No plugin is blocked by default; add names to the setting to block them.
 
 Adding a new setting means adding one schema entry inside the script behind `bin/cfq settings` —
 `list`/`get`/`set`/`unset`/`describe` and every precedence tier read it generically, no second

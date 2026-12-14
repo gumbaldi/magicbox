@@ -213,8 +213,8 @@ class SettingsTest(CfqTestCase):
             "branchPerBatch": "true",
             "changelogFile": ".claude/cfq/changelog.yml",
             "htmlReport": "true",
-            "planBlockedPlugins": "superpowers",
-            "implBlockedPlugins": "superpowers",
+            "planBlockedPlugins": "",
+            "implBlockedPlugins": "",
             "telemetrySyncRepo": "",
         }
         with tempfile.TemporaryDirectory() as reg_home, self._home_as(reg_home):
