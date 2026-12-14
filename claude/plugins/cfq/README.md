@@ -624,6 +624,9 @@ Change via `/cfq`, or `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings set [--repo <pat
 See [`docs/configuration.md`](docs/configuration.md) for the full settings reference, including
 the language and documentation-level settings.
 
+`conversationLevel` (`expert`, `developer`, `admin` or `eli5`; default `admin`) sets how simply
+questions, messages and plan summaries explain things.
+
 A repo can list the tools it needs in `requiredTools` (for example `py:pytest`): `/ifq` stops when
 one is missing, `/pfq` only warns. Entries are names that are looked up, never commands that are run.
 With a `py:` entry the session runs the check in its own shell, so the `python3` your commands use

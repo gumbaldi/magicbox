@@ -46,7 +46,9 @@ prose rules above: `Failed Attempt`, `Escalation`, `Size Gate`, `Language` on th
 
 Applies to `Implemented`, `Verification`, `Deviation`, `Observation`, `Check Skipped`, tester
 findings, error summaries, questions to the user and the titles of parked entries. The reader is a
-junior system administrator who has not read the phase plan.
+junior system administrator who has not read the phase plan. That is the level `admin` (the
+default). For another `conversationLevel`, read `<plugin-root>/references/conversation-level.md`
+once and use that level's reader and Terms line instead.
 
 - Content: one or two short sentences saying what happened, what it means, and whether something has
   to be done (and what).

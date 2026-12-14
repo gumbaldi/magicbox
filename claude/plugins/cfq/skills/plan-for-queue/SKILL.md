@@ -31,6 +31,7 @@ Plugin root: `${CLAUDE_PLUGIN_ROOT}` — every `<plugin-root>/…` path in a ref
 resolves against it.
 
 Status lines, not prose — read `${CLAUDE_PLUGIN_ROOT}/references/output-format.md` and follow it.
+Reader level other than `admin`: `${CLAUDE_PLUGIN_ROOT}/references/conversation-level.md`.
 
 ## Step 1 — Preflight
 

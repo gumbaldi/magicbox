@@ -181,7 +181,8 @@ entries.
 
 `implemented`, `verification`, `deviations`, `observations`, the `reason` of a skipped check,
 `question` and the `title` of an `outOfScope` finding follow **Plain Messages** in
-`<plugin-root>/references/output-format.md`, written in `codeLanguage`. The
+`<plugin-root>/references/output-format.md`, at the level the briefing's `conversationLevel` names
+(`<plugin-root>/references/conversation-level.md`), written in `codeLanguage`. The
 `CLAUDE.md edit left out:` deviation keeps its fixed form, and a `reason` that depends on it keeps
 its fixed start.
 

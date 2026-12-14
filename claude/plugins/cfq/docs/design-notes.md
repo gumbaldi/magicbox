@@ -1174,3 +1174,15 @@ The dry run of the `Verification` greps at planning close has no setting, by the
 ## Batch numbers come from the queue directories
 
 Decided on 2026-12-14. Planning a batch used to write a parked block into the versioned changelog, which nothing committed, so the file stayed modified until implementation started and `ifq` had to stash and commit it. The folder `batch allocate` creates under the allocation lock already is the reservation, so the next number is now the highest one found in the changelog and in the folders under `impl/` and `impl/done/`, plus one, and the changelog gains an entry only when implementation starts. A deleted folder frees its number, and two machines still do not see each other's folders, as before. Parked blocks that older versions wrote stay readable and are replaced when the batch starts; they are not migrated. The `reconcile` verb of `batch` and the `reserve` verb of `changelog` repaired or wrote only that block and are removed; `BATCH_LEDGER_MISMATCH` remains for identifiers of mixed width.
+
+## Conversation level
+
+Decided on 2026-12-14. The reader of cfq's questions, messages and plan summaries was fixed as "a junior system administrator" in several files and the user could not change it. One setting, `conversationLevel`, now chooses the reader for conversation and plans alike, so a user does not tune two settings that would drift apart. It also reaches the worker and the checker through their briefings, because their messages are read by the same person.
+
+The level steers terms and background, not length. Length already has its own control (`dialogLines` and the format rules), and a level that also cut or stretched text would make two settings fight over the same output.
+
+The four levels are `expert` (a developer who knows cfq), `developer` (a developer who has not studied cfq), `admin` (a junior system administrator) and `eli5` (no technical background). Each is three lines in `references/conversation-level.md`: reader, terms, background.
+
+The research found no single standard. Common practice is a length control, a jargon rule and a trigger for teaching-style output. Claude Code's own output styles steer teaching and length, not the reader, so they are not used here (integration stays out of scope).
+
+`admin` is the default and keeps the wording that was already in `output-format.md`, `batch-context.md`, `phase-quality.md` and the agent definitions. A session at the default reads nothing extra; each place adds one sentence that sends another level to the reference. A plan or entry already written is not rewritten when the level changes.

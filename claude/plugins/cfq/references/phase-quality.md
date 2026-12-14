@@ -210,7 +210,8 @@ Every phase opens with `## Summary`, directly under the title and before `## Siz
 sentences: what the user sees or does today and what is different afterwards. It names no file,
 function, setting or command; those belong in Context and Changes. The reader is a junior sysadmin
 who reads the plan in the portal's batch page, so every term must make sense without knowing the
-code.
+code. For a `conversationLevel` other than `admin`, the reader and terms are those of
+`<plugin-root>/references/conversation-level.md`.
 
 The portal's batch page shows the Summary instead of Context. `/ifq` announces a phase by its title
 alone, so the `# ` title says what changes in plain words. `bin/cfq lint` only warns
@@ -238,8 +239,8 @@ Each numbered step names:
 - the check command, with its expected result.
 
 Code bodies appear only where the algorithm is not obvious. A plan longer than the code it describes
-has written the code, which costs the most expensive tokens for nothing. The target reader is a
-junior sysadmin who can follow the plan and edit by hand from it.
+has written the code, which costs the most expensive tokens for nothing. The target reader is an
+implementer who can follow the plan and edit by hand from it without guessing.
 
 ## 12. No placeholders, an explicit `## Out of Scope`
 

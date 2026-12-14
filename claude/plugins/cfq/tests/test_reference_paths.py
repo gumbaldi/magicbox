@@ -1213,6 +1213,32 @@ class ReferencePathsTest(CfqTestCase):
         self.assertEqual(check_pfq_single_first_step(build("f19-one", "run before anything else\n")), [])
         self.assertEqual(check_pfq_single_first_step(self._repos_dir / "f19-missing"), [])
 
+    def test_conversation_level_reference_covers_every_level(self):
+        path = PLUGIN_ROOT / "references" / "conversation-level.md"
+        self.assertTrue(path.is_file(), msg="references/conversation-level.md is missing")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for level in ("expert", "developer", "admin", "eli5"):
+            self.assertIn(f"### {level}", lines, msg=f"heading ### {level} is missing")
+            body = lines[lines.index(f"### {level}") + 1:]
+            body = body[: next((i for i, ln in enumerate(body) if ln.startswith("#")), len(body))]
+            for label in ("Reader:", "Terms:", "Background:"):
+                self.assertTrue(
+                    any(ln.startswith(label) for ln in body),
+                    msg=f"level {level} has no line starting {label}",
+                )
+
+    def test_reader_texts_point_to_the_level_reference(self):
+        for rel in (
+            "references/output-format.md",
+            "references/batch-context.md",
+            "references/phase-quality.md",
+            "references/interaction-policy.md",
+            "agents/cfq-phase-worker.md",
+            "agents/cfq-phase-tester.md",
+        ):
+            text = (PLUGIN_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("conversation-level.md", text, msg=f"{rel} does not point to conversation-level.md")
+
     def test_real_plugin_tree_passes(self):
         fails = run_all(PLUGIN_ROOT)
         self.assertEqual(fails, [], msg=f"{len(fails)} issue(s) found in {PLUGIN_ROOT}:\n" + "\n".join(fails))

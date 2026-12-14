@@ -68,7 +68,8 @@ standard input:
 ```
 
 `observed`, `evidence` and `planError` follow **Plain Messages** in
-`<plugin-root>/references/output-format.md`; `observed` of a flaky check still starts with `flaky:`.
+`<plugin-root>/references/output-format.md`, at the level the briefing's `conversationLevel` names
+(`<plugin-root>/references/conversation-level.md`); `observed` of a flaky check still starts with `flaky:`.
 
 `planError` is optional and belongs only on a failed check or a missing step. `verdict` is
 `plan-error` only when every failed check and every missing step carries a `planError`; otherwise it
