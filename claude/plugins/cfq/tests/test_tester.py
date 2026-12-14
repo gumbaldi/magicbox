@@ -171,7 +171,7 @@ class TesterTest(CfqTestCase):
             f"/bin/cfq tester report {self.batch_dir} <report-json-file>"))
         self.assertEqual(self._state(), {
             "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku",
-            "rejectedReports": 0})
+            "rejectedReports": 0, "fixRounds": 0})
 
     def test_brief_joins_a_block_and_leaves_a_missing_expectation_empty(self):
         self.phase_file.write_text(
@@ -461,7 +461,7 @@ class TesterTest(CfqTestCase):
         self.assertEqual(self._brief()["round"], 1)
         self.assertEqual(self._state(), {
             "rounds": 0, "testerFailures": 1, "verdict": None, "workerModel": "sonnet",
-            "rejectedReports": 0})
+            "rejectedReports": 0, "fixRounds": 1})
         self._fail_report()
         self.assertEqual(self._verdict()["verdict"], "FIX")
 
@@ -476,7 +476,7 @@ class TesterTest(CfqTestCase):
         self._brief()
         self.assertEqual(self._state(), {
             "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku",
-            "rejectedReports": 0})
+            "rejectedReports": 0, "fixRounds": 0})
 
     def test_verdict_without_a_briefing_fails(self):
         self._assert_error(self._tester("verdict", str(self.batch_dir)), "NO_HANDOVER")
@@ -553,6 +553,51 @@ class TesterTest(CfqTestCase):
         self.assertEqual(results[2]["statusLines"][0]["detail"], "2 findings after the decision round")
         self.assertEqual(self._state()["escalated"], 1)
         self.assertEqual(self._state()["verdict"], "fail")
+
+    def test_fix_rounds_count_every_failing_report(self):
+        results = []
+        for _ in range(3):
+            self._brief()
+            self._fail_report()
+            results.append(self._verdict()["verdict"])
+        self.assertEqual(results, ["FIX", "ESCALATE", "ASK"])
+        # the counter is read after each verdict; the last one is 3
+        self.assertEqual(self._state()["fixRounds"], 3)
+
+    def test_fix_rounds_grow_by_one_per_failing_report(self):
+        counts = []
+        for _ in range(3):
+            self._brief()
+            self._fail_report()
+            self._verdict()
+            counts.append(self._state()["fixRounds"])
+        self.assertEqual(counts, [1, 2, 3])
+
+    def test_a_passing_report_leaves_fix_rounds_alone(self):
+        self._brief()
+        self._fail_report()
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+        self._brief()
+        self._report()
+        self.assertEqual(self._verdict()["verdict"], "COMMIT")
+        self.assertEqual(self._state()["fixRounds"], 1)
+
+    def test_a_new_worker_model_resets_rounds_but_not_fix_rounds(self):
+        self._brief()
+        self._fail_report()
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+        self._worker_brief("sonnet")
+        self._brief()
+        self.assertEqual(self._state()["rounds"], 0)
+        self.assertEqual(self._state()["fixRounds"], 1)
+
+    def test_an_older_state_gets_fix_rounds_zero(self):
+        self._brief()
+        state = self._state()
+        del state["fixRounds"]
+        self.state_file.write_text(json.dumps(state))
+        self._brief()
+        self.assertEqual(self._state()["fixRounds"], 0)
 
     def test_a_new_worker_model_resets_the_escalation(self):
         for expected in ("FIX", "ESCALATE"):

@@ -24,7 +24,8 @@ lists `{path, where}` per edit. A worker report that is missing or unreadable le
 "plan-error"|"unavailable", "workerModel", "rejectedReports"}` plus `planErrors` (the proven
 `{item, proof}` entries, present only once something was proven), `flaky` (the commands of passing
 checks whose `observed` starts `flaky:`, present only once there is one) and `escalated` (`1` after
-the `ESCALATE` result); `worker commit` copies it into the ledger entry. Another worker model resets
+the `ESCALATE` result) and `fixRounds` (the number of failing reports so far, never reset);
+`worker commit` copies it into the ledger entry. Another worker model resets
 `rounds` and `escalated`, so that worker gets its own fix round; another phase starts a fresh state.
 
 `report` stores the checker's JSON object (`-` is standard input) as `.tester-report.json` and adds
@@ -187,12 +188,13 @@ def cmd_brief(args):
     if state is None:
         state = {
             "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": worker["model"],
-            "rejectedReports": 0,
+            "rejectedReports": 0, "fixRounds": 0,
         }
     elif state.get("workerModel") != worker["model"]:
         state.update(rounds=0, workerModel=worker["model"])
         state.pop("escalated", None)
     state.setdefault("rejectedReports", 0)
+    state.setdefault("fixRounds", 0)
     render.write_json(batch_dir / STATE_FILE, state)
 
     round_ = state["rounds"] + 1
@@ -427,6 +429,7 @@ def cmd_verdict(args):
             verdict, icon, detail = (
                 "COMMIT", "warn", f"plan error · {len(state['planErrors'])} proven · committing")
         else:
+            state["fixRounds"] = state.get("fixRounds", 0) + 1
             extra["findings"] = findings_of(report)
             count = len(extra["findings"])
             if state["rounds"] == 0:
