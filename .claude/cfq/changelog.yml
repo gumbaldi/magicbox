@@ -1,3 +1,9 @@
+- batchNumber: 79
+  batch: 079-2026-12-13-token-audit-measurement-and-tester-fixes
+  branch: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
+  base: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
+  started: 2026-12-14
+  status: in-progress
 - batchNumber: 78
   batch: 078-2026-12-13-test-cost-check-timings-and-effort-escalation
   branch: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
