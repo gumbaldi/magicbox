@@ -3,7 +3,24 @@
   branch: cfq/080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
   base: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
   started: 2026-12-14
-  status: in-progress
+  status: done
+  finished: 2026-12-14
+  phases:
+    - phase: "01-derive-batch-numbers-from-directories"
+      status: "green"
+      summary: "Batch numbers now come from the changelog and the folders in impl/ and impl/done/; allocate no longer touches the changelog; batch reconcile and changelog reserve are removed, with tests and docs updated."
+    - phase: "02-add-due-dates-and-reminder-commands-to-todo-entries"
+      status: "green"
+      summary: "New todo entries need a check: or due: line; note todos, note snooze and note schedule verbs, cfq_lib/todo_entries.py, setting todoStaleDays, docs."
+    - phase: "03-show-waiting-todo-entries-at-pfq-start"
+      status: "green"
+      summary: "Todo status line in the pfq preflight, todoOldestDays in the scan record, oldest age in the QUEUES cell, SKILL.md and README sentences, one-time schedule run (changed nothing)."
+    - phase: "04-add-the-conversation-level-setting"
+      status: "green"
+      summary: "Added the conversationLevel enum setting (default admin) and passed it through both preflights and the worker and tester briefings, with tests and docs."
+    - phase: "05-describe-the-conversation-levels-and-use-them-in-the-texts"
+      status: "green"
+      summary: "A new page describes the four conversation levels, and every text that names the reader now points to it for levels other than the default; the plugin version is 0.60.0."
 - batchNumber: 79
   batch: 079-2026-12-13-token-audit-measurement-and-tester-fixes
   branch: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
