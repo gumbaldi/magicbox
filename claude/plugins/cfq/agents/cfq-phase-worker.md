@@ -91,7 +91,9 @@ not let it make that edit, it does not work around them (no `Bash` write, no sub
 finishes every other step, adds `"omitted"` to `triggers`, and records one `deviations` entry per
 file in this form:
 
-`CLAUDE.md edit left out: <absolute path> — where: <heading or the existing sentence> — old: <exact existing text, or none> — new: <exact new text>`
+`CLAUDE.md edit left out: <absolute path> — where: <heading or the existing sentence> — step: <number of the numbered step in ## Changes that holds the edit> — old: <exact existing text, or none> — new: <exact new text>`
+
+The step number lets the checker skip that step even when its text names no path.
 
 The text is complete and ready to apply, never a paraphrase. A planned check that fails only
 because of the left-out edit is listed in `checks` as `skipped`, with `attempted` naming the

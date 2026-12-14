@@ -15,7 +15,7 @@ one `{command, expected}` per fenced block of the phase's `## Verification` (`ex
 `briefFile`, `prompt`, `model`, `effort` and `round`.
 
 A planned `CLAUDE.md` edit the worker left out (a `CLAUDE.md edit left out:` deviation of the stored
-`.worker-report.json`) is exempt: a step whose lead names the edit's path moves from `steps` to
+`.worker-report.json`) is exempt: a step whose number the deviation names, or whose lead names the edit's path, moves from `steps` to
 `exempt` (with its `path`, original step number kept), a block whose command contains a check the
 report lists as skipped for that reason moves from `verifications` to `exemptChecks`, and `leftOut`
 lists `{path, where}` per edit. A worker report that is missing or unreadable leaves all three empty.
@@ -202,7 +202,7 @@ def cmd_brief(args):
     steps, exempt = [], []
     for i, s in enumerate(changes_steps(phase_text)):
         entry = {"step": i + 1, "lead": s["lead"]}
-        hit = next((e for e in edits if names_path(s["lead"], e["path"], repo_root)), None)
+        hit = next((e for e in edits if e.get("step") == i + 1 or names_path(s["lead"], e["path"], repo_root)), None)
         if hit is None:
             steps.append(entry)
         else:
@@ -227,7 +227,7 @@ def cmd_brief(args):
         "steps": steps,
         "exempt": exempt,
         "exemptChecks": exempt_checks,
-        "leftOut": edits,
+        "leftOut": [{"path": e["path"], "where": e["where"]} for e in edits],
         "commands": {
             "testerReport": f"{PLUGIN_ROOT}/bin/cfq tester report {batch_dir} <report-json-file>",
         },
