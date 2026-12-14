@@ -360,7 +360,7 @@ def recover(batch_dir, repo, batch, dry_run=False):
     `COMPLETE_NOT_ARCHIVED` only prints the ready-to-run `finish` command -- archiving is a
     session that meant to finish a batch, not a repair pass. Returns `(result, ok)`, `ok` False
     while any finding remains after the repairs (including the ones above that are
-    print-only/unactionable) -- mirrors `cfq_batch_id.py reconcile`'s own `(result, ok)` shape."""
+    print-only/unactionable) -- mirrors `cfq_batch_id.py compute_next`'s `(result, ok)` shape."""
     batch_dir = pathlib.Path(batch_dir)
     initial = findings(batch_dir, repo, batch)
     repairs = []

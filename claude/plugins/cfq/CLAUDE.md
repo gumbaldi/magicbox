@@ -88,7 +88,7 @@ holds the shared terminal-rendering helpers — padding, wrapping, aligned colum
 so a `## ` line inside a code fence never starts a section; `cfq_lib/left_out.py` holds the markers
 of a left-out `CLAUDE.md` edit that a worker records as a deviation).
 One further exception stays a direct filename call, commented at its call site:
-- **Inner-loop calls** (`cfq_batch_id.py`'s per-pair rename and per-orphan reserve,
+- **Inner-loop calls** (`cfq_batch_id.py`'s per-pair rename,
   `cfq_scan.py`'s per-repo registry-add and per-repo settings-get): a dispatcher exec resolves
   `../bin/cfq` fresh on every iteration, so the direct sibling call is the cheaper trade there.
 

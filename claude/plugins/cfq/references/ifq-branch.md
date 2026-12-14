@@ -55,8 +55,8 @@ on `mode` to read any of the three. `remoteState` and `pushable` describe the ch
 - **`off`** (`branchPerBatch` is `false`) → `Branch: ➖ branchPerBatch off`, skip everything below.
 - **`continue`** (a branch for this batch already exists) → before resolving `remoteState`, its
   `dirty`/`changelogDirty` fields decide what happens to the changelog: `dirty: true` → the same
-  error as `new`: release the lock, report and end, nothing else touched. `changelogDirty` alone (pfq's parked
-  reservations, or a stray leftover from a previous session) → `git stash push -q --
+  error as `new`: release the lock, report and end, nothing else touched. `changelogDirty` alone (a stray
+  leftover from a previous session, or a parked block an older cfq wrote) → `git stash push -q --
   "<changelogFile>"` first, then resolve `remoteState` and run the checkout exactly as described
   below, `git stash pop -q` immediately after the checkout; a failing pop → report the conflict and
   name the kept stash, end without further action; a clean pop → `"<plugin-root>/bin/cfq" changelog

@@ -1170,3 +1170,7 @@ Decided on 2026-12-13. Batch 079 measures the checks and changes no default: the
 The self-critique records only its number of corrections (`critique_corrections`). Its cost cannot be separated from the planning session without changing its design, so a cost figure would be a guess.
 
 The dry run of the `Verification` greps at planning close has no setting, by the user's decision: it only warns, and it skips bundles, pipes, variables and anything it cannot read. Its warning count is recorded as `dry_run_hits`, so its effect can still be compared.
+
+## Batch numbers come from the queue directories
+
+Decided on 2026-12-14. Planning a batch used to write a parked block into the versioned changelog, which nothing committed, so the file stayed modified until implementation started and `ifq` had to stash and commit it. The folder `batch allocate` creates under the allocation lock already is the reservation, so the next number is now the highest one found in the changelog and in the folders under `impl/` and `impl/done/`, plus one, and the changelog gains an entry only when implementation starts. A deleted folder frees its number, and two machines still do not see each other's folders, as before. Parked blocks that older versions wrote stay readable and are replaced when the batch starts; they are not migrated. The `reconcile` verb of `batch` and the `reserve` verb of `changelog` repaired or wrote only that block and are removed; `BATCH_LEDGER_MISMATCH` remains for identifiers of mixed width.

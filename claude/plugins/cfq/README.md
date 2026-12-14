@@ -312,7 +312,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 
 | Noun | Purpose |
 |---|---|
-| `batch` | Numbered batch identity: `allocate`/`reconcile` the ledger, `verify`/`recover` a batch's completion state, `ready` to clear `.planning` (it refuses while `.audit` exists). |
+| `batch` | Numbered batch identity: `allocate` the next number from the changelog and queue folders, `verify`/`recover` a batch's completion state, `ready` to clear `.planning` (it refuses while `.audit` exists). |
 | `branch` | Resolves and creates the per-batch branch (`plan`), checks a candidate name (`check`). |
 | `brief` | Renders a batch or single-phase announcement, or the closing banner (`--banner`), from the phase files on disk. |
 | `changelog` | Reads and writes the changelog (`changelogFile`, default `.claude/cfq/changelog.yml`) (`init`, `commit-message`, `commit`, `normalize`, status lookups). |

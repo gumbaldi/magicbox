@@ -11,20 +11,8 @@
 
 ## Batch Allocation Errors (`cfq batch allocate`)
 
-`BATCH_LEDGER_MISMATCH` means a numbered queue directory exists with no matching ledger entry.
-`allocate` cannot itself produce this state — it reserves the ledger entry before creating the
-directory and never rolls the reservation back on a later failure, so the recoverable half (a
-ledger entry with no directory) is the only one `allocate` can ever leave behind. The error's
-`action` field already names the resolved `changelogFile` path and the repair, computed, never
-hardcoded:
-
-```bash
-"<plugin-root>/bin/cfq" batch reconcile "<repo-root>"          # read-only, exits non-zero on a gap
-"<plugin-root>/bin/cfq" batch reconcile "<repo-root>" --fix    # reserves every orphaned directory
-```
-
-`reconcile` never deletes anything and never touches a ledger entry with no directory — a reserved
-number whose batch never got parked is a legitimate abandoned reservation, not a gap to close.
+`BATCH_LEDGER_MISMATCH` means the numbered batch identifiers disagree on width; allocation
+refuses until the width migration ran.
 
 ## Plan Entry (`plan/<YYYY-MM-DD>-<slug>.md`)
 

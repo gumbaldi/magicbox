@@ -7,7 +7,7 @@ import re
 import subprocess
 import unittest
 
-from cfq_testlib import CfqTestCase, write_status
+from cfq_testlib import CfqTestCase, write_changelog_block, write_status
 from test_telemetry import TRANSCRIPT_TURNS
 
 from cfq_lib import host_paths
@@ -129,7 +129,7 @@ class TestPlanningOpen(PlanningTestBase):
 
     def test_allocate_refusal(self):
         (self.qdir / "impl" / "2026-08-01-still-active").mkdir(parents=True)
-        self.run_cfq("changelog", "reserve", str(self.repo), "999", "999-2026-08-01-a")
+        write_changelog_block(self.repo, 999, "999-2026-08-01-a")
         (self.qdir / "impl" / "done" / "999-2026-08-01-a").mkdir(parents=True)
         proc = self._open()
         self.assertEqual(proc.returncode, 1)

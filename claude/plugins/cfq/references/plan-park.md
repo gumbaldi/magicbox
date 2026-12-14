@@ -7,8 +7,9 @@ Read in Group B of pfq's **Language and Cut Phases**; applies at the **Security 
 
 Topic slug (`codeLanguage`, lowercase, hyphen-separated, ASCII only) plus today's date
 (`YYYY-MM-DD`) go to `bin/cfq planning open`. Never compute/pad the batch number by hand — the
-command allocates it through `batch allocate`, which reserves it in the local changelog
-(`status: parked`) and the queue directory, and returns the final `batch` name.
+command allocates it through `batch allocate`, which derives the number from the changelog and
+the queue directories and creates the batch directory; the changelog is not touched. It returns
+the final `batch` name.
 `BATCH_WIDTH_MIGRATION_BLOCKED` → surface `action` and stop, nothing parked. Number
 phase files ascending against the cut from **Self-Critique of the Phase Cut** — a phase it dropped
 leaves no gap in the numbering. All phase files go out as `Write` calls in one response, once the cut

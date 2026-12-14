@@ -2,7 +2,7 @@
 
 import unittest
 
-from cfq_testlib import CfqTestCase
+from cfq_testlib import CfqTestCase, write_changelog_block
 
 
 class BranchTest(CfqTestCase):
@@ -436,9 +436,7 @@ class BranchTest(CfqTestCase):
             "git", "-c", "user.email=a@b.c", "-c", "user.name=a",
             "commit", "-q", "-m", "seed changelog", cwd=self.repo,
         )
-        self.run_cfq(
-            "changelog", "reserve", str(self.repo), "5", "005-2026-05-02-other", check=True,
-        )
+        write_changelog_block(self.repo, 5, "005-2026-05-02-other")
         out = self.json_out(self._plan("2026-01-01-mytopic"))
         self.assertFalse(out["dirty"], msg=f"changelog-only dirty -> {out}")
         self.assertTrue(out["changelogDirty"], msg=f"changelog-only changelogDirty -> {out}")
