@@ -656,8 +656,9 @@ def cmd_commit(args):
             render.write_json(phase_path, phase_json)
             message_path.write_text(message)
             proc = cfq_run("phase", "commit", str(batch_dir), str(phase_path), str(message_path))
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
         try:
-            result = json.loads(proc.stdout)
+            result = json.loads(lines[-1] if lines else "")
         except ValueError:
             result = recovered_commit(batch_dir, report["phase"])
             if result is None:

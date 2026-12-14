@@ -1429,6 +1429,31 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertTrue(self.report_file.exists())
         self.assertTrue(self.commit_file.exists())
 
+    def test_m_a_progress_line_before_the_result_is_no_recovery(self):
+        self._hand_over()
+        env = {**self._base_env(), "HOME": str(self.home)}
+        real = cfq_worker.cfq_run
+
+        def with_progress_line(*a, **k):
+            proc = real(*a, env=env)
+            return subprocess.CompletedProcess(
+                a, proc.returncode,
+                stdout="telemetry: 3 turns, 10 out / 20 in (5 cached)\n" + proc.stdout,
+                stderr=proc.stderr)
+
+        out, err, code = io.StringIO(), io.StringIO(), None
+        with mock.patch.object(cfq_worker, "cfq_run", with_progress_line), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                cfq_worker.cmd_commit(argparse.Namespace(batch_dir=str(self.batch_dir)))
+            except SystemExit as e:
+                code = e.code
+        self.assertIsNone(code, err.getvalue())
+        body = json.loads(out.getvalue())
+        self.assertEqual(body["status"], "OK")
+        self.assertNotIn("recovered", body)
+        self.assertFalse(body["statusLines"][0]["text"].endswith("recovered"), body["statusLines"])
+
 
 if __name__ == "__main__":
     unittest.main()
