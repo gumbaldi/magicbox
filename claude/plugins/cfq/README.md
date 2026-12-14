@@ -334,7 +334,7 @@ useful to run directly. `bin/cfq <noun> --help` prints a noun's own usage.
 | `registry` | The cross-repo repo list in `~/.claude/cfq/repos.json`. |
 | `planning` | `/pfq`'s two bundled protocol steps: `open` (security snapshot, batch allocation, queue snapshot) and `close` (lint, `batch ready`, telemetry record/sync/show, portal link; `--preflight injected|fallback` records which preflight path the session used), each one JSON result. |
 | `portal` | The report portal's data layer — `sync` writes the data files and the viewer shell, `rebuild` rewrites everything. |
-| `report` | The batch ledger (`report.json`) — `set-commit`, `skills`, `summary`, `last-failure`, `security`, `check-times`. |
+| `report` | The batch ledger (`report.json`) — `set-commit`, `skills`, `summary`, `last-failure`, `security`, `check-times`, `gates`. |
 | `resume` | Done/open phases, last commit, deviations, red-phase history for a batch. |
 | `runtime` | Session id, transcript path, model name, context usage — the one Claude-Code-specific adapter. |
 | `scan` | Every registered/discovered repo's queues, counted live from disk. |
@@ -460,6 +460,13 @@ lives in the batch directory, so it travels with the batch into `done/` and is c
 `bin/cfq report check-times <repo-root>` lists every check command of the repository with its median
 time, its latest time and its share of all check time, and names the commands that jumped or keep
 drifting up. The periodic maintenance run reads it.
+
+`bin/cfq report gates <repo-root> [--last N] [--json]` prints one row per finished batch (the last 8
+by default) with what the plan checks cost and found: the planning input tokens, the proof-reader's
+input tokens, the audit's runs, findings and applied findings, the self-critique's corrections, the
+tester's spawns, input tokens and share of the batch, and its fix rounds. `--json` prints the same
+figures as JSON. A dash means the figure was not recorded for that batch, which is not the same as
+zero.
 
 Open `<repo>/.claude/cfq/reports/index.html` for the list of batches and their reports.
 

@@ -157,7 +157,7 @@ while `plan-for-queue`'s post-write audit runs in the background, removed by `cf
 done`) holds the batch: scan and both preflights report it as planning, `batch ready` refuses
 while it exists, and `implement-for-queue` never offers it; a leftover review marker file is ignored
 by the scan and deleted by `batch ready`; the `auditBarrier` setting (default `true`)
-switches the marker off, and the `audit` entries in `report.json` (duration, findings) are the
+switches the marker off, and the `audit` entries in `report.json` (duration, `findings`, `applied`, `proofread`) are the
 comparison metric. A batch has a `done/` for finished phases
 and a sibling `impl/done/` for finished batches); `plan/` is the inbox of planning requests
 (`<YYYY-MM-DD>-<slug>.md`, format in `claude/plugins/cfq/references/queue-entries.md`) that `implement-for-queue` drops for
@@ -174,9 +174,9 @@ and `.worker-report.json` (written by `cfq worker report`, under `strictWorkerRe
 read by `cfq worker verdict --from-file`, which removes it unless the phase still waits for the tester), plus,
 while `testerModel` is not `off`, `.worker-commit.json` (written by `cfq worker report --message-file`,
 consumed by `cfq worker commit`; called again for a phase that is already `done` with a commit sha in the ledger, or after a `phase commit` that printed nothing in that state, `cfq worker commit` rebuilds its result from `status.json` and the ledger (`recovered: true`) instead of failing), `.tester-brief.json`, `.tester-report.json` and `.tester-state.json`
-(copied into the ledger entry as `tester`; it also holds `rejectedReports`, the count of tester reports
-rejected for missing coverage, `planErrors`, the checks and steps the tester proved to be plan errors, and `escalated`, set once the tester returned `ESCALATE`) may sit in a batch directory next to `status.json`, and so may `.escalation-log.json` (written by `worker brief` when `--model-override` or `--effort-override next` is applied, copied into the ledger entry as `escalations` and removed by `phase commit`/`phase record`); the `worker brief` result's `escalation` object is `{next, nextEffort, used}`. The tester briefing carries `exempt`, `exemptChecks`
-and `leftOut`, which name the steps and checks exempt because a `CLAUDE.md` edit was left out on purpose. A tester report with the verdict `plan-error` carries a `planError` proof on every failed item; `cfq tester verdict` returns `COMMIT` for it and lists the items in `planErrors`. A third failing report returns `ASK` after the `FIX` and `ESCALATE` results. `cfq worker verdict`, `cfq phase record` and `cfq phase commit` park the report's `outOfScope` findings as `plan/` entries (a finding that an entry in `plan/` or `plan/done/` already holds is not written again); tester anomalies, batch-end findings and left-out changes are collected in one entry per batch through `cfq note followup`. `cfq worker verdict` also lists a planned check the report names as not run in `skippedChecks` and as one `Check Skipped` status line each; it raises no trigger and asks nothing, a deferred phase included. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
+(copied into the ledger entry as `tester`; it holds `rounds` (0 or 1, set by the first failing report), `fixRounds` (every failing report, never reset), `testerFailures`, `verdict`, `workerModel`, `rejectedReports`, the count of tester reports
+rejected for missing coverage, `planErrors`, the checks and steps the tester proved to be plan errors, `flaky` (commands of checks that passed only on the second run) and `escalated`, set once the tester returned `ESCALATE`) may sit in a batch directory next to `status.json`, and so may `.escalation-log.json` (written by `worker brief` when `--model-override` or `--effort-override next` is applied, copied into the ledger entry as `escalations` and removed by `phase commit`/`phase record`); the `worker brief` result's `escalation` object is `{next, nextEffort, used}`. The tester briefing carries `exempt`, `exemptChecks`
+and `leftOut`, which name the steps and checks exempt because a `CLAUDE.md` edit was left out on purpose; a step is exempt when the worker's left-out note names its number (`step: <N>`) or its lead names the edit's path. A tester report with the verdict `plan-error` carries a `planError` proof on every failed item; `cfq tester verdict` returns `COMMIT` for it and lists the items in `planErrors`. A third failing report returns `ASK` after the `FIX` and `ESCALATE` results. `cfq worker verdict`, `cfq phase record` and `cfq phase commit` park the report's `outOfScope` findings as `plan/` entries (a finding that an entry in `plan/` or `plan/done/` already holds is not written again); tester anomalies, batch-end findings and left-out changes are collected in one entry per batch through `cfq note followup`. `cfq worker verdict` also lists a planned check the report names as not run in `skippedChecks` and as one `Check Skipped` status line each; it raises no trigger and asks nothing, a deferred phase included. `cfq planning open` and `cfq planning close` bundle the fixed protocol steps of a `plan-for-queue` session, one JSON result each; the single commands they call keep their behaviour. `.lock`, `telemetry.jsonl` (one line per planning
 session and per phase) and `.maintenance` (the maintenance-run marker) stay at the queue root, not
 inside any of the three subdirectories — `.lock` is held by the currently running
 `implement-for-queue` session, liveness derived from the holder's transcript mtime. Apart from phase
@@ -267,7 +267,9 @@ a phase-worker sub-agent's activity is never counted as an Explore agent's, or v
 downstream aggregate that reads it — including `bin/cfq report summary`'s orchestrator/worker
 split, and `bin/cfq telemetry show --session`'s `layers` object. The split partitions on
 `attributionAgent`, so `subagent_explore` holds every non-worker sub-agent, tester and proof-reader
-turns included; only `layers` shows those two apart.
+turns included; only `layers` shows those two apart. A planning record also carries
+`critique_corrections` and `dry_run_hits`; `bin/cfq report gates <repo-root>` prints them next to
+each check's cost for the last finished batches.
 
 A record also carries `active_s`, the active working time: the responses of the session and of
 every attributed sub-agent are sorted by timestamp and the gaps of at most `ACTIVE_GAP_S` (300)
@@ -485,7 +487,7 @@ the triggering verb's own exit code or stdout. The portal is the only HTML cfq p
   command may share a skill's name: the session's listing then shows the command's description
   instead of the skill's.
 - Skill prose is English; every `SKILL.md` opens with "Always answer in the user's language" — the
-  interview is the only part that runs in the user's language. Everything written into a repo (plan
+  interview and the messages named under Plain Messages in `references/output-format.md` run in the user's language. Everything written into a repo (plan
   files, queue entries, batch directory names, commit messages, the changelog) follows `codeLanguage`,
   documentation additionally `docLanguages` — except structural markers, which are always English
   regardless of `codeLanguage`: headings in plan and queue files (`## Summary`, `## Size`, `## Context`, …), the

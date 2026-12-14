@@ -1160,3 +1160,13 @@ set to 0 already switches the whole maintenance off.
 ## ifq: why an escalation can raise the effort before the model
 
 Decided on 2026-12-13. With the default worker models there is no stronger model, so every escalation ended in a question to the user, and one step more effort is the cheapest retry and needs no other model. The orchestrator chooses between more effort, a stronger model and asking, because the handover text tells it what went wrong and no fixed trigger can read that. The choice is recorded in the ledger as `escalations`, so it can be compared later. A model retry starts at the base effort, not at the raised one.
+
+## Measuring the checks before changing them
+
+Decided on 2026-12-13. Batch 079 measures the checks and changes no default: the tester, the audit and the proof-reader run as before. The records so far show only whether a fix was asked for, not how often, and no batch ran with a check switched off, so a decision to keep, shrink or drop a check would rest on too little. The next batch uses the numbers this one collects, and the quality threshold for dropping a check is set when that batch is planned.
+
+`fixRounds` is a new counter next to `rounds`, because the portal reads `rounds` as a 0/1 flag. The new counter grows with every failing tester report and is never reset.
+
+The self-critique records only its number of corrections (`critique_corrections`). Its cost cannot be separated from the planning session without changing its design, so a cost figure would be a guess.
+
+The dry run of the `Verification` greps at planning close has no setting, by the user's decision: it only warns, and it skips bundles, pipes, variables and anything it cannot read. Its warning count is recorded as `dry_run_hits`, so its effect can still be compared.

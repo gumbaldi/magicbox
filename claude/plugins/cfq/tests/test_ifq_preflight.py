@@ -1110,7 +1110,9 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         # -> the applicable list is orchestratorModels, not implModels.
         self.assertEqual(gate["detail"], "checked against orchestratorModels", msg=f"gate = {gate}")
         boundaries = next(e for e in out["statusLines"] if e["label"] == "Plugin Boundaries")
-        self.assertEqual(boundaries["icon"], "done", msg=f"boundaries = {boundaries}")
+        # implBlockedPlugins defaults to the empty list -> nothing is blocked.
+        self.assertEqual(boundaries["icon"], "skip", msg=f"boundaries = {boundaries}")
+        self.assertEqual(boundaries["detail"], "none blocked", msg=f"boundaries = {boundaries}")
 
         out = self.json_out(self._run_pf(str(repo), env={"CFQ_ALLOW_ANY_MODEL": "1"}))
         gate = next(e for e in out["statusLines"] if e["label"] == "Model Gate")
