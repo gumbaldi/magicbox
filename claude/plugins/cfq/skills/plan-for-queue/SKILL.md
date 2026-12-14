@@ -210,7 +210,7 @@ Entering this step closes `POSTCHECKS`.
 releases the batch, records and syncs the planning telemetry and builds the portal link. Print its
 `statusLines` entries verbatim, in order. `LINT_FAILED` → fix every finding in one turn (all
 corrections of one run in one response; several `Edit` calls on one file are applied in the order sent) and call it again; `warn:` lines are fixed when they are
-`changes-steps`, the others don't block. A telemetry failure is one line in the report, never a
+`changes-steps`, the others don't block. A verification-grep-hit warning is read once: the check is fixed when the hit is a real plan defect, otherwise the report names it; it never causes a second close call by itself. A telemetry failure is one line in the report, never a
 stop.
 
 Then the `RESULT · plan-for-queue` block — field list in

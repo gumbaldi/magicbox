@@ -8,7 +8,9 @@ import json
 import os
 import re
 import subprocess
+import sys
 import unittest
+from unittest import mock
 
 from cfq_testlib import CfqTestCase, PLUGIN_ROOT, PhaseDirsStatus, write_status
 
@@ -931,6 +933,168 @@ x
         proc = self.run_cfq("lint", str(batch))
         out = proc.stdout + proc.stderr
         self.assertNotIn("02-b.md:", out, f"done phase file content should never be linted: {out}")
+
+    # ---- verification-grep-hit (dry run of a "must match nothing" check) ------------------------
+
+    GREP_CMD = "git grep -n 'needle' -- src"
+
+    def _grep_phase(self, listed, fence=None, expected="Expected: prints nothing."):
+        fence = self.GREP_CMD if fence is None else fence
+        return f"""# Phase
+## Size
+M
+## Context
+x
+## Affected Files
+- `{listed}`
+## Changes
+1. x
+## Verification
+```bash
+{fence}
+```
+
+{expected}
+"""
+
+    def _grep_batch(self, repo, phases, planning=True, depends=None, dep_phases=None):
+        """A git repo with the tracked file src/a.txt holding `needle` and a batch under
+        .claude/cfq/impl/. `phases` maps a phase slug to its text; `dep_phases` (slug -> text)
+        becomes the dependency batch named in .dependsOn, parked under impl/done/."""
+        root = self.make_repo(repo)
+        (root / "src").mkdir()
+        (root / "src" / "a.txt").write_text("needle\n")
+        subprocess.run(["git", "add", "src/a.txt"], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "src"], cwd=root, check=True)
+        impl = root / ".claude" / "cfq" / "impl"
+        batch = impl / "2026-01-09-grep"
+        batch.mkdir(parents=True)
+        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        if planning:
+            (batch / ".planning").write_text("")
+        for slug, text in phases.items():
+            self._write(batch / f"{slug}.md", text)
+        if dep_phases:
+            dep = impl / "done" / "2026-01-01-dep"
+            dep.mkdir(parents=True)
+            for slug, text in dep_phases.items():
+                self._write(dep / f"{slug}.md", text)
+            (batch / ".dependsOn").write_text("2026-01-01-dep\n")
+        return root, batch
+
+    def test_grep_hit_in_an_untouched_file_warns(self):
+        other = self._repos_dir / "greprepo1-target"
+        other.touch()
+        _, batch = self._grep_batch("greprepo1", {"01-a": self._grep_phase(other)})
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(_rule_count(out, "verification-grep-hit"), 1, out)
+        self.assertIn("warn: 01-a.md: verification-grep-hit:", out)
+
+    def test_grep_hit_in_a_file_a_phase_changes_is_silent(self):
+        root = self._repos_dir / "greprepo2"
+        other = self._repos_dir / "greprepo2-target"
+        other.touch()
+        _, batch = self._grep_batch("greprepo2", {
+            "01-a": self._grep_phase(other),
+            "02-b": self._grep_phase(root / "src" / "a.txt", fence="echo changed"),
+        })
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-grep-hit", out)
+
+    def test_grep_hit_in_a_dependency_batch_file_is_silent(self):
+        root = self._repos_dir / "greprepo3"
+        other = self._repos_dir / "greprepo3-target"
+        other.touch()
+        _, batch = self._grep_batch(
+            "greprepo3", {"01-a": self._grep_phase(other)},
+            dep_phases={"01-d": self._grep_phase(root / "src" / "a.txt", fence="echo changed")})
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-grep-hit", out)
+
+    def test_bundles_pipes_and_variables_are_skipped(self):
+        other = self._repos_dir / "greprepo4-target"
+        other.touch()
+        cases = {
+            "01-a": f"{self.GREP_CMD}\ngit grep -n 'needle' -- README.md",
+            "02-b": f"{self.GREP_CMD} | head",
+            "03-c": f"FOO=1 {self.GREP_CMD}",
+            "04-d": f"git grep -n \"$PATTERN\" -- src",
+        }
+        _, batch = self._grep_batch(
+            "greprepo4", {slug: self._grep_phase(other, fence=fence) for slug, fence in cases.items()})
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-grep-hit", out)
+
+    def test_no_empty_expectation_is_skipped(self):
+        other = self._repos_dir / "greprepo5-target"
+        other.touch()
+        _, batch = self._grep_batch(
+            "greprepo5", {"01-a": self._grep_phase(other, expected="Expected: the count is 3.")})
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-grep-hit", out)
+
+    def test_released_batch_is_not_dry_run(self):
+        other = self._repos_dir / "greprepo6-target"
+        other.touch()
+        _, batch = self._grep_batch("greprepo6", {"01-a": self._grep_phase(other)}, planning=False)
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-grep-hit", out)
+
+    def test_a_failing_grep_never_crashes_lint(self):
+        other = self._repos_dir / "greprepo7-target"
+        other.touch()
+        _, batch = self._grep_batch(
+            "greprepo7", {"01-a": self._grep_phase(other, fence="git grep -n -E '[' -- src")})
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-grep-hit", out)
+        self.assertIn("OK 1 phases", out)
+
+    def test_allowed_grep_forms_still_warn(self):
+        other = self._repos_dir / "greprepo8-target"
+        other.touch()
+        cases = {
+            "01-a": "git grep -n -i -w 'NEEDLE' -- src",
+            "02-b": "git grep -nF -e 'needle' -- src",
+            "03-c": "git grep -l 'needle' -- src",
+            "04-d": "git grep --count --fixed-strings 'needle' -- src",
+            "05-e": "git grep -c -I -H 'needle' -- src",
+        }
+        _, batch = self._grep_batch(
+            "greprepo8", {slug: self._grep_phase(other, fence=fence) for slug, fence in cases.items()})
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(_rule_count(out, "verification-grep-hit"), len(cases), out)
+
+    def test_disallowed_grep_options_are_never_run(self):
+        sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
+        try:
+            import cfq_lint
+        finally:
+            sys.path.remove(str(PLUGIN_ROOT / "scripts"))
+        root = self._repos_dir
+        for option in ("-O", "-Otouch", "--open-files-in-pager=x", "--open-files-in-pager", "--no-index",
+                       "-f", "-f patterns", "--file=patterns", "--no-pager", "--recurse-submodules",
+                       "-nO", "-efoo", "--count=1"):
+            text = self._grep_phase("/x/y", fence=f"git grep -n {option} 'needle' -- src")
+            with mock.patch.object(cfq_lint.subprocess, "run") as run:
+                self.assertEqual(cfq_lint.dry_run_greps("01-a.md", text, root, set()), [], option)
+                run.assert_not_called()
+        # the allowed form is run, with the pager switched off
+        text = self._grep_phase("/x/y")
+        done = subprocess.CompletedProcess([], 1, stdout="", stderr="")
+        with mock.patch.object(cfq_lint.subprocess, "run", return_value=done) as run:
+            cfq_lint.dry_run_greps("01-a.md", text, root, set())
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][:5], ["git", "--no-pager", "-c", "core.pager=cat", "grep"])
+        self.assertEqual(kwargs["env"]["GIT_PAGER"], "cat")
+        self.assertEqual(kwargs["env"]["PAGER"], "cat")
 
 
 class BatchContextOverviewLintTest(PhaseDirsStatus, CfqTestCase):

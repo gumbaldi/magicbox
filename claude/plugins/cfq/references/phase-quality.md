@@ -82,7 +82,7 @@ A check that must match nothing is a `git grep` with pathspec excludes: `git gre
 used for it: in the Claude Code shell `grep` is a function that prints paths without `./` and can find
 other lines than `/usr/bin/grep`, so a filter such as `grep -v '^\./'` never matches. `git grep` reads
 tracked and staged files, so a new file counts once it is staged. Every exclusion the phase text names
-is an `':(exclude)…'` pathspec in the command.
+is an `':(exclude)…'` pathspec in the command. `bin/cfq planning close` runs a lone check of this kind once against the current tree and warns (`verification-grep-hit`) about each hit in a file no phase of the batch changes; the warning never blocks.
 
 A check that needs an environment variable carries it in the command (`FOO=1 <command>`), because the
 tester runs each command exactly as written and does not know the worker's shell.
