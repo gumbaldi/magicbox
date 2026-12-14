@@ -670,7 +670,7 @@ class TestDerivations(unittest.TestCase):
         # a phase that went red and was retried green is MIXED, not RED
         self.assertEqual(cfq_report.outcome([red, green]), "MIXED")
 
-    # -- parse_ts / fmt_duration -----------------------------------------------------------
+    # -- parse_ts -----------------------------------------------------------
 
     def test_parse_ts_z_with_fractional_seconds(self):
         self.assertEqual(
@@ -688,15 +688,6 @@ class TestDerivations(unittest.TestCase):
 
     def test_parse_ts_malformed_returns_none_not_an_exception(self):
         self.assertIsNone(cfq_report.parse_ts("not-a-date"))
-
-    def test_fmt_duration_minutes_and_hours(self):
-        self.assertEqual(cfq_report.fmt_duration(46), "0:46")
-        self.assertEqual(cfq_report.fmt_duration(73), "1:13")
-        self.assertEqual(cfq_report.fmt_duration(3723), "1:02:03")
-
-    def test_fmt_duration_zero_and_none_are_dash(self):
-        self.assertEqual(cfq_report.fmt_duration(0), "–")
-        self.assertEqual(cfq_report.fmt_duration(None), "–")
 
 
 class TimestampTest(CfqTestCase):

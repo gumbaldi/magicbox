@@ -410,19 +410,6 @@ def parse_ts(iso):
         return None
 
 
-def fmt_duration(seconds):
-    """`"0:46"`, `"1:13"`, `"1:02:03"` -- `m:ss` under an hour, `h:mm:ss` at or above.
-    `0`/`None`/a non-numeric value -> "–" (en dash), the placeholder for a missing figure."""
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds:
-        return "–"
-    total = int(seconds)
-    h, rem = divmod(total, 3600)
-    m, s = divmod(rem, 60)
-    if h:
-        return f"{h}:{m:02d}:{s:02d}"
-    return f"{m}:{s:02d}"
-
-
 # ---- .batch-context.md -> {heading: body}, read by cfq_portal.py -----------------------------
 
 def read_batch_context(dir_):
