@@ -54,17 +54,19 @@ class NoteTest(CfqTestCase):
         )
 
     def test_todo_entry_written_at_expected_path(self):
-        body = self._body_file("# Do the thing\n\none sentence.\n")
+        body = self._body_file("# Do the thing\n\none sentence.\n\ncheck: true\n")
         out = self.run_cfq(
             "note", "todo", str(self.repo), "follow up", str(body), check=True,
         ).stdout.strip()
 
         expected = self.repo / ".claude" / "cfq" / "todo" / f"{self.today}-follow-up.md"
         self.assertEqual(out, str(expected))
-        self.assertEqual(expected.read_text(), "# Do the thing\n\none sentence.\n")
+        self.assertEqual(
+            expected.read_text(), "# Do the thing\n\none sentence.\n\ncheck: true\n"
+        )
 
     def test_slug_normalisation_spaces_capitals_trailing_period(self):
-        body = self._body_file()
+        body = self._body_file("# Title\n\nbody\n\ncheck: true\n")
         out = self.run_cfq(
             "note", "todo", str(self.repo), "Merge  Batch. ", str(body), check=True,
         ).stdout.strip()
@@ -72,7 +74,7 @@ class NoteTest(CfqTestCase):
         self.assertEqual(out, str(expected))
 
     def test_slug_normalising_to_empty_string_is_an_error(self):
-        body = self._body_file()
+        body = self._body_file("# Title\n\nbody\n\ncheck: true\n")
         proc = self.run_cfq("note", "todo", str(self.repo), "...", str(body))
         self.assertNotEqual(proc.returncode, 0, "an empty-after-normalisation slug must fail")
         target_dir = self.repo / ".claude" / "cfq" / "todo"
@@ -165,17 +167,24 @@ class NoteTest(CfqTestCase):
         self.assertEqual(expected.read_text(), "# Already titled\n\nbody text\n")
         self.assertEqual(proc.stderr, "")
 
-    # `note todo` with no `check:` line: still writes, still exits 0, still prints the path --
-    # only stderr gains a warning that `note sweep` can never close this card automatically.
-    def test_todo_with_no_check_line_warns_on_stderr_but_still_writes(self):
+    # `note todo` with neither a `check:` nor a `due:` line is refused: nothing could ever close
+    # or remind anyone of such an entry.
+    def test_todo_without_check_or_due_is_refused(self):
         body = self._body_file("# Do the thing\n\none sentence, no check line.\n")
         proc = self.run_cfq("note", "todo", str(self.repo), "no check", str(body))
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("check:", proc.stderr)
+        self.assertIn("due:", proc.stderr)
+        target_dir = self.repo / ".claude" / "cfq" / "todo"
+        self.assertFalse(any(target_dir.glob("*.md")) if target_dir.is_dir() else False)
 
-        expected = self.repo / ".claude" / "cfq" / "todo" / f"{self.today}-no-check.md"
+    def test_todo_with_due_is_accepted(self):
+        body = self._body_file("# Do the thing\n\nwait for it.\n\ndue: 2099-01-01\n")
+        proc = self.run_cfq("note", "todo", str(self.repo), "has due", str(body))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        expected = self.repo / ".claude" / "cfq" / "todo" / f"{self.today}-has-due.md"
         self.assertEqual(proc.stdout.strip(), str(expected))
-        self.assertEqual(expected.read_text(), "# Do the thing\n\none sentence, no check line.\n")
-        self.assertIn("no `check:` line", proc.stderr)
+        self.assertIn("due: 2099-01-01", expected.read_text())
 
     # Inverted: a body that does carry a check: line prints no warning at all.
     def test_todo_with_check_line_has_no_warning(self):
@@ -445,7 +454,7 @@ class NoteLedgerTest(CfqTestCase):
     def test_explicit_batch_without_open_phase_has_null_phase(self):
         phase_state.transition(self.batch_dir, "02-b", "done")
         phase_state.transition(self.batch_dir, "03-c", "done")
-        proc = self._note("todo", "late", "# Late\n", session=None, batch_flag=self.BATCH)
+        proc = self._note("todo", "late", "# Late\n\ncheck: true\n", session=None, batch_flag=self.BATCH)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIsNone(self._notes()[0]["phase"])
 
@@ -474,7 +483,7 @@ class NoteLedgerTest(CfqTestCase):
         done = self.impl / "done"
         done.mkdir()
         self.batch_dir.rename(done / self.BATCH)
-        proc = self._note("todo", "late", "# Late\n", session=None, batch_flag=self.BATCH)
+        proc = self._note("todo", "late", "# Late\n\ncheck: true\n", session=None, batch_flag=self.BATCH)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(self._notes(done / self.BATCH)), 1)
 
@@ -1091,6 +1100,156 @@ class NoteSweepTest(CfqTestCase):
         card = self._card_by_file(out, f"{self.today}-slow.md")
         self.assertEqual(card["state"], "red")
         self.assertEqual(card["reason"], "timeout")
+
+
+class NoteTodoDueTest(CfqTestCase):
+    """`note todos`, `note snooze` and `note schedule` over `todo/` entries carrying a `due:` line."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo()
+        self.todo_dir = self.repo / ".claude" / "cfq" / "todo"
+        self.today = datetime.date.today()
+
+    def _fixtures(self):
+        self.todo_dir.mkdir(parents=True, exist_ok=True)
+        (self.todo_dir / "2026-01-01-a.md").write_text("# Entry A\n\ncheck: true\n")
+        (self.todo_dir / "2026-02-01-b.md").write_text("# Entry B\n\ndue: 2099-01-01\n")
+        (self.todo_dir / "2026-03-01-c.md").write_text("# Entry C\n\nno date, no check.\n")
+
+    def test_todos_counts_waiting_snoozed_stale(self):
+        self._fixtures()
+        out = json.loads(self.run_cfq("note", "todos", str(self.repo), check=True).stdout)
+        self.assertEqual(out["waiting"], 2)
+        self.assertEqual(out["snoozed"], 1)
+        self.assertEqual(out["stale"], 2)
+        self.assertEqual(out["unscheduled"], 1)
+        self.assertEqual(out["nextDue"], "2099-01-01")
+        self.assertEqual(out["staleDays"], 30)
+        self.assertEqual(out["oldestTitle"], "Entry A")
+        self.assertEqual(out["oldestDays"], (self.today - datetime.date(2026, 1, 1)).days)
+
+        # an entry in todo/done/ is never read
+        (self.todo_dir / "done").mkdir()
+        (self.todo_dir / "done" / "2025-01-01-old.md").write_text("# Old\n")
+        again = json.loads(self.run_cfq("note", "todos", str(self.repo), check=True).stdout)
+        self.assertEqual(again["waiting"], 2)
+
+    def test_todos_without_todo_directory_counts_nothing(self):
+        out = json.loads(self.run_cfq("note", "todos", str(self.repo), check=True).stdout)
+        for key in ("waiting", "snoozed", "stale", "unscheduled"):
+            self.assertEqual(out[key], 0, key)
+        self.assertIsNone(out["oldestDays"])
+
+    def test_snooze_sets_and_replaces_due(self):
+        self._fixtures()
+        entry = self.todo_dir / "2026-03-01-c.md"
+        out = json.loads(self.run_cfq(
+            "note", "snooze", str(self.repo), "2026-03-01-c.md", "--until", "2099-06-01",
+            check=True,
+        ).stdout)
+        self.assertEqual(out, {"file": "2026-03-01-c.md", "due": "2099-06-01"})
+        self.assertEqual(entry.read_text().count("due:"), 1)
+        self.assertIn("due: 2099-06-01", entry.read_text())
+
+        self.run_cfq(
+            "note", "snooze", str(self.repo), str(entry), "--until", "2099-07-01", check=True,
+        )
+        lines = [ln for ln in entry.read_text().splitlines() if ln.startswith("due:")]
+        self.assertEqual(lines, ["due: 2099-07-01"])
+
+    def test_snooze_rejects_past_date_and_unknown_file(self):
+        self._fixtures()
+        for until in (self.today.isoformat(), "2020-01-01", "2099-13-45"):
+            proc = self.run_cfq(
+                "note", "snooze", str(self.repo), "2026-03-01-c.md", "--until", until,
+            )
+            self.assertNotEqual(proc.returncode, 0, until)
+            self.assertIn("INVALID_DATE", proc.stderr)
+        proc = self.run_cfq(
+            "note", "snooze", str(self.repo), "2026-03-01-zzz.md", "--until", "2099-01-01",
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("NO_SUCH_FILE", proc.stderr)
+
+    def test_schedule_gives_unscheduled_entries_a_due_date_once(self):
+        self._fixtures()
+        before_a = (self.todo_dir / "2026-01-01-a.md").read_text()
+        before_b = (self.todo_dir / "2026-02-01-b.md").read_text()
+        due = (self.today + datetime.timedelta(days=30)).isoformat()
+        out = json.loads(self.run_cfq("note", "schedule", str(self.repo), check=True).stdout)
+        self.assertEqual(out, {"scheduled": ["2026-03-01-c.md"], "due": due})
+        self.assertIn(f"due: {due}", (self.todo_dir / "2026-03-01-c.md").read_text())
+        self.assertEqual((self.todo_dir / "2026-01-01-a.md").read_text(), before_a)
+        self.assertEqual((self.todo_dir / "2026-02-01-b.md").read_text(), before_b)
+
+        again = json.loads(self.run_cfq("note", "schedule", str(self.repo), check=True).stdout)
+        self.assertEqual(again["scheduled"], [])
+
+
+class NoteFollowupTest(CfqTestCase):
+    """`note followup`: one growing `plan/` entry per batch."""
+
+    BATCH = "001-2026-01-01-x"
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo()
+        self.batch_dir = self.repo / ".claude" / "cfq" / "impl" / self.BATCH
+        self.batch_dir.mkdir(parents=True)
+        (self.batch_dir / "report.json").write_text(json.dumps({"batch": self.BATCH, "phases": []}))
+        self.plan_dir = self.repo / ".claude" / "cfq" / "plan"
+        self.entry = self.plan_dir / f"{datetime.date.today().isoformat()}-follow-ups-{self.BATCH}.md"
+
+    def _followup(self, *items):
+        return self.run_cfq(
+            "note", "followup", str(self.repo), "--batch", self.BATCH, *items, check=True,
+        ).stdout.strip()
+
+    def _finding(self):
+        text = self.entry.read_text()
+        return text.split("## Finding\n", 1)[1].split("\n## ", 1)[0].strip().splitlines()
+
+    def test_first_call_creates_the_entry(self):
+        self.assertEqual(self._followup("Check the lock."), str(self.entry))
+        text = self.entry.read_text()
+        self.assertTrue(text.startswith(f"# Follow-ups from batch {self.BATCH}\n"), text)
+        self.assertEqual(self._finding(), ["- Check the lock."])
+        self.assertIn("## Why Not Here\n\nThese points came up", text)
+        self.assertIn("A decision on each of them is open.", text)
+        self.assertIn(self.BATCH, text.split("## Origin", 1)[1])
+
+    def test_second_call_appends_below_and_never_repeats_an_item(self):
+        self._followup("First.", "First.")
+        self.assertEqual(self._followup("Second.", "First."), str(self.entry))
+        self.assertEqual(self._finding(), ["- First.", "- Second."])
+        self.assertEqual(self._followup("Second."), str(self.entry))
+        self.assertEqual(self._finding(), ["- First.", "- Second."])
+        self.assertEqual(list(self.plan_dir.glob("*.md")), [self.entry])
+
+    def test_a_closed_entry_leads_to_a_new_file(self):
+        self._followup("First.")
+        self.run_cfq("note", "close", str(self.repo), self.entry.name, "--reason", "done", check=True)
+        self.assertEqual(self._followup("Second."), str(self.entry))
+        self.assertEqual(self._finding(), ["- Second."])
+
+    def test_an_item_with_newlines_becomes_one_line(self):
+        self._followup("A check\nfailed.\n\n## Not a heading")
+        self.assertEqual(self._finding(), ["- A check failed. ## Not a heading"])
+
+    def test_only_the_creation_is_recorded_in_the_ledger(self):
+        self._followup("First.")
+        self._followup("Second.")
+        notes = json.loads((self.batch_dir / "report.json").read_text())["notes"]
+        self.assertEqual([(n["kind"], n["file"]) for n in notes], [("plan", self.entry.name)])
+
+    def test_a_plan_dir_that_cannot_be_written_fails_with_a_code(self):
+        self.plan_dir.parent.mkdir(parents=True, exist_ok=True)
+        self.plan_dir.write_text("not a directory\n")
+        proc = self.run_cfq("note", "followup", str(self.repo), "--batch", self.BATCH, "First.")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stderr)["status"], "WRITE_FAILED")
 
 
 if __name__ == "__main__":

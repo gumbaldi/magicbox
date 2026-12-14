@@ -7,7 +7,7 @@ import re
 import subprocess
 import unittest
 
-from cfq_testlib import CfqTestCase, write_status
+from cfq_testlib import CfqTestCase, write_changelog_block, write_status
 from test_telemetry import TRANSCRIPT_TURNS
 
 from cfq_lib import host_paths
@@ -129,7 +129,7 @@ class TestPlanningOpen(PlanningTestBase):
 
     def test_allocate_refusal(self):
         (self.qdir / "impl" / "2026-08-01-still-active").mkdir(parents=True)
-        self.run_cfq("changelog", "reserve", str(self.repo), "999", "999-2026-08-01-a")
+        write_changelog_block(self.repo, 999, "999-2026-08-01-a")
         (self.qdir / "impl" / "done" / "999-2026-08-01-a").mkdir(parents=True)
         proc = self._open()
         self.assertEqual(proc.returncode, 1)
@@ -165,6 +165,14 @@ class TestPlanningClose(PlanningTestBase):
         self.assert_status_lines_shape(out["statusLines"])
         self.assertIsNone(out["portal"])
         self.assertEqual(self._line(out, "Portal")["icon"], "skip")
+
+    def test_close_records_critique_corrections_and_dry_run_hits(self):
+        batch_dir = self._linted_batch()
+        proc = self._close(batch_dir, env={"CFQ_HTML_REPORT": "false"}, extra=("--critique-corrections", "2"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        planning = json.loads((batch_dir / "report.json").read_text())["planning"]
+        self.assertEqual(planning["critique_corrections"], 2)
+        self.assertEqual(planning["dry_run_hits"], 0)
 
     def test_portal_link_when_html_report_on(self):
         batch_dir = self._linted_batch()

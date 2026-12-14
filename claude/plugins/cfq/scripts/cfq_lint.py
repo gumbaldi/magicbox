@@ -23,6 +23,8 @@ import json
 import os
 import pathlib
 import re
+import shlex
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -39,6 +41,15 @@ K_EXPR_RE = re.compile(r"(^|\s)(or|and|not)(\s|$)")
 PLACEHOLDER_RE = re.compile(r"\b(TBD|TODO)\b|handle edge cases", re.IGNORECASE)
 HAIKU_MAX_STEPS = 8
 HAIKU_MAX_FILES = 5
+GREP_DRY_RUN_TIMEOUT = 10
+EMPTY_EXPECT_RE = re.compile(
+    r"prints nothing|no output|matches nothing|must match nothing|exit 1", re.IGNORECASE)
+LIST_FILES_RE = re.compile(r"-[A-Za-z]*l[A-Za-z]*")
+GREP_SHORT_OPTIONS = frozenset("nlLiEFwIchHqe")
+GREP_LONG_OPTIONS = frozenset({
+    "--files-with-matches", "--files-without-match", "--count", "--line-number",
+    "--ignore-case", "--extended-regexp", "--fixed-strings", "--word-regexp",
+})
 
 
 def has_heading(text, heading):
@@ -105,6 +116,113 @@ def affected_entries(text):
         if path:
             out.append((path, "(new)" in line))
     return out
+
+
+def touched_paths(batch_dir):
+    """Absolute paths that any phase of the batch, or of a `.dependsOn` batch (under `impl/` or
+    `impl/done/`), lists under `## Affected Files`, `(new)` entries included."""
+    dirs = [batch_dir]
+    for dep in cfq_queue.read_depends(batch_dir):
+        dirs.extend(c for c in (batch_dir.parent / dep, batch_dir.parent / "done" / dep) if c.is_dir())
+    touched = set()
+    for directory in dirs:
+        for path in phase_state.phase_files(directory).values():
+            try:
+                text = path.read_text()
+            except OSError:
+                continue
+            touched.update(entry for entry, _ in affected_entries(text))
+    return touched
+
+
+def _grep_options_allowed(args):
+    """True when every option of a `git grep` line (the tokens after `git grep`) is on the
+    allowlist. Options that start a program (`-O`, `--open-files-in-pager`), read patterns from
+    a file (`-f`) or leave the repository (`--no-index`) are not. Everything after `--` is a
+    pathspec; the token after `-e` is a pattern."""
+    i = 0
+    while i < len(args):
+        token = args[i]
+        i += 1
+        if token == "--":
+            return True
+        if not token.startswith("-") or token == "-":
+            continue
+        if token.startswith("--"):
+            if token not in GREP_LONG_OPTIONS:
+                return False
+            continue
+        letters = token[1:]
+        if not set(letters) <= GREP_SHORT_OPTIONS or "e" in letters[:-1]:
+            return False
+        if letters.endswith("e"):
+            if i >= len(args):
+                return False
+            i += 1
+    return True
+
+
+def _lone_grep_tokens(text):
+    """`(command line, tokens)` of the one `git grep` line a Verification section checks for an
+    empty result, or None when the section does not qualify."""
+    lines = text.split("\n")
+    flags = sections.fence_flags(lines)
+    prose = "\n".join(line for line, fenced in zip(lines, flags) if not fenced)
+    if not EMPTY_EXPECT_RE.search(prose):
+        return None
+    commands = [line.strip() for line, fenced in zip(lines, flags)
+                if fenced and line.strip() and not line.strip().startswith("```")]
+    if len(commands) != 1:
+        return None
+    lex = shlex.shlex(commands[0], posix=True, punctuation_chars=True)
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return None
+    if tokens[:2] != ["git", "grep"] or not _grep_options_allowed(tokens[2:]):
+        return None
+    punctuation = set(lex.punctuation_chars)
+    for token in tokens:
+        if token.startswith("$") or set(token) <= punctuation:
+            return None
+    return commands[0], tokens
+
+
+def dry_run_greps(name, text, repo_root, touched):
+    """The `verification-grep-hit` warning for one phase text: its lone `git grep` check that
+    must match nothing is run once, read-only, and every hit in a file no phase changes counts.
+    A check that does not qualify, exits 2 or more, times out or cannot start gives no warning."""
+    if not has_heading(text, "Verification"):
+        return []
+    found = _lone_grep_tokens(extract_section(text, "Verification"))
+    if found is None:
+        return []
+    command, tokens = found
+    try:
+        env = dict(os.environ, GIT_PAGER="cat", PAGER="cat")
+        proc = subprocess.run(
+            ["git", "--no-pager", "-c", "core.pager=cat"] + tokens[1:], cwd=str(repo_root),
+            capture_output=True, text=True, timeout=GREP_DRY_RUN_TIMEOUT, env=env)
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    if proc.returncode != 0:
+        return []
+    options = tokens[2:tokens.index("--")] if "--" in tokens else tokens[2:]
+    names_only = any(LIST_FILES_RE.fullmatch(t) or t == "--files-with-matches" for t in options)
+    hits = []
+    for line in proc.stdout.splitlines():
+        if not line:
+            continue
+        rel = line if names_only else line.split(":", 1)[0]
+        absolute = str(repo_root / rel)
+        if absolute not in touched:
+            hits.append(absolute)
+    if not hits:
+        return []
+    return [
+        f"warn: {name}: verification-grep-hit: '{command}' matches {len(hits)} line(s) in "
+        f"{len(set(hits))} file(s) that no phase of this batch changes (first: {hits[0]})"
+    ]
 
 
 def _creators_of(batch_dir, label_prefix, own, creators):
@@ -414,6 +532,16 @@ def cmd_lint(args):
         next_pending = None
     for f in files:
         lint_open_file(f, findings, warn_findings, impl_models, creators, relaxed, next_pending)
+
+    if not relaxed:
+        try:
+            repo_root = d.resolve().parents[3]
+        except IndexError:
+            repo_root = None
+        if repo_root is not None:
+            touched = touched_paths(d)
+            for f in files:
+                warn_findings.extend(dry_run_greps(f.name, f.read_text(), repo_root, touched))
 
     check_numbering(all_files, batch_name, findings)
     check_priority(d, batch_name, findings)

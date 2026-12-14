@@ -25,7 +25,7 @@ Status lines, not prose — read `${CLAUDE_PLUGIN_ROOT}/references/output-format
 
 | Section | Steps | Contents |
 |---|---|---|
-| PRECHECKS | 1-4 | Preflight, Model Gate, Batch, Start Gate, Lock, Branch, Resume |
+| PRECHECKS | 1-4 | Preflight, Model Gate, Start Gate, Lock, Branch |
 | IMPLEMENTATION | 5 | per phase, in the mode's own file: announcement, result, Commit |
 | POSTCHECKS | 5-7 | Context Check, Telemetry, Lock, Batch Done |
 
@@ -55,7 +55,7 @@ is then ignored), `INJECTION_OFF`, `PREFLIGHT_ERROR`, `INVALID_ARGS` or no objec
 ```
 Classic mode writes the remembered path (`injected` or `fallback`) into every phase object of this
 session as `preflight`.
-`status: "NO_REPO"` → abort, report, end. Otherwise, print `inbox.overview` verbatim right here —
+`status: "NO_REPO"` → abort, report, end. Otherwise, print only `inbox.overview`'s first line (`INBOX  <n> entries`) here —
 always, before Model Gate, the start gate or any lock, read-only, no import, no question, even when
 no batch ends up selectable. This one call already resolved the model gate, plugin boundaries and
 batch selection together — read its fields below, no further calls needed for those three steps.
@@ -73,7 +73,7 @@ ignored. Print `Plugin Boundaries` as returned (the preflight's own line).
 
 **Commit Hook.** Print the `Commit Hook` line as returned when present. It never blocks, and the session never approves the hook itself — approval happens only in the user's own terminal.
 
-**Batch Selection.** `status` already reflects the filtered outcome — `NO_BATCH` → report "No open plans for this repo in the queue.", end. `status` is `OK` → print `Batch`, the preflight's own `statusLines` entry exactly as returned. Any other `status` → read `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-start.md`'s **Batch Selection Rules**, which words every such outcome.
+**Batch Selection.** `status` already reflects the filtered outcome — `NO_BATCH` → report "No open plans for this repo in the queue.", end. `status` is `OK` → no `Batch` line. Any other `status` → read `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-start.md`'s **Batch Selection Rules**, which words every such outcome.
 
 ## Step 4 — Batch Briefing and Start
 
@@ -84,23 +84,15 @@ phase files in full here, that's **Implementation**'s job. `contextGate.verdict`
 
 ### Batch Briefing
 
-`bin/cfq brief <batch-dir> --overview` renders the batch overview the start gate shows — the
-aligned-monospace batch-overview block: header, phase count with done/red breakdown, the labelled,
-untruncated `.batch-context.md` block (`Goal`, `Decisions`, `Invariants`, `Cross-Phase Contracts`,
-`Non-Goals`, each only when present), then the phase table with a `done`/`open`/`red` status
-column, each row followed by that phase's own `## Context` excerpt and a `→ <file>` pointer
-(`done/<file>` for a finished phase), a closing `Plans` line naming the batch directory so a hand
-edit knows exactly where to reach in, and a `Portal` line when the report portal is on. A phase
-file without `## Size` counts as `M`; one without `## Context` shows its title alone — an
-incomplete plan is worth showing, not worth aborting over.
+`bin/cfq brief "<batch-dir>" --overview` renders the batch header (goal, phase counts, report
+link); `--list` adds the phase table. Copy the block into your reply, never leave it in the tool
+output, which the user does not see.
 
 ### Start Gate
 
-Fires before the lock — a declined batch must leave nothing to release, not even a lock. What is
-printed, in order: the briefing warnings **Briefing Warnings** already defines, then `bin/cfq
-brief "<batch-dir>" --overview` (the aligned-monospace batch-overview block from **Batch
-Briefing**), then `selection.queueText` (already resolved by the preflight, no new call), each
-rendered exactly as returned — no rewording, nothing between them but a blank line.
+Fires before the lock — a declined batch must leave nothing to release. Reply with, in order: the
+**Briefing Warnings**, the `--overview --list` block, then the preflight's `selection.queueText`,
+each exactly as returned, with only a blank line between them.
 
 **The question** may take a second call, because `AskUserQuestion` caps at four options and a repo
 may hold more than two other open batches — but only when another batch is actually selectable:
@@ -147,8 +139,8 @@ never starts something new silently, it falls back to the normal gate instead.
 **When it does not fire**: `startGate.fire` is `false` — `--intent start` always, or `--intent
 resume` with a batch already in progress. Print the preflight's own `Start Gate` status line (in
 `statusLines`, already worded `skipped · resume · <batch>` / `skipped · start · <batch>`) and go
-straight to **Lock Acquisition** — the briefing warnings and the batch overview above are still
-printed either way, so the user sees what is starting even without being asked.
+straight to **Lock Acquisition** — still reply with the briefing warnings and the `--overview` block
+(no `--list`).
 
 **The one case it does not fire regardless of `--intent`**: `selection.selectable` is empty and
 there is no in-progress batch, i.e. the session is already ending via
@@ -168,8 +160,8 @@ Acquire the repo lock (`bin/cfq lock acquire "<repo-root>" "<batch>"`).
 ### Lock Acquisition
 
 Exit ≠ 0 (`LOCKED`) → **end immediately**, touch nothing, name holder/batch/time, note the
-30-minute stale takeover; `TAKEOVER` → proceed, `Lock` carries that warning; else `Lock` is just
-acquired.
+30-minute stale takeover; `TAKEOVER` → proceed, `Lock` carries that warning. Print `Lock` only on
+these two.
 
 ### Branch
 
@@ -190,8 +182,7 @@ deterministic — no summarization, only facts read from disk, `report.json`, an
 
 `resume` (same preflight result) already carries done/open phases, last commit, deviations,
 red-phase history, `.batch-context.md`'s path — no new `bin/cfq resume` call; if
-`resume.batchContext.exists`, `Read` it now. Print `Resume` — phases done/open, `.batch-context.md`
-present or not.
+`resume.batchContext.exists`, `Read` it now. Print nothing.
 
 ## Step 5 — Mode Switch
 
@@ -205,14 +196,15 @@ The batch has no open phase left (`nextPhase: null`) → print the `POSTCHECKS` 
 `IMPLEMENTATION`). `policy.batchReview` is `off` → print `➖ Review  off`; anything else → read
 `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-review.md` and follow it. Then run
 `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" finish "<repo-root>" "<batch-dir>" "<branch>"` and read
-`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Batch-Done Report Fields**. Hand the batch to
-**Closing Reports** for the closing report.
+`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Batch-Done Report Fields**. End with
+**Closing Reports**.
 
 ## Step 7 — Closing Reports
 
-One format, two lengths, both end the session, both a label/value list under the `Output Format`
-padding rule — `RESULT · implement-for-queue` (full) or `HANDOFF · implement-for-queue` (short).
-**Short format** — `HANDOFF · implement-for-queue` header, three to four lines: phases done, phases
-open, the `USED` value, `/clear` → `/ifq`. No cost breakdown, no merge hint. The batch has no open
-phase left → read `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Closing Report Fields** for
-the full format. The closing report names no push or merge state beyond the `Branch` line.
+A session ends on a banner, copied into the reply as returned and printed last: no summary block
+and no sentence after it.
+
+- Batch finished → the `banner` of `bin/cfq finish`.
+- Session ends with open phases → `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" brief "<batch-dir>" --banner`.
+- Phase did not close (red, `STOP`, failed commit) → add `--failed <NN>`.
+- The session goes on to the next phase → `--banner --continue`.

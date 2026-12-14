@@ -104,11 +104,6 @@ selectable) → report why, from `selection` (blocked / still planning / not fou
 falls back to the ordered default. `selection.selectable` has **zero** entries and `status` isn't
 `NO_BATCH`/`BLOCKED` → treat as `NO_BATCH`.
 
-Print `Batch` in every outcome above that reaches **Batch Briefing** — the preflight's own
-`statusLines` entry, already the right one of its four wordings (`--select` given, in-progress
-resumed, the lone selectable batch, or the ordered pick among several), printed exactly as
-returned — the distinguishing condition lives in the script, not here.
-
 ## Briefing Warnings
 
 `contextGate.verdict` is `WARN` → print one warning line *above* the briefing, naming the reason in

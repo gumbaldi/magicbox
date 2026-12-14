@@ -15,28 +15,38 @@ one `{command, expected}` per fenced block of the phase's `## Verification` (`ex
 `briefFile`, `prompt`, `model`, `effort` and `round`.
 
 A planned `CLAUDE.md` edit the worker left out (a `CLAUDE.md edit left out:` deviation of the stored
-`.worker-report.json`) is exempt: a step whose lead names the edit's path moves from `steps` to
+`.worker-report.json`) is exempt: a step whose number the deviation names, or whose lead names the edit's path, moves from `steps` to
 `exempt` (with its `path`, original step number kept), a block whose command contains a check the
 report lists as skipped for that reason moves from `verifications` to `exemptChecks`, and `leftOut`
 lists `{path, where}` per edit. A worker report that is missing or unreadable leaves all three empty.
 
 `<batch-dir>/.tester-state.json` is `{"rounds", "testerFailures", "verdict": null|"pass"|"fail"|
-"unavailable", "workerModel", "rejectedReports"}`; `worker commit` copies it into the ledger entry. Another worker
-model resets `rounds`, so that worker gets its own fix round; another phase starts a fresh state.
+"plan-error"|"unavailable", "workerModel", "rejectedReports"}` plus `planErrors` (the proven
+`{item, proof}` entries, present only once something was proven), `flaky` (the commands of passing
+checks whose `observed` starts `flaky:`, present only once there is one) and `escalated` (`1` after
+the `ESCALATE` result) and `fixRounds` (the number of failing reports so far, never reset);
+`worker commit` copies it into the ledger entry. Another worker model resets
+`rounds` and `escalated`, so that worker gets its own fix round; another phase starts a fresh state.
 
 `report` stores the checker's JSON object (`-` is standard input) as `.tester-report.json` and adds
 `treeChanged`, true when the staged tree no longer equals the handed-over one. It refuses with
-`MALFORMED_REPORT`, writing nothing, an object without `phase`, `verdict` (`pass`|`fail`),
-`checks` (`{command, expected, observed, ok}`) and `steps` (`{step, found, evidence}`), and a
-`pass` holding a failed check or a missing step. While `testerStrictReport` is on it also refuses,
+`MALFORMED_REPORT`, writing nothing, an object without `phase`, `verdict`
+(`pass`|`fail`|`plan-error`), `checks` (`{command, expected, observed, ok}`) and `steps`
+(`{step, found, evidence}`), a `planError` that is not a non-empty string or sits on a passing check
+or a found step, a `plan-error` without a failed item or with a failed item lacking `planError`, and
+a `pass` holding a failed check or a missing step. While `testerStrictReport` is on it also refuses,
 and counts in `rejectedReports`, a report whose step numbers are not exactly the briefing's `steps`,
 one with fewer `checks` than the briefing's `verifications`, and a `fail` that names no failed check
-or missing step.
+or missing step without `planError`.
 
 `verdict` reads and removes the stored report (`NO_HANDOVER` without a briefing and state) and
-returns `COMMIT` on a pass; on a fail `FIX` once, then `ESCALATE`, both with `findings`. No report,
-an unreadable one or a changed tree is a tester failure: `RETRY` once, then `COMMIT` with a warning
-`Tester` line. Every result carries one `Tester` entry in `statusLines`.
+returns `COMMIT` on a pass or a plan error; on a fail `FIX` once, then `ESCALATE` once, then `ASK`,
+each with `findings` (the failed items without `planError`). Every result carries the state's
+`planErrors` while it holds any. No report, an unreadable one or a changed tree is a tester
+failure: `RETRY` once, then `COMMIT` with a warning `Tester` line. Every result carries one
+`Tester` entry in `statusLines`. A `COMMIT` with an unchecked phase, proven plan errors or flaky
+checks adds them to the batch's follow-up entry (`note followup`); the `Tester` line names that
+entry, or why it could not be written, in a sub line, and the verdict stays as it is.
 """
 
 import argparse
@@ -49,6 +59,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from cfq_brief import _section_lines, changes_steps  # noqa: E402
 from cfq_lib import errors, left_out, render, text as cfq_text  # noqa: E402
+from cfq_lib.findings import note_followup  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 
@@ -63,7 +74,7 @@ WORKER_REPORT = ".worker-report.json"
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-VERDICTS = ("pass", "fail")
+VERDICTS = ("pass", "fail", "plan-error")
 CHECK_FIELDS = {"command": str, "expected": str, "observed": str, "ok": bool}
 STEP_FIELDS = {"step": int, "found": bool, "evidence": str}
 
@@ -177,11 +188,13 @@ def cmd_brief(args):
     if state is None:
         state = {
             "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": worker["model"],
-            "rejectedReports": 0,
+            "rejectedReports": 0, "fixRounds": 0,
         }
     elif state.get("workerModel") != worker["model"]:
         state.update(rounds=0, workerModel=worker["model"])
+        state.pop("escalated", None)
     state.setdefault("rejectedReports", 0)
+    state.setdefault("fixRounds", 0)
     render.write_json(batch_dir / STATE_FILE, state)
 
     round_ = state["rounds"] + 1
@@ -191,7 +204,7 @@ def cmd_brief(args):
     steps, exempt = [], []
     for i, s in enumerate(changes_steps(phase_text)):
         entry = {"step": i + 1, "lead": s["lead"]}
-        hit = next((e for e in edits if names_path(s["lead"], e["path"], repo_root)), None)
+        hit = next((e for e in edits if e.get("step") == i + 1 or names_path(s["lead"], e["path"], repo_root)), None)
         if hit is None:
             steps.append(entry)
         else:
@@ -212,11 +225,12 @@ def cmd_brief(args):
         "baseCommit": worker.get("baseCommit"),
         "diffCommand": "git diff --cached",
         "round": round_,
+        "conversationLevel": settings.get("conversationLevel"),
         "verifications": checks,
         "steps": steps,
         "exempt": exempt,
         "exemptChecks": exempt_checks,
-        "leftOut": edits,
+        "leftOut": [{"path": e["path"], "where": e["where"]} for e in edits],
         "commands": {
             "testerReport": f"{PLUGIN_ROOT}/bin/cfq tester report {batch_dir} <report-json-file>",
         },
@@ -251,6 +265,21 @@ def report_error(report):
         return "checks must be a list of {command, expected, observed: string, ok: bool}"
     if not _entries_match(report.get("steps"), STEP_FIELDS):
         return "steps must be a list of {step: int, found: bool, evidence: string}"
+    for entry, passed in (
+        [(c, c["ok"]) for c in report["checks"]] + [(s, s["found"]) for s in report["steps"]]
+    ):
+        if "planError" not in entry:
+            continue
+        if not isinstance(entry["planError"], str) or not entry["planError"].strip():
+            return "planError must be a non-empty string"
+        if passed:
+            return "planError belongs on a failed check or a missing step"
+    if report["verdict"] == "plan-error":
+        failed = [c for c in report["checks"] if not c["ok"]] + [
+            s for s in report["steps"] if not s["found"]
+        ]
+        if not failed or not all("planError" in e for e in failed):
+            return "plan-error needs at least one failed item and a planError on every failed item"
     if report["verdict"] == "pass" and not (
         all(c["ok"] for c in report["checks"]) and all(s["found"] for s in report["steps"])
     ):
@@ -273,10 +302,8 @@ def coverage_error(report, brief):
     need = len(brief.get("verifications", []))
     if len(report["checks"]) < need:
         return f"checks must hold at least {need} entries (one per briefed verification), got {len(report['checks'])}"
-    if report["verdict"] == "fail" and all(c["ok"] for c in report["checks"]) and all(
-        s["found"] for s in report["steps"]
-    ):
-        return "a fail must name a failed check (ok false) or a missing step (found false)"
+    if report["verdict"] == "fail" and not findings_of(report):
+        return "a fail must name an unproven failed check or missing step"
     return None
 
 
@@ -334,18 +361,50 @@ def take_report(report_file):
 
 
 def findings_of(report):
+    """The failed checks and missing steps that carry no `planError` proof."""
     return [
         f"check failed: {c['command']} — expected {c['expected']}, observed {c['observed']}"
-        for c in report["checks"] if not c["ok"]
+        for c in report["checks"] if not c["ok"] and "planError" not in c
     ] + [
-        f"step {s['step']} not found: {s['evidence']}" for s in report["steps"] if not s["found"]
+        f"step {s['step']} not found: {s['evidence']}"
+        for s in report["steps"] if not s["found"] and "planError" not in s
     ]
+
+
+def proven_of(report):
+    """`{item, proof}` for each failed check or missing step that carries a `planError`."""
+    return [
+        {"item": f"check: {c['command']}", "proof": c["planError"]}
+        for c in report["checks"] if not c["ok"] and "planError" in c
+    ] + [
+        {"item": f"step {s['step']}", "proof": s["planError"]}
+        for s in report["steps"] if not s["found"] and "planError" in s
+    ]
+
+
+def follow_ups_of(state, phase):
+    """The follow-up items of a phase that is committed with the state `state`."""
+    items = []
+    if state.get("verdict") == "unavailable":
+        items.append(f"Phase {phase}: the automatic check of this phase did not run, so it was "
+                     "committed unchecked. Check the result by hand.")
+    items += [
+        f"Phase {phase}: a planned check or step was wrong in the plan: {p['item']} — "
+        f"{p['proof'].rstrip('.')}. Look whether the underlying problem needs a fix."
+        for p in state.get("planErrors") or []
+    ]
+    items += [
+        f"Phase {phase}: this check failed once and passed on the second run: {command}. "
+        "Make it reliable."
+        for command in state.get("flaky") or []
+    ]
+    return items
 
 
 def cmd_verdict(args):
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     state = read_object(batch_dir / STATE_FILE, "rounds", "testerFailures")
-    read_object(batch_dir / BRIEF_FILE, "phase")
+    phase = read_object(batch_dir / BRIEF_FILE, "phase")["phase"]
     report, reason = take_report(batch_dir / REPORT_FILE)
     extra = {}
     if report is None:
@@ -355,22 +414,46 @@ def cmd_verdict(args):
         else:
             state["verdict"] = "unavailable"
             verdict, icon, detail = "COMMIT", "warn", "unavailable twice · committing unchecked"
-    elif report["verdict"] == "pass":
-        state["verdict"] = "pass"
-        verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"
     else:
-        extra["findings"] = findings_of(report)
-        count = len(extra["findings"])
-        if state["rounds"] == 0:
-            state["rounds"] = 1
-            verdict, icon, detail = "FIX", "warn", f"{count} findings · fix round"
+        proven = state.setdefault("planErrors", []) if proven_of(report) else []
+        have = {p["item"] for p in proven}
+        proven.extend(p for p in proven_of(report) if p["item"] not in have)
+        for c in report["checks"]:
+            if c["ok"] and c["observed"].startswith("flaky:"):
+                if c["command"] not in state.setdefault("flaky", []):
+                    state["flaky"].append(c["command"])
+        if report["verdict"] == "pass":
+            state["verdict"] = "pass"
+            verdict, icon, detail = "COMMIT", "done", f"pass · round {state['rounds'] + 1}"
+        elif report["verdict"] == "plan-error":
+            state["verdict"] = "plan-error"
+            verdict, icon, detail = (
+                "COMMIT", "warn", f"plan error · {len(state['planErrors'])} proven · committing")
         else:
-            state["verdict"] = "fail"
-            verdict, icon, detail = "ESCALATE", "warn", f"{count} findings again"
+            state["fixRounds"] = state.get("fixRounds", 0) + 1
+            extra["findings"] = findings_of(report)
+            count = len(extra["findings"])
+            if state["rounds"] == 0:
+                state["rounds"] = 1
+                verdict, icon, detail = "FIX", "warn", f"{count} findings · fix round"
+            elif not state.get("escalated"):
+                state["verdict"] = "fail"
+                state["escalated"] = 1
+                verdict, icon, detail = "ESCALATE", "warn", f"{count} findings again"
+            else:
+                state["verdict"] = "fail"
+                verdict, icon, detail = "ASK", "warn", f"{count} findings after the decision round"
+    if state.get("planErrors"):
+        extra["planErrors"] = state["planErrors"]
     render.write_json(batch_dir / STATE_FILE, state)
+    sub = []
+    items = follow_ups_of(state, phase) if verdict == "COMMIT" else []
+    if items:
+        path, failure = note_followup(repo_root_of(batch_dir), batch_dir.name, items)
+        sub = [failure or f"noted for follow-up: {path}"]
     print(render.dump_json({
         "status": "OK", "verdict": verdict, **extra,
-        "statusLines": [cfq_text.status_entry("Tester", icon, detail)],
+        "statusLines": [cfq_text.status_entry("Tester", icon, detail, sub=sub)],
     }))
 
 

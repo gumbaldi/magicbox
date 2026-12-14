@@ -91,8 +91,10 @@ Works off one batch from the current repo's queue, phase by phase, committing an
 green phase. Gates hard on the running model — `implModels`, or `orchestratorModels` when
 orchestrator mode is on (falls back to `implModels` when empty) — the one check in cfq that aborts
 rather than warns. Shows the batch overview and the full queue and asks — start or cancel, plus
-pick a different batch when another one is selectable — before touching anything. The overview
-shows the full batch context, and each phase announcement opens with the phase's plain-words Summary, followed by its change steps. By default
+pick a different batch when another one is selectable — before touching anything. The batch header
+shows the goal, the phase counts and a link to the report, followed at that question by one table
+row per phase. Each phase announcement is two lines: position and title, then size and, in
+orchestrator mode, the worker model. Everything else about a phase is in the report. By default
 (`orchestratorMode`) each phase runs in its own worker sub-agent with a fresh context window
 instead of the classic single-session loop, shifting the handoff point from the context-capacity
 gate to the rate-limit window. Never two batches in the same session, even once the first finishes
@@ -141,10 +143,12 @@ mode, the default).
 
 ### Escalation and the batch review
 
-`⚠️ Escalation` appears when a worker judged its phase harder than planned and handed it to the
-next stronger model from `workerModels`. That model continues on the working tree with a handover
-note; no question is asked. A phase is escalated once per session, and a worker that cannot
-escalate further asks you instead. A phase that failed on a smaller model than the default is
+`⚠️ Escalation` appears when a worker judged its phase harder than planned and handed it back. The
+orchestrator may retry once with one step more effort and once with a stronger model from
+`workerModels`, in the order it judges fitting, or ask you straight away. The new worker continues
+on the working tree with a handover note; no question is asked for a retry. After both retries, or
+when none is available, you are asked. Each escalation is recorded in the phase's entry of the
+batch report. A phase that failed on a smaller model than the default is
 retried on the default model on the next `/ifq` run.
 
 With `batchReview` set, a `Review` line closes the batch after its last phase is green and a

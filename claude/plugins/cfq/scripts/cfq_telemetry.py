@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Usage: cfq_telemetry.py record <batch-dir> planning [--depth quick|thorough|docs] [--preflight injected|fallback] | phase <phase-slug>
+# Usage: cfq_telemetry.py record <batch-dir> planning [--depth quick|thorough|docs] [--preflight injected|fallback] [--critique-corrections N] [--dry-run-hits N] | phase <phase-slug>
 #        cfq_telemetry.py record <batch-dir> bootstrap <skill-name> <callCount> <durationMs>
 #        cfq_telemetry.py sync [<repo-root>]
 #        cfq_telemetry.py show <repo-root> [--session]
@@ -34,14 +34,16 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from cfq_lib import errors  # noqa: E402
 from cfq_lib import paths as cfq_lib_paths  # noqa: E402
 from cfq_lib import render  # noqa: E402
+from cfq_lib import check_timings  # noqa: E402
 from cfq_lib.proc import cfq_run, settings_get  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
+from cfq_tester import verifications  # noqa: E402
 
 PROG = "cfq_telemetry.py"
 
 USAGE = (
     f"usage: {PROG} record <batch-dir> planning [--depth quick|thorough|docs] "
-    "[--preflight injected|fallback] | phase <phase-slug> | "
+    "[--preflight injected|fallback] [--critique-corrections N] [--dry-run-hits N] | phase <phase-slug> | "
     "sync [<repo-root>] | "
     "show <repo-root> [--session] | settle <repo-root>"
 )
@@ -523,7 +525,35 @@ def _phase_count(dir_):
         return 0
 
 
-def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
+def phase_check_timings(dir_, phase, tf, since, subagents_dir):
+    """`{"checkTimings": [...], "checkSeconds": n}` for the phase's `## Verification` commands,
+    read from the session transcript (role `main`) and every attributed sub-agent transcript; `{}`
+    when there is no phase file, no command, no matching call or anything cannot be read."""
+    try:
+        text = ""
+        for candidate in (pathlib.Path(dir_, f"{phase}.md"), pathlib.Path(dir_, "done", f"{phase}.md")):
+            if candidate.is_file():
+                text = candidate.read_text()
+                break
+        commands = [v["command"] for v in verifications(text)] if text else []
+        if not commands:
+            return {}
+        main_entries = parse_transcript(tf)
+        calls_by_role = {"main": check_timings.bash_calls(main_entries, since)}
+        nodes, _ = collect_agent_nodes(since, "", tool_use_timestamps(main_entries), subagents_dir)
+        for node in nodes:
+            try:
+                entries = parse_transcript(os.path.join(subagents_dir, f"agent-{node['id']}.jsonl"))
+            except (OSError, ValueError):
+                continue
+            calls_by_role.setdefault(node["layer"], []).extend(check_timings.bash_calls(entries))
+        return check_timings.summarize(calls_by_role, commands)
+    except (OSError, ValueError):
+        return {}
+
+
+def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight="", critique_corrections=None,
+                                 dry_run_hits=None):
     tf, sid = session_identity()
     if not tf or not os.path.isfile(tf):
         print(f"{PROG}: no transcript found — skipped", file=sys.stderr)
@@ -543,6 +573,10 @@ def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
         rec["phase_count"] = _phase_count(dir_)
         if preflight:
             rec["preflight"] = preflight
+        if critique_corrections is not None:
+            rec["critique_corrections"] = critique_corrections
+        if dry_run_hits is not None:
+            rec["dry_run_hits"] = dry_run_hits
     if rec["totals"]["turns"] == 0:
         print(f"{PROG}: record for '{phase or 'planning'}' has 0 turns — transcript {tf} holds nothing in this window",
               file=sys.stderr)
@@ -568,6 +602,7 @@ def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight=""):
         # it's already on telemetry.jsonl above -- report.json is simply left untouched.
         if isinstance(last, dict) and last.get("phase") == phase:
             last["telemetry"] = rec
+            last.update(phase_check_timings(dir_, phase, tf, since, subagent_dir()))
             render.write_json(report_path, data)
         else:
             last_phase = last.get("phase") if isinstance(last, dict) else last
@@ -611,8 +646,17 @@ def cmd_record(rest):
             errors.die(USAGE)
         preflight = args[i + 1]
         del args[i:i + 2]
+    counts = {}
+    for flag in ("--critique-corrections", "--dry-run-hits"):
+        if flag in args:
+            i = args.index(flag)
+            if i + 1 >= len(args) or not args[i + 1].isdigit():
+                errors.die(USAGE)
+            counts[flag] = int(args[i + 1])
+            del args[i:i + 2]
     phase = args[0] if args else ""
-    cmd_record_phase_or_planning(dir_, kind, phase, depth, preflight)
+    cmd_record_phase_or_planning(dir_, kind, phase, depth, preflight,
+                                 counts.get("--critique-corrections"), counts.get("--dry-run-hits"))
 
 
 def _record_objects(data):

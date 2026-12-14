@@ -1,3 +1,139 @@
+- batchNumber: 80
+  batch: 080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
+  branch: cfq/080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
+  base: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
+  started: 2026-12-14
+  status: done
+  finished: 2026-12-14
+  phases:
+    - phase: "01-derive-batch-numbers-from-directories"
+      status: "green"
+      summary: "Batch numbers now come from the changelog and the folders in impl/ and impl/done/; allocate no longer touches the changelog; batch reconcile and changelog reserve are removed, with tests and docs updated."
+    - phase: "02-add-due-dates-and-reminder-commands-to-todo-entries"
+      status: "green"
+      summary: "New todo entries need a check: or due: line; note todos, note snooze and note schedule verbs, cfq_lib/todo_entries.py, setting todoStaleDays, docs."
+    - phase: "03-show-waiting-todo-entries-at-pfq-start"
+      status: "green"
+      summary: "Todo status line in the pfq preflight, todoOldestDays in the scan record, oldest age in the QUEUES cell, SKILL.md and README sentences, one-time schedule run (changed nothing)."
+    - phase: "04-add-the-conversation-level-setting"
+      status: "green"
+      summary: "Added the conversationLevel enum setting (default admin) and passed it through both preflights and the worker and tester briefings, with tests and docs."
+    - phase: "05-describe-the-conversation-levels-and-use-them-in-the-texts"
+      status: "green"
+      summary: "A new page describes the four conversation levels, and every text that names the reader now points to it for levels other than the default; the plugin version is 0.60.0."
+- batchNumber: 79
+  batch: 079-2026-12-13-token-audit-measurement-and-tester-fixes
+  branch: cfq/079-2026-12-13-token-audit-measurement-and-tester-fixes
+  base: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
+  started: 2026-12-14
+  status: done
+  finished: 2026-12-14
+  phases:
+    - phase: "01-empty-the-blocked-plugins-default"
+      status: "green"
+      summary: "Both blocked-plugins settings now default to an empty list; the test expectation, the schema defaults and the configuration docs follow."
+    - phase: "02-remove-the-unused-duration-helper"
+      status: "green"
+      summary: "Deleted the fmt_duration function from scripts/cfq_report.py and its two tests plus the section comment reference in tests/test_report.py."
+    - phase: "03-forbid-pattern-based-kills-in-the-tester"
+      status: "green"
+      summary: "Added the rule against stopping a process by pattern to the tester agent's Rules and a test that keeps it."
+    - phase: "04-match-left-out-claude-md-steps-by-number"
+      status: "green"
+      summary: "parse_deviation reads an optional step number, the tester brief exempts the step with that number (path match kept as fallback), leftOut stays {path, where}, and the worker's note format names the step."
+    - phase: "05-read-the-last-line-of-phase-commit-output"
+      status: "green"
+      summary: "cmd_commit parses the last non-empty line of the inner phase commit output, plus a test with a telemetry line before the result"
+    - phase: "06-count-every-tester-fix-round"
+      status: "green"
+      summary: "New `fixRounds` counter in the tester state: set to 0 in `tester brief` (fresh state and setdefault for older states), +1 on every failing report in `tester verdict`, never reset; documented in the module docstring."
+    - phase: "07-record-audit-critique-and-grep-outcomes"
+      status: "green"
+      summary: "batch audit done takes --applied and --proofread; planning close and telemetry record carry --critique-corrections and a derived dry_run_hits into the planning record; docs and tests updated"
+    - phase: "08-add-a-gates-report"
+      status: "green"
+      summary: "The verb `report gates <repo-root> [--last N] [--json]` with gates(), cmd_gates(), the sub-parser and usage lines, plus five gates tests."
+    - phase: "09-dry-run-must-match-nothing-greps"
+      status: "green"
+      summary: "A lint rule that runs a lone `git grep` check that must match nothing once and warns with verification-grep-hit about hits in files no phase of the batch or its dependencies changes, plus the template, quality-rule and plan-for-queue Step 13 text. The grep options are limited to an allowlist and the grep runs with the pager switched off."
+    - phase: "10-document-the-new-fields-and-verbs"
+      status: "green"
+      summary: "Documented the full tester state, step-number exemption, audit and planning-record fields and the gates report in CLAUDE.md and the README, corrected the language sentence, added the design-notes section and fixed the one test that still expected a blocked plugin."
+- batchNumber: 78
+  batch: 078-2026-12-13-test-cost-check-timings-and-effort-escalation
+  branch: cfq/078-2026-12-13-test-cost-check-timings-and-effort-escalation
+  base: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
+  started: 2026-12-13
+  status: done
+  finished: 2026-12-13
+  phases:
+    - phase: "01-add-test-cost-rule-to-planning-and-worker"
+      status: "green"
+      summary: "Added planning rule 13 to phase-quality.md, the Test Isolation and Timing section to ifq-phase.md with pointers in ifq-classic.md and the worker definition, and a design-notes section."
+    - phase: "02-add-module-measuring-check-durations"
+      status: "green"
+      summary: "Added cfq_lib/check_timings.py (parse_iso, normalize, bash_calls, summarize) with its nine tests."
+    - phase: "03-store-check-durations-in-the-phase-ledger-entry"
+      status: "green"
+      summary: "telemetry record now writes checkTimings and checkSeconds into the phase's ledger entry (new phase_check_timings in cfq_telemetry.py), with five new tests and the report.json description in the plugin CLAUDE.md extended"
+    - phase: "04-add-report-check-times-command"
+      status: "green"
+      summary: "Added the pure check_stats module and the `report check-times` command with tests, README and design-notes entries"
+    - phase: "05-add-slow-check-review-to-the-maintenance-run"
+      status: "green"
+      summary: "Added a slow-checks task 3 to the maintenance run, renumbered the later steps, changed the two-task wording and added the design-notes section."
+    - phase: "06-add-effort-override-and-escalation-log-to-worker-briefing"
+      status: "green"
+      summary: "worker brief --effort-override next, an escalation log per phase read by later briefs, the {next, nextEffort, used} escalation object, and escalations copied into the ledger by phase commit and phase record"
+    - phase: "07-let-the-orchestrator-choose-effort-model-or-asking"
+      status: "green"
+      summary: "Orchestrator ladder prose (effort retry, model retry, asking, at most one of each), worker definition, README, usage guide and design notes updated, version 0.59.0"
+- batchNumber: 77
+  batch: 077-2026-12-08-ifq-terminal-output-and-follow-ups
+  branch: cfq/077-2026-12-08-ifq-terminal-output-and-follow-ups
+  base: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
+  started: 2026-12-08
+  status: done
+  finished: 2026-12-08
+  phases:
+    - phase: "01-compact-batch-header-and-phase-announcement"
+      status: "green"
+      summary: "short batch header with an optional phase table and a two-line phase announcement, with the model helpers moved to cfq_lib/models.py"
+    - phase: "02-quieter-status-lines-without-cost"
+      status: "green"
+      summary: "removed the Batch and Cost status lines, filtered the quiet finish lines and updated the skill, references and README to match"
+    - phase: "03-clear-closing-banners"
+      status: "green"
+      summary: "closing banner (brief --banner/--continue/--failed, finish `banner` field) replacing the RESULT and HANDOFF blocks, with skill, reference and README text updated"
+    - phase: "04-plain-messages-in-the-users-language"
+      status: "green"
+      summary: "Messages from an implementation session are now written in short plain sentences and shown in the user's language, while stored texts stay in English here."
+    - phase: "05-park-findings-from-red-phases-and-classic-mode"
+      status: "green"
+      summary: "findings of failed phases and of single-session mode are now parked in the planning inbox, by phase record, phase commit and the worker verdict"
+    - phase: "06-batch-follow-up-entry"
+      status: "green"
+      summary: "`note followup` keeps one inbox entry per batch, fed by the tester verdict, the worker verdict and finish, with the user-decided cases documented; version 0.58.0"
+- batchNumber: 76
+  batch: 076-2026-12-06-tester-plan-errors-and-verification-rules
+  branch: cfq/076-2026-12-06-tester-plan-errors-and-verification-rules
+  base: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks
+  started: 2026-12-06
+  status: done
+  finished: 2026-12-06
+  phases:
+    - phase: "01-remove-ask-before-commit"
+      status: "green"
+      summary: "Removed the askBeforeCommit field from cmd_verdict, its docstring and docs; tests now assert its absence; added a removed-later note to the old design-notes section"
+    - phase: "02-tester-plan-error-verdict"
+      status: "green"
+      summary: "plan-error verdict with mandatory planError proof, planErrors in tester state and result, FIX/ESCALATE/ASK sequence with escalated reset on a new worker model, docstring and tester agent definition updated"
+    - phase: "03-orchestrator-commits-plan-errors"
+      status: "green"
+      summary: "Orchestrator section 3a commits proven plan errors without a question, adds the decision round and the ASK step 8, section 5 prints plan-error Deviation lines; ledger test pins planErrors and escalated; CLAUDE.md and design notes updated"
+    - phase: "04-verification-rules-git-grep-and-env"
+      status: "green"
+      summary: "Added git grep and inline-environment rules to phase-quality rule 4, a proofreader Task item 3, a design-notes section and the 0.57.0 version bump"
 - batchNumber: 75
   batch: 075-2026-12-02-ifq-no-questions-about-skipped-checks
   branch: cfq/075-2026-12-02-ifq-no-questions-about-skipped-checks

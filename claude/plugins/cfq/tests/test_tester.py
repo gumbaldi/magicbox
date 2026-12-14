@@ -1,7 +1,9 @@
 import json
+import pathlib
 import unittest
 
 from cfq_testlib import CfqTestCase, write_status
+from cfq_lib import left_out
 
 PHASE = """# Phase A
 
@@ -52,6 +54,12 @@ grep -c needle CLAUDE.md
 
 Expected: prints 1.
 """
+
+# Step 2 names no path of its own; the tests give the edit an unrelated path, so only the
+# step number can tie them together.
+NO_PATH_PHASE = LEFT_OUT_PHASE.replace(
+    "2. Add a line to `CLAUDE.md` under the Notes heading.",
+    "2. In the plugin's `CLAUDE.md`, add a line.")
 
 GREP_COMMAND = "grep -c needle CLAUDE.md"
 
@@ -142,6 +150,16 @@ class TesterTest(CfqTestCase):
 
     # ---- brief -----------------------------------------------------------------------------
 
+    def test_tester_brief_carries_the_conversation_level(self):
+        self._brief()
+        self.assertEqual(json.loads(self.brief_file.read_text())["conversationLevel"], "admin")
+
+        d = self.repo / ".claude" / "cfq"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "settings.json").write_text(json.dumps({"conversationLevel": "developer"}))
+        self._brief()
+        self.assertEqual(json.loads(self.brief_file.read_text())["conversationLevel"], "developer")
+
     def test_brief_writes_the_checklist(self):
         out = self._brief()
         self.assertEqual(
@@ -163,7 +181,7 @@ class TesterTest(CfqTestCase):
             f"/bin/cfq tester report {self.batch_dir} <report-json-file>"))
         self.assertEqual(self._state(), {
             "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku",
-            "rejectedReports": 0})
+            "rejectedReports": 0, "fixRounds": 0})
 
     def test_brief_joins_a_block_and_leaves_a_missing_expectation_empty(self):
         self.phase_file.write_text(
@@ -192,14 +210,16 @@ class TesterTest(CfqTestCase):
         self._assert_error(self._tester("brief", str(self.batch_dir)), "NO_HANDOVER")
         self.assertFalse(self.brief_file.exists())
 
-    def _left_out_worker_report(self, path=None, raw=None):
+    def _left_out_worker_report(self, path=None, raw=None, step=None, phase=None):
         """A phase with three steps and two verifications, and a worker report that left a
-        `CLAUDE.md` edit out (`raw` replaces the report's text)."""
-        self.phase_file.write_text(LEFT_OUT_PHASE)
+        `CLAUDE.md` edit out (`raw` replaces the report's text, `step` adds the step number,
+        `phase` replaces the phase text)."""
+        self.phase_file.write_text(phase or LEFT_OUT_PHASE)
         edit_path = path or f"{self.repo.resolve()}/CLAUDE.md"
+        step_piece = f" — step: {step}" if step is not None else ""
         report = {
             "deviations": [
-                f"CLAUDE.md edit left out: {edit_path} — where: the Notes heading — "
+                f"CLAUDE.md edit left out: {edit_path} — where: the Notes heading{step_piece} — "
                 "old: none — new: a line",
                 "an unrelated deviation",
             ],
@@ -234,6 +254,29 @@ class TesterTest(CfqTestCase):
         self.assertEqual(
             brief["exemptChecks"], [{"command": GREP_COMMAND, "expected": "prints 1."}])
         self.assertEqual(brief["leftOut"], [{"path": edit_path, "where": "the Notes heading"}])
+
+    def test_brief_exempts_a_left_out_step_named_by_number(self):
+        edit_path = self._left_out_worker_report(
+            path=f"{self.repo.resolve()}/docs/OTHER.md", step=2, phase=NO_PATH_PHASE)
+        brief = self._brief_json()
+        lead = "In the plugin's `CLAUDE.md`, add a line."
+        self.assertEqual(brief["exempt"], [{"step": 2, "lead": lead, "path": edit_path}])
+        self.assertEqual([s["step"] for s in brief["steps"]], [1, 3])
+
+    def test_brief_ignores_a_step_number_that_does_not_exist(self):
+        self._left_out_worker_report(
+            path=f"{self.repo.resolve()}/docs/OTHER.md", step=9, phase=NO_PATH_PHASE)
+        brief = self._brief_json()
+        self.assertEqual(brief["exempt"], [])
+        self.assertEqual([s["step"] for s in brief["steps"]], [1, 2, 3])
+
+    def test_parse_deviation_reads_the_step_number(self):
+        text = ("CLAUDE.md edit left out: /r/CLAUDE.md — where: Notes — step: 2 — old: none — "
+                "new: a — step: 7")
+        self.assertEqual(
+            left_out.parse_deviation(text), {"path": "/r/CLAUDE.md", "where": "Notes", "step": 2})
+        without = "CLAUDE.md edit left out: /r/CLAUDE.md — where: Notes — old: none — new: a"
+        self.assertIsNone(left_out.parse_deviation(without)["step"])
 
     def test_brief_path_boundary(self):
         self._left_out_worker_report()
@@ -428,7 +471,7 @@ class TesterTest(CfqTestCase):
         self.assertEqual(self._brief()["round"], 1)
         self.assertEqual(self._state(), {
             "rounds": 0, "testerFailures": 1, "verdict": None, "workerModel": "sonnet",
-            "rejectedReports": 0})
+            "rejectedReports": 0, "fixRounds": 1})
         self._fail_report()
         self.assertEqual(self._verdict()["verdict"], "FIX")
 
@@ -443,10 +486,206 @@ class TesterTest(CfqTestCase):
         self._brief()
         self.assertEqual(self._state(), {
             "rounds": 0, "testerFailures": 0, "verdict": None, "workerModel": "haiku",
-            "rejectedReports": 0})
+            "rejectedReports": 0, "fixRounds": 0})
 
     def test_verdict_without_a_briefing_fails(self):
         self._assert_error(self._tester("verdict", str(self.batch_dir)), "NO_HANDOVER")
+
+    # ---- plan errors and the decision round --------------------------------------------------
+
+    PROOF = "same 3 hits at HEAD, none in an affected file"
+
+    def _proven_check(self, **extra):
+        return [{
+            "command": COMMAND, "expected": "prints 1.", "observed": "2", "ok": False,
+            "planError": self.PROOF, **extra,
+        }]
+
+    def test_report_accepts_a_plan_error_with_proof(self):
+        self._brief()
+        proc = self._report("plan-error", checks=self._proven_check())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(self.report_file.read_text())["verdict"], "plan-error")
+
+    def test_report_refuses_a_plan_error_without_proof(self):
+        self._brief()
+        check = self._proven_check()
+        del check[0]["planError"]
+        self._assert_error(self._report("plan-error", checks=check), "MALFORMED_REPORT")
+        check[0]["planError"] = ""
+        self._assert_error(self._report("plan-error", checks=check), "MALFORMED_REPORT")
+        self.assertFalse(self.report_file.exists())
+
+    def test_report_refuses_a_plan_error_with_an_unproven_failure(self):
+        self._brief()
+        self._assert_error(
+            self._report("plan-error", found=False, checks=self._proven_check()),
+            "MALFORMED_REPORT")
+
+    def test_report_refuses_a_plan_error_on_a_passing_item(self):
+        self._brief()
+        checks = [{
+            "command": COMMAND, "expected": "prints 1.", "observed": "1", "ok": True,
+            "planError": self.PROOF,
+        }]
+        self._assert_error(self._report("fail", found=False, checks=checks), "MALFORMED_REPORT")
+
+    def test_verdict_commits_a_plan_error_and_records_it(self):
+        self._brief()
+        self._report("plan-error", checks=self._proven_check())
+        result = self._verdict()
+        expected = [{"item": "check: " + COMMAND, "proof": self.PROOF}]
+        self.assertEqual(result["verdict"], "COMMIT")
+        self.assertEqual(result["planErrors"], expected)
+        self.assertEqual(result["statusLines"][0]["icon"], "warn")
+        self.assertEqual(result["statusLines"][0]["detail"], "plan error · 1 proven · committing")
+        self.assertEqual(self._state()["verdict"], "plan-error")
+        self.assertEqual(self._state()["planErrors"], expected)
+
+    def test_fail_with_a_proven_and_a_real_failure_lists_only_the_real_one(self):
+        self._brief()
+        proc = self._report("fail", found=False, checks=self._proven_check())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = self._verdict()
+        self.assertEqual(result["verdict"], "FIX")
+        self.assertEqual(result["findings"], ["step 2 not found: index is empty"])
+        self.assertEqual(result["planErrors"], [{"item": "check: " + COMMAND, "proof": self.PROOF}])
+
+    def test_verdict_asks_after_the_escalation_round(self):
+        results = []
+        for _ in range(3):
+            self._brief()
+            self._fail_report()
+            results.append(self._verdict())
+        self.assertEqual([r["verdict"] for r in results], ["FIX", "ESCALATE", "ASK"])
+        self.assertEqual(results[2]["findings"], results[0]["findings"])
+        self.assertEqual(results[2]["statusLines"][0]["icon"], "warn")
+        self.assertEqual(results[2]["statusLines"][0]["detail"], "2 findings after the decision round")
+        self.assertEqual(self._state()["escalated"], 1)
+        self.assertEqual(self._state()["verdict"], "fail")
+
+    def test_fix_rounds_count_every_failing_report(self):
+        results = []
+        for _ in range(3):
+            self._brief()
+            self._fail_report()
+            results.append(self._verdict()["verdict"])
+        self.assertEqual(results, ["FIX", "ESCALATE", "ASK"])
+        # the counter is read after each verdict; the last one is 3
+        self.assertEqual(self._state()["fixRounds"], 3)
+
+    def test_fix_rounds_grow_by_one_per_failing_report(self):
+        counts = []
+        for _ in range(3):
+            self._brief()
+            self._fail_report()
+            self._verdict()
+            counts.append(self._state()["fixRounds"])
+        self.assertEqual(counts, [1, 2, 3])
+
+    def test_a_passing_report_leaves_fix_rounds_alone(self):
+        self._brief()
+        self._fail_report()
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+        self._brief()
+        self._report()
+        self.assertEqual(self._verdict()["verdict"], "COMMIT")
+        self.assertEqual(self._state()["fixRounds"], 1)
+
+    def test_a_new_worker_model_resets_rounds_but_not_fix_rounds(self):
+        self._brief()
+        self._fail_report()
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+        self._worker_brief("sonnet")
+        self._brief()
+        self.assertEqual(self._state()["rounds"], 0)
+        self.assertEqual(self._state()["fixRounds"], 1)
+
+    def test_an_older_state_gets_fix_rounds_zero(self):
+        self._brief()
+        state = self._state()
+        del state["fixRounds"]
+        self.state_file.write_text(json.dumps(state))
+        self._brief()
+        self.assertEqual(self._state()["fixRounds"], 0)
+
+    def test_a_new_worker_model_resets_the_escalation(self):
+        for expected in ("FIX", "ESCALATE"):
+            self._brief()
+            self._fail_report()
+            self.assertEqual(self._verdict()["verdict"], expected)
+        self._worker_brief("sonnet")
+        self._brief()
+        self.assertEqual(self._state()["rounds"], 0)
+        self.assertNotIn("escalated", self._state())
+        self._fail_report()
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+
+    # ---- follow-ups --------------------------------------------------------------------------
+
+    def _follow_ups(self):
+        return sorted((self.repo / ".claude" / "cfq" / "plan").glob("*-follow-ups-*.md"))
+
+    def _assert_noted(self, result, *needles):
+        (entry,) = self._follow_ups()
+        self.assertEqual(result["statusLines"][0]["sub"], [f"noted for follow-up: {entry}"])
+        text = entry.read_text()
+        for needle in needles:
+            self.assertIn(needle, text)
+
+    def test_an_unchecked_commit_is_noted(self):
+        self._brief()
+        self.assertEqual(self._verdict()["verdict"], "RETRY")
+        self.assertEqual(self._follow_ups(), [])
+        result = self._verdict()
+        self.assertEqual(result["verdict"], "COMMIT")
+        self._assert_noted(
+            result, "- Phase 01-a: the automatic check of this phase did not run, so it was "
+            "committed unchecked. Check the result by hand.")
+
+    def test_a_plan_error_is_noted(self):
+        self._brief()
+        self._report("plan-error", checks=self._proven_check())
+        self._assert_noted(
+            self._verdict(),
+            f"- Phase 01-a: a planned check or step was wrong in the plan: check: {COMMAND} — "
+            f"{self.PROOF}. Look whether the underlying problem needs a fix.")
+
+    def test_a_flaky_check_is_noted_once_the_phase_is_committed(self):
+        flaky = [{"command": COMMAND, "expected": "prints 1.",
+                  "observed": "flaky: first run timed out", "ok": True}]
+        self._brief()
+        self._report("fail", found=False, checks=flaky)
+        self.assertEqual(self._verdict()["verdict"], "FIX")
+        self.assertEqual(self._follow_ups(), [])
+        self._brief()
+        self._report()
+        self._assert_noted(
+            self._verdict(),
+            f"- Phase 01-a: this check failed once and passed on the second run: {COMMAND}. "
+            "Make it reliable.")
+
+    def test_a_clean_pass_writes_no_follow_up(self):
+        self._brief()
+        self._report()
+        result = self._verdict()
+        self.assertEqual(result["statusLines"][0]["sub"], [])
+        self.assertEqual(self._follow_ups(), [])
+
+    def test_a_failed_follow_up_write_keeps_the_verdict(self):
+        (self.repo / ".claude" / "cfq" / "plan").write_text("not a directory\n")
+        self._brief()
+        self._report("plan-error", checks=self._proven_check())
+        result = self._verdict()
+        self.assertEqual(result["verdict"], "COMMIT")
+        (sub,) = result["statusLines"][0]["sub"]
+        self.assertIn("note followup failed", sub)
+
+    def test_tester_agent_forbids_pattern_based_kills(self):
+        path = pathlib.Path(__file__).resolve().parents[1] / "agents" / "cfq-phase-tester.md"
+        text = path.read_text()
+        self.assertIn("never stop a process by pattern", text.lower())
+        self.assertIn("pkill", text)
 
 
 if __name__ == "__main__":

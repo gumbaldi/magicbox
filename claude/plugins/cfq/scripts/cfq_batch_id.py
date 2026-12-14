@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # Usage: cfq_batch_id.py next          <repo-root> <YYYY-MM-DD> <slug>
 #        cfq_batch_id.py allocate      <repo-root> <YYYY-MM-DD> <slug>
-#        cfq_batch_id.py reconcile     <repo-root> [--fix]
 #        cfq_batch_id.py verify        <repo-root> [--batch <name>] [--json]
 #        cfq_batch_id.py recover       <repo-root> --batch <name> [--dry-run]
-#        cfq_batch_id.py audit         <batch-dir> start|done [--findings N]
+#        cfq_batch_id.py audit         <batch-dir> start|done [--findings N] [--applied N] [--proofread ran|off|no-cheaper-phase]
 #        cfq_batch_id.py ready         <batch-dir>
 #
 # `audit` holds `ready` while the post-write audit runs: `start` writes `.audit`
@@ -20,8 +19,6 @@
 # `allocate` performs an automatic width migration itself when the next number needs an extra
 # digit and the active queue is empty (BATCH_WIDTH_MIGRATION_BLOCKED otherwise) -- the normal PFQ
 # path never needs a separate manual step.
-# `reconcile` compares queue directories against the ledger's numbered entries and reports/repairs
-# the gap BATCH_LEDGER_MISMATCH refuses to allocate through -- see reconcile() below.
 # `verify`/`recover` compare a batch's completion state across the filesystem, report.json,
 # Git commit trailers and the changelog -- see cfq_lib/consistency.py, which holds all the logic;
 # these two verbs are argument handling and printing only.
@@ -134,12 +131,14 @@ def observed_widths(repo):
 
 
 def queue_max(repo):
-    """Highest number among numbered queue directories only (never legacy ones), 0 if none."""
+    """Highest number among numbered directories in impl/ and impl/done/ (never legacy ones), 0
+    if none."""
     max_n = 0
-    for name in _dir_names(paths.impl_dir(repo)):
-        n = numbered_number(name)
-        if n is not None and n > max_n:
-            max_n = n
+    for d in (paths.impl_dir(repo), paths.impl_done_dir(repo)):
+        for name in _dir_names(d):
+            n = numbered_number(name)
+            if n is not None and n > max_n:
+                max_n = n
     return max_n
 
 
@@ -170,14 +169,6 @@ def compute_next(repo, date, slug):
     changelog_max = int(cfq_run("changelog", "max-batch-number", repo).stdout.strip())
     qmax = queue_max(repo)
 
-    if qmax > changelog_max:
-        return errors.error_object(
-            "BATCH_LEDGER_MISMATCH",
-            f"queue directory number {qmax} exceeds changelog max {changelog_max}",
-            f"reconcile the queue directory against {cf} -- "
-            "`cfq batch reconcile <repo>` reports the gap and `--fix` can close it",
-        ), False
-
     widths = observed_widths(repo)
     if len(widths) > 1:
         return errors.error_object(
@@ -187,7 +178,7 @@ def compute_next(repo, date, slug):
         ), False
     width = widths[0] if widths else DEFAULT_WIDTH
 
-    next_n = changelog_max + 1
+    next_n = max(changelog_max, qmax) + 1
     digits = len(str(next_n))
     if digits > width:
         return {
@@ -232,7 +223,7 @@ def migrate_width(repo):
     d = paths.impl_done_dir(repo)
 
     changelog_max = int(cfq_run("changelog", "max-batch-number", repo).stdout.strip())
-    next_n = changelog_max + 1
+    next_n = max(changelog_max, queue_max(repo)) + 1
     to = DEFAULT_WIDTH
     if len(str(next_n)) > to:
         to = len(str(next_n))
@@ -298,89 +289,6 @@ def migrate_width(repo):
             subprocess.run([sys.executable, str(CHANGELOG_PY), "rename-batch", repo, old_n, new_n])
 
     return {"status": "OK", "width": to, "migrated": len(pairs)}, True
-
-
-# ---- reconcile ----------------------------------------------------------------------------------
-
-def numbered_dir_names(repo):
-    """All numbered directory names under impl/ (excluding "done" itself) and impl/done/ -- both
-    count against the ledger, since a finished batch's directory persists there."""
-    names = []
-    for d in (paths.impl_dir(repo), paths.impl_done_dir(repo)):
-        for name in _dir_names(d):
-            if numbered_width(name) is not None:
-                names.append(name)
-    return names
-
-
-def ledger_numbered_pairs(target):
-    """Numbered ledger entries as (number, batch) pairs. Relies on cfq_changelog.py's fixed field
-    order (batchNumber is always immediately followed by batch)."""
-    if not target or not os.path.isfile(target):
-        return []
-    pairs = []
-    bn = None
-    for line in pathlib.Path(target).read_text().splitlines():
-        if line.startswith("- batchNumber: "):
-            bn = line[len("- batchNumber: "):]
-            continue
-        if line.startswith("  batch: "):
-            b = line[len("  batch: "):]
-            if bn and re.fullmatch(r"[0-9]+", bn):
-                pairs.append((bn, b))
-            bn = None
-    return pairs
-
-
-def reconcile(repo, fix):
-    """Read-only comparison of queue directories against the ledger's numbered entries, plus
-    (fix=True) reservation of every orphaned directory, ascending by number, driven through
-    cfq_changelog.py reserve rather than writing YAML here. Never deletes anything, never touches
-    an orphaned ledger entry (a reserved-but-abandoned number is a legitimate state, not a gap to
-    close). Returns (result, ok) -- ok is False when orphanDirs is non-empty in the final
-    (post-fix, if requested) state."""
-    target = changelog_path(repo)
-    if not target:
-        return errors.error_object(
-            "BATCH_CHANGELOG_REQUIRED",
-            "changelogFile is disabled; reconcile needs the CFQ workflow changelog",
-            "set changelogFile before reconciling",
-        ), False
-
-    dir_pairs = sorted({(numbered_number(n), n) for n in numbered_dir_names(repo)})
-    ledger_pairs = sorted(set(ledger_numbered_pairs(target)))
-    ledger_names = {name for _, name in ledger_pairs}
-    dir_names = {name for _, name in dir_pairs}
-
-    orphan_dirs = [(num, name) for num, name in dir_pairs if name not in ledger_names]
-    orphan_entries = [name for _, name in ledger_pairs if name not in dir_names]
-
-    if fix and orphan_dirs:
-        for num, name in sorted(orphan_dirs):
-            proc = subprocess.run(
-                [sys.executable, str(CHANGELOG_PY), "reserve", repo, str(num), name],
-                capture_output=True, text=True,
-            )
-            if proc.returncode != 0:
-                reserve_out = (proc.stdout + proc.stderr).strip()
-                return errors.error_object(
-                    "BATCH_ID_CONFLICT",
-                    f"reconcile --fix: reserving {name} failed: {reserve_out}",
-                    "resolve manually, then retry reconcile",
-                ), False
-        orphan_dirs = []
-
-    dir_max = max((num for num, _ in dir_pairs), default=0)
-    ledger_max = int(cfq_run("changelog", "max-batch-number", repo).stdout.strip())
-
-    result = {
-        "status": "OK",
-        "orphanDirs": [name for _, name in orphan_dirs],
-        "orphanEntries": orphan_entries,
-        "dirMax": dir_max,
-        "ledgerMax": ledger_max,
-    }
-    return result, len(orphan_dirs) == 0
 
 
 # ---- argument validation -----------------------------------------------------------------------
@@ -494,32 +402,16 @@ def cmd_allocate(args):
         number = result["batchNumber"]
         batch = result["batch"]
 
-        # Invariant: a queue directory never exists without its ledger entry. The reservation is
-        # written first and the directory second; a number is never un-reserved once burned (see
-        # BATCH_ID_CONFLICT below) -- so on a directory-creation failure below, the ledger entry is
-        # the state left standing on purpose. That's the recoverable half: `cfq batch reconcile`
-        # reports a ledger entry with no directory and a later allocate simply moves past it,
-        # whereas the reverse (a directory with no entry) is exactly what breaks numbering.
-        reserve_proc = cfq_run("changelog", "reserve", repo, str(number), batch)
-        if reserve_proc.returncode != 0:
-            reserve_out = (reserve_proc.stdout + reserve_proc.stderr).strip()
-            print(render.dump_json(errors.error_object(
-                "BATCH_ID_CONFLICT",
-                f"changelog reservation for {batch} failed: {reserve_out}",
-                "retry; the failed number stays consumed and is never reused",
-            )))
-            sys.exit(1)
-
+        # The folder created under the allocation lock is the reservation; the changelog is not
+        # touched here (it gains an entry when implementation starts).
         target_dir = os.path.join(paths.impl_dir(repo), batch)
         try:
             os.mkdir(target_dir)
         except OSError:
-            cf_target = changelog_path(repo) or ""
             print(render.dump_json(errors.error_object(
                 "INTERNAL_ERROR",
-                f"changelog reserved {batch} but the queue directory could not be created; "
-                "the number stays consumed",
-                f"inspect {target_dir} and {cf_target} manually, then park under a new slug/date",
+                f"could not create the queue directory {target_dir}; nothing was reserved",
+                f"inspect {target_dir} and its parent directory, then retry",
             )))
             sys.exit(1)
 
@@ -534,12 +426,6 @@ def cmd_allocate(args):
         print(render.dump_json(result))
     finally:
         release_alloc_lock(repo)
-
-
-def cmd_reconcile(args):
-    result, ok = reconcile(args.repo, args.fix_flag == "--fix")
-    print(render.dump_json(result))
-    sys.exit(0 if ok else 1)
 
 
 # ---- ready ----------------------------------------------------------------------------------
@@ -589,8 +475,12 @@ def cmd_audit(args):
     cfq_report.ensure_report(str(batch_dir))
     report_path = batch_dir / "report.json"
     data = json.loads(report_path.read_text())
-    data.setdefault("audit", []).append(
-        {"started": started or render.now_iso(), "finished": render.now_iso(), "findings": findings})
+    entry = {"started": started or render.now_iso(), "finished": render.now_iso(), "findings": findings}
+    if args.applied is not None:
+        entry["applied"] = args.applied
+    if args.proofread:
+        entry["proofread"] = args.proofread
+    data.setdefault("audit", []).append(entry)
     render.write_json(str(report_path), data)
     marker.unlink()
     portal_hook.sync(portal_hook.repo_root_from_batch_dir(batch_dir), batches=[batch_dir.name])
@@ -682,11 +572,6 @@ def build_parser():
     p.add_argument("slug")
     p.set_defaults(func=cmd_allocate)
 
-    p = sub.add_parser("reconcile")
-    p.add_argument("repo")
-    p.add_argument("--fix", dest="fix_flag", action="store_const", const="--fix", default="")
-    p.set_defaults(func=cmd_reconcile)
-
     p = sub.add_parser("verify")
     p.add_argument("repo")
     p.add_argument("--batch", default="")
@@ -703,6 +588,8 @@ def build_parser():
     p.add_argument("batch_dir")
     p.add_argument("action", choices=["start", "done"])
     p.add_argument("--findings", type=int, default=0)
+    p.add_argument("--applied", type=int)
+    p.add_argument("--proofread", choices=("ran", "off", "no-cheaper-phase"))
     p.set_defaults(func=cmd_audit)
 
     p = sub.add_parser("ready")
@@ -720,10 +607,10 @@ def main(argv):
         errors.die(
             f"usage: {PROG} next <repo-root> <YYYY-MM-DD> <slug> | "
             "allocate <repo-root> <YYYY-MM-DD> <slug> | "
-            "reconcile <repo-root> [--fix] | "
             "verify <repo-root> [--batch <name>] [--json] | "
             "recover <repo-root> --batch <name> [--dry-run] | "
-            "audit <batch-dir> start|done [--findings N] | ready <batch-dir>"
+            "audit <batch-dir> start|done [--findings N] [--applied N] "
+            "[--proofread ran|off|no-cheaper-phase] | ready <batch-dir>"
         )
     func(args)
 

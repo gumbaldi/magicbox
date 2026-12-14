@@ -1,7 +1,7 @@
 """Migrated from test-changelog.sh.
 
 Self-test for scripts/cfq_changelog.py -- the YAML changelog itself: init/finish lifecycle,
-numbered-batch reserve, Git-trailer bootstrap, commit-message trailers,
+numbered-batch identity, Git-trailer bootstrap, commit-message trailers,
 branch-for lookup and the gitStatePolicy exclusion.
 """
 
@@ -9,7 +9,7 @@ import json
 import subprocess
 import unittest
 
-from cfq_testlib import CfqTestCase
+from cfq_testlib import CfqTestCase, write_changelog_block
 
 
 class ChangelogTest(CfqTestCase):
@@ -108,7 +108,7 @@ class ChangelogTest(CfqTestCase):
             "orphan finish must not turn the second-topic block into done again",
         )
 
-    def test_empty_changelog_file_disables_init_finish_reserve(self):
+    def test_empty_changelog_file_disables_init_finish(self):
         empty_repo = self._plain_repo("empty-repo")
         self.run_cfq("settings", "set", "changelogFile", "", check=True)
         try:
@@ -128,9 +128,6 @@ class ChangelogTest(CfqTestCase):
                 (empty_repo / ".claude/cfq/changelog.yml").exists(),
                 "finish wrote a file despite empty changelogFile",
             )
-            # reserve must refuse to silently no-op: a disabled changelog can't back numbered allocation
-            proc = self.run_cfq("changelog", "reserve", str(empty_repo), "1", "001-2026-01-01-noop")
-            self.assertNotEqual(proc.returncode, 0, "reserve succeeded despite empty changelogFile")
         finally:
             self.run_cfq("settings", "set", "changelogFile", ".claude/cfq/changelog.yml", check=True)
 
@@ -215,17 +212,12 @@ class ChangelogTest(CfqTestCase):
         )
         self.assertEqual(summaries, [""], "phase with neither field did not render an empty summary")
 
-    def test_numbered_reserve_init_finish_lifecycle(self):
+    def test_numbered_parked_init_finish_lifecycle(self):
         numbered_repo = self._plain_repo("numbered-repo")
         target = self._target(numbered_repo)
         numbered_batch = "001-2026-02-01-example"
-        self.run_cfq("changelog", "reserve", str(numbered_repo), "1", numbered_batch, check=True)
-        text = target.read_text()
-        self.assertEqual(
-            len([l for l in text.splitlines() if l.startswith("- batchNumber:")]), 1,
-            "reserve did not create exactly one block",
-        )
-        self.assertIn("  status: parked\n", text, "reserve did not write status: parked")
+        # a parked block can only come from an older cfq version; init replaces it
+        write_changelog_block(numbered_repo, 1, numbered_batch)
 
         self.run_cfq(
             "changelog", "init", str(numbered_repo), f"cfq/{numbered_batch}", "main", numbered_batch,
@@ -292,25 +284,10 @@ class ChangelogTest(CfqTestCase):
         ):
             self.assertIn(want, text, f"finish lost or changed {want!r}")
 
-    def test_reserve_rejects_duplicate_identities(self):
-        dup_repo = self._plain_repo("dup-repo")
-        self.run_cfq("changelog", "reserve", str(dup_repo), "5", "002-2026-02-02-dup", check=True)
-        proc = self.run_cfq("changelog", "reserve", str(dup_repo), "5", "003-2026-02-03-other")
-        self.assertNotEqual(proc.returncode, 0, "reserve accepted a duplicate batchNumber")
-        proc = self.run_cfq("changelog", "reserve", str(dup_repo), "6", "002-2026-02-02-dup")
-        self.assertNotEqual(proc.returncode, 0, "reserve accepted a duplicate batch")
-
-        # ledger/queue invariant, changelog half: reserve only ever writes the ledger side, never a
-        # queue directory -- pairing the two is cfq_batch_id.py allocate's job, not this script's.
-        self.assertFalse(
-            (dup_repo / ".claude/cfq/impl/002-2026-02-02-dup").exists(),
-            "reserve created a queue directory; that pairing must stay cfq_batch_id.py's job",
-        )
-
     def test_max_batch_number_ignores_legacy_and_null(self):
         maxnum_repo = self._plain_repo("maxnum-repo")
-        self.run_cfq("changelog", "reserve", str(maxnum_repo), "2", "001-2026-03-01-a", check=True)
-        self.run_cfq("changelog", "reserve", str(maxnum_repo), "9", "002-2026-03-02-b", check=True)
+        write_changelog_block(maxnum_repo, 2, "001-2026-03-01-a")
+        write_changelog_block(maxnum_repo, 9, "002-2026-03-02-b")
         self.run_cfq(
             "changelog", "init", str(maxnum_repo), "branch-x", "main", "2026-03-03-legacy-c", check=True,
         )
@@ -477,14 +454,12 @@ class ChangelogTest(CfqTestCase):
         )
 
     def test_commit_batches_reservation_and_init_in_one_commit(self):
-        # routine: reserve another batch (dirty file) -> init this batch -> commit -> committed,
+        # routine: a leftover parked block (dirty file) -> init this batch -> commit -> committed,
         # working tree clean, the single new commit carries both blocks.
         repo = self.make_repo("commit-repo")
         self.run_cfq("settings", "set", "changelogFile", "tracked-changelog.yml", check=True)
         try:
-            self.run_cfq(
-                "changelog", "reserve", str(repo), "9", "009-2026-04-01-other", check=True,
-            )
+            write_changelog_block(repo, 9, "009-2026-04-01-other", changelog_file="tracked-changelog.yml")
             self.run_cfq(
                 "changelog", "init", str(repo), "cfq/010-2026-04-02-mine", "main",
                 "010-2026-04-02-mine", check=True,
@@ -730,12 +705,14 @@ class ChangelogTest(CfqTestCase):
             "settings", "set", "--repo", str(repo), "changelogFile", "tracked-changelog.yml",
             check=True,
         )
-        self.run_cfq("changelog", "reserve", str(repo), "9", "009-2026-04-01-x", check=True)
+        self.run_cfq(
+            "changelog", "init", str(repo), "cfq/009-2026-04-01-x", "main", "009-2026-04-01-x", check=True,
+        )
         target = repo / "tracked-changelog.yml"
-        self.assertTrue(target.is_file(), f"reserve did not honour the repo-tier changelogFile at {target}")
+        self.assertTrue(target.is_file(), f"init did not honour the repo-tier changelogFile at {target}")
         self.assertFalse(
             (repo / ".claude/cfq/changelog.yml").exists(),
-            "reserve wrote the global-default path despite a repo-tier override",
+            "init wrote the global-default path despite a repo-tier override",
         )
         max_out = self.run_cfq("changelog", "max-batch-number", str(repo)).stdout.strip()
         self.assertEqual(max_out, "9", f"max-batch-number, want 9, got {max_out}")
@@ -874,7 +851,7 @@ class ChangelogOrderTest(CfqTestCase):
         self.run_cfq("changelog", "normalize", str(repo), check=True)
         self.run_cfq("changelog", "init", str(repo), "cfq/004-x", "main", "004-2026-05-01-new", check=True)
         self.assertEqual(target.read_text().splitlines()[0], "- batchNumber: 4")
-        self.run_cfq("changelog", "reserve", str(repo), "5", "005-2026-05-02-res", check=True)
+        write_changelog_block(repo, 5, "005-2026-05-02-res")
         self.assertEqual(target.read_text().splitlines()[0], "- batchNumber: 5")
         order_before = self._order(target.read_text())
         self.run_cfq(
@@ -916,7 +893,6 @@ class ChangelogOrderTest(CfqTestCase):
         pre = "# one\n# two\n"
         for verb_args, first in (
             (("init", "cfq/004-x", "main", "004-2026-05-01-new"), "- batchNumber: 4"),
-            (("reserve", "4", "004-2026-05-01-new"), "- batchNumber: 4"),
         ):
             name = "norm-pre-" + verb_args[0]
             repo, target = self._repo_with(name, pre + OLD_ORDER_FIXTURE)
@@ -936,7 +912,9 @@ class ChangelogOrderTest(CfqTestCase):
         self.assertEqual(self.run_cfq("changelog", "normalize", str(repo), check=True).stdout.strip(), "unchanged")
         self.assertEqual(target.read_text(), "# just\n# comments\n")
         # comment-only preamble then a first block lands below the comments
-        self.run_cfq("changelog", "reserve", str(repo), "1", "001-2026-05-01-a", check=True)
+        self.run_cfq(
+            "changelog", "init", str(repo), "cfq/001-2026-05-01-a", "main", "001-2026-05-01-a", check=True,
+        )
         self.assertEqual(target.read_text().splitlines()[:3], ["# just", "# comments", "- batchNumber: 1"])
         gone = self._repos_dir / "norm-missing"
         gone.mkdir(parents=True, exist_ok=True)

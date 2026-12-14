@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 # Usage: cfq_note.py plan <repo-root> <slug> <body-file|-> [--framework] [--batch <name>]
 #        cfq_note.py todo <repo-root> <slug> <body-file|-> [--batch <name>]
+#        cfq_note.py followup <repo-root> --batch <name> <item> [<item>...]
 #        cfq_note.py close <repo-root> <entry>... --reason <text>
 #        cfq_note.py import <repo-root>
 #        cfq_note.py list <repo-root> [--text | --overview | --detail]
 #        cfq_note.py sweep <repo-root> [--apply] [--text] [--stale-days N] [--timeout S]
 #                           [--close <filename>]...
+#        cfq_note.py todos <repo-root>
+#        cfq_note.py snooze <repo-root> <entry> --until YYYY-MM-DD
+#        cfq_note.py schedule <repo-root>
 """Writes a `plan/` or `todo/` queue entry: `<repo>/.claude/cfq/{plan,todo}/<today>-<slug>.md`.
 
 Date, slug normalisation and target directory are convention, not judgement -- the caller
@@ -28,6 +32,12 @@ explicit `--batch`, else the batch the repo lock
 holds for `CLAUDE_CODE_SESSION_ID`; looked up in `impl/` then `impl/done/`. `phase` is the lowest
 open phase file, `null` when none is left. Nothing resolves, no `report.json` -> nothing recorded
 (never created); an unknown `--batch` warns once on stderr. The exit code never changes.
+
+`followup <repo-root> --batch <name> <item>...` collects a batch's open points in one `plan/` entry,
+`<today>-follow-ups-<batch>.md`. Each item becomes one single-line bullet at the end of its
+`## Finding` section; an item the entry already holds is not repeated, and once the entry is closed
+the next call starts a new one. Only the creating call is recorded in the origin ledger; every call
+that writes syncs the portal. Prints the entry's path; `WRITE_FAILED` when it cannot be written.
 
 `close <repo-root> <entry>... --reason <text>` is the `plan/` inbox's other close path, for an
 entry whose fix landed incidentally rather than through `park --from-plan`: `<entry>` (repeatable,
@@ -70,6 +80,15 @@ this for the repo's own inbox. Read-only either way: it never imports and never 
 `YYYY-MM-DD` prefix) is additionally marked `stale`. `--close <filename>` (repeatable) moves a
 named card regardless of its state -- the sanctioned explicit path for a card with no `check:`
 line, replacing a hand-`mv`. Never touches `plan/`.
+
+A new `todo` entry needs a `check:` line or a `due:` line; a body with neither is refused with
+`TODO_NEEDS_CHECK_OR_DUE` and nothing is written. `todos <repo-root>` is read-only: it prints, as
+JSON, how many `todo/*.md` entries are waiting, snoozed (a `due:` date later than today), stale
+(waiting for `todoStaleDays` days or more) and unscheduled (neither `check:` nor `due:`), plus the
+oldest waiting entry and the next due date; `todo/done/` is never read. `snooze <repo-root> <entry>
+--until YYYY-MM-DD` sets the entry's `due:` line (replacing an existing one) to a date after today.
+`schedule <repo-root>` is the one-time rewrite for older entries: every entry with neither line gets
+`due: <today + todoStaleDays days>`.
 """
 
 import argparse
@@ -79,7 +98,7 @@ import pathlib
 import re
 import subprocess
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -89,6 +108,8 @@ from cfq_lib import phase_state  # noqa: E402
 from cfq_lib import portal_hook  # noqa: E402
 from cfq_lib import proc as cfq_lib_proc  # noqa: E402
 from cfq_lib import text as cfq_lib_text  # noqa: E402
+from cfq_lib import todo_entries  # noqa: E402
+from cfq_lib.todo_entries import CHECK_RE, DUE_RE  # noqa: E402
 from cfq_lib.env import home_dir  # noqa: E402
 
 PROG = "cfq_note.py"
@@ -310,14 +331,15 @@ def cmd_note(args, kind):
         target_dir = TARGET_DIR[kind](args.repo)
 
     if kind == "todo":
-        # Same detector, same line.strip() treatment, that _sweep_card later applies -- so the
-        # warning fires on exactly the lines sweep would execute, never a second regex that drifts.
-        if not any(CHECK_RE.match(line.strip()) for line in body_text.splitlines()):
-            print(
-                "warning: no `check:` line -- `cfq note sweep` can never close this card "
-                "automatically (see references/queue-entries.md)",
-                file=sys.stderr,
+        # Same detectors, same line.strip() treatment, that _sweep_card and `todos` apply -- so
+        # the refusal fires on exactly the lines they would read, never a second regex that drifts.
+        stripped = [line.strip() for line in body_text.splitlines()]
+        if not any(CHECK_RE.match(ln) or DUE_RE.match(ln) for ln in stripped):
+            errors.fail(
+                "TODO_NEEDS_CHECK_OR_DUE",
+                detail="a todo entry needs a `check: <command>` line or a `due: YYYY-MM-DD` line",
             )
+            return
 
     written = _write_entry(target_dir, args.slug, body_text)
 
@@ -571,7 +593,6 @@ def _print_detail(args, entries):
             print(line)
 
 
-CHECK_RE = re.compile(r"^check:\s*(.+)$")
 DEFAULT_STALE_DAYS = 30
 DEFAULT_TIMEOUT = 30
 CARD_STATES = ("green", "red", "unresolvable", "manual")
@@ -722,6 +743,141 @@ def cmd_sweep(args):
         print(render.dump_json(result))
 
 
+DEFAULT_TODO_STALE_DAYS = 30
+
+
+def _todo_stale_days(repo_root):
+    try:
+        days = int(cfq_lib_proc.settings_get(repo_root, "todoStaleDays"))
+    except (ValueError, OSError):
+        return DEFAULT_TODO_STALE_DAYS
+    return days if days >= 1 else DEFAULT_TODO_STALE_DAYS
+
+
+def _todo_paths(repo_root):
+    todo_dir = pathlib.Path(cfq_lib_paths.todo_dir(str(repo_root)))
+    return sorted(todo_dir.glob("*.md")) if todo_dir.is_dir() else []
+
+
+def cmd_todos(args):
+    repo_root = pathlib.Path(args.repo).resolve()
+    today = date.today()
+    records = [todo_entries.parse(p, today) for p in _todo_paths(repo_root)]
+    print(render.dump_json(todo_entries.summarize(records, _todo_stale_days(repo_root))))
+
+
+def cmd_snooze(args):
+    repo_root = pathlib.Path(args.repo).resolve()
+    todo_dir = pathlib.Path(cfq_lib_paths.todo_dir(str(repo_root)))
+    try:
+        until = date.fromisoformat(args.until)
+    except ValueError:
+        errors.fail("INVALID_DATE", detail=f"not a date (YYYY-MM-DD): {args.until}")
+        return
+    if until <= date.today():
+        errors.fail("INVALID_DATE", detail=f"{args.until} is not later than today")
+        return
+    entry = pathlib.Path(args.entry)
+    target = todo_dir / entry.name
+    if entry.parent != pathlib.Path(".") and entry.resolve().parent != todo_dir.resolve():
+        errors.fail("NO_SUCH_FILE", detail=f"not an entry inside todo/: {args.entry}")
+        return
+    if not target.is_file():
+        errors.fail("NO_SUCH_FILE", detail=str(target))
+        return
+
+    lines = target.read_text().split("\n")
+    new_line = f"due: {until.isoformat()}"
+    for i, line in enumerate(lines):
+        if DUE_RE.match(line.strip()):
+            lines[i] = new_line
+            break
+    else:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", new_line, ""]
+    target.write_text("\n".join(lines))
+    print(render.dump_json({"file": target.name, "due": until.isoformat()}))
+    portal_hook.sync(str(repo_root))
+
+
+def cmd_schedule(args):
+    repo_root = pathlib.Path(args.repo).resolve()
+    due = (date.today() + timedelta(days=_todo_stale_days(repo_root))).isoformat()
+    scheduled = []
+    for path in _todo_paths(repo_root):
+        text = path.read_text()
+        stripped = [line.strip() for line in text.splitlines()]
+        if any(CHECK_RE.match(ln) or DUE_RE.match(ln) for ln in stripped):
+            continue
+        path.write_text(text.rstrip("\n") + f"\n\ndue: {due}\n")
+        scheduled.append(path.name)
+    print(render.dump_json({"scheduled": scheduled, "due": due}))
+    if scheduled:
+        portal_hook.sync(str(repo_root))
+
+
+FOLLOWUP_WHY = (
+    "These points came up while the batch was implemented and still need a check or a fix. A "
+    "decision on each of them is open."
+)
+
+
+def _followup_body(batch, bullets):
+    return (
+        f"# Follow-ups from batch {batch}\n\n## Finding\n\n" + "\n".join(bullets)
+        + f"\n\n## Why Not Here\n\n{FOLLOWUP_WHY}\n\n## Origin\n\nBatch `{batch}`.\n"
+    )
+
+
+def _append_findings(text, bullets):
+    """`text` with the bullets it does not hold yet at the end of its `## Finding` section (added
+    when the entry has none); `None` when it holds all of them."""
+    lines = text.rstrip("\n").split("\n")
+    if "## Finding" not in lines:
+        lines += ["", "## Finding", ""]
+    start = lines.index("## Finding")
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines)
+    )
+    new = [b for b in bullets if b not in lines[start:end]]
+    if not new:
+        return None
+    last = end
+    while not lines[last - 1].strip():
+        last -= 1
+    if last == start + 1:
+        new = [""] + new
+    lines[last:last] = new
+    return "\n".join(lines) + "\n"
+
+
+def cmd_followup(args):
+    """Adds the items to the batch's one open follow-up entry in `plan/`, creating it first."""
+    items = [" ".join(item.split()) for item in args.items]
+    bullets = list(dict.fromkeys(f"- {item}" for item in items if item))
+    if not bullets:
+        errors.fail("EMPTY_BODY", detail="every item was empty")
+    slug = normalise_slug(f"follow-ups-{args.batch}")
+    plan_dir = pathlib.Path(TARGET_DIR["plan"](args.repo))
+    try:
+        existing = sorted(plan_dir.glob(f"*-{slug}.md"))
+        if existing:
+            entry = existing[-1]
+            text = _append_findings(entry.read_text(), bullets)
+            if text is not None:
+                entry.write_text(text)
+            print(str(entry))
+            if text is None:
+                return
+        else:
+            written = _write_entry(plan_dir, slug, _followup_body(args.batch, bullets))
+            _record_note(args.repo, "plan", written, explicit=args.batch)
+    except (OSError, UnicodeError) as exc:
+        errors.fail("WRITE_FAILED", detail=str(exc))
+    portal_hook.sync(args.repo)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog=PROG, add_help=True)
     sub = parser.add_subparsers(dest="cmd")
@@ -735,6 +891,12 @@ def build_parser():
         if kind == "plan":
             p.add_argument("--framework", action="store_true")
         p.set_defaults(func=lambda args, kind=kind: cmd_note(args, kind))
+
+    followup_p = sub.add_parser("followup")
+    followup_p.add_argument("repo")
+    followup_p.add_argument("--batch", required=True)
+    followup_p.add_argument("items", nargs="+", metavar="item")
+    followup_p.set_defaults(func=cmd_followup)
 
     close_p = sub.add_parser("close")
     close_p.add_argument("repo")
@@ -763,6 +925,20 @@ def build_parser():
     sweep_p.add_argument("--close", action="append", default=[], dest="close")
     sweep_p.set_defaults(func=cmd_sweep)
 
+    todos_p = sub.add_parser("todos")
+    todos_p.add_argument("repo")
+    todos_p.set_defaults(func=cmd_todos)
+
+    snooze_p = sub.add_parser("snooze")
+    snooze_p.add_argument("repo")
+    snooze_p.add_argument("entry")
+    snooze_p.add_argument("--until", required=True)
+    snooze_p.set_defaults(func=cmd_snooze)
+
+    schedule_p = sub.add_parser("schedule")
+    schedule_p.add_argument("repo")
+    schedule_p.set_defaults(func=cmd_schedule)
+
     return parser
 
 
@@ -773,11 +949,15 @@ def main(argv):
     if func is None:
         errors.die(
             f"usage: {PROG} plan|todo <repo-root> <slug> <body-file|-> [--framework] [--batch <name>] | "
+            f"followup <repo-root> --batch <name> <item>... | "
             f"close <repo-root> <entry>... --reason <text> | "
             f"import <repo-root> | "
             f"list <repo-root> [--text | --overview | --detail] | "
             f"sweep <repo-root> [--apply] [--text] [--stale-days N] [--timeout S] "
-            f"[--close <filename>]..."
+            f"[--close <filename>]... | "
+            f"todos <repo-root> | "
+            f"snooze <repo-root> <entry> --until YYYY-MM-DD | "
+            f"schedule <repo-root>"
         )
         return
     func(args)

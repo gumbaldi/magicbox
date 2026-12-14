@@ -6,11 +6,11 @@ introduces non-trivial logic of its own (a branch, a loop, a parser, a multi-ste
 an adapter). Rules 1-4 name their own trigger condition inline, so a phase outside that condition
 simply has nothing to apply for that rule; rule 5 steers the phase's `Size` letter; rules 6, 7, 9, 10
 and 12 apply to every phase without exception; rule 8 is optional; rule 11 applies to cheaper-worker
-phases. This file governs what a phase's text must contain once it exists;
+phases; rule 13 applies to every phase that adds or changes a test. This file governs what a phase's text must contain once it exists;
 `<plugin-root>/references/plan-self-critique.md`'s **Self-Critique of the Phase Cut** governs
 whether the phase should exist at all — keep the two separate.
 
-The twelve rules below are a standing checkpoint against runaway debugging tokens and untested
+The thirteen rules below are a standing checkpoint against runaway debugging tokens and untested
 verbatim moves, not a one-time lesson repeated only in a post-mortem.
 
 ## Contents
@@ -27,6 +27,7 @@ verbatim moves, not a one-time lesson repeated only in a post-mortem.
 - 10. Facts about the current state are verified while planning
 - 11. A phase for a cheaper worker is decision-complete
 - 12. No placeholders, an explicit `## Out of Scope`
+- 13. Tests are sized to the risk they cover
 - Phase File Structure
 
 ## 1. Test-first, not shell exploration
@@ -75,6 +76,16 @@ form as `verification-filter`.
 
 A `## Verification` check that needs a running environment names the command that starts it and how
 to see that it is ready.
+
+A check that must match nothing is a `git grep` with pathspec excludes: `git grep -n '<pattern>' --
+<paths> ':(exclude)<path>'` prints nothing and exits 1 when the check holds. The shell's `grep` is not
+used for it: in the Claude Code shell `grep` is a function that prints paths without `./` and can find
+other lines than `/usr/bin/grep`, so a filter such as `grep -v '^\./'` never matches. `git grep` reads
+tracked and staged files, so a new file counts once it is staged. Every exclusion the phase text names
+is an `':(exclude)…'` pathspec in the command. `bin/cfq planning close` runs a lone check of this kind once against the current tree and warns (`verification-grep-hit`) about each hit in a file no phase of the batch changes; the warning never blocks.
+
+A check that needs an environment variable carries it in the command (`FOO=1 <command>`), because the
+tester runs each command exactly as written and does not know the worker's shell.
 
 **Exception: live and browser specs.** A check that drives a real browser, a running server or
 another shared live environment gets one command per spec file, each with its own `Expected:` line,
@@ -153,8 +164,7 @@ stands on its own and says what changes and where; everything an implementer nee
 into nested bullets or a fenced block below it. No prose before step 1 — a test-first order (rule 1)
 is expressed by making the test step 1.
 
-The portal's batch page and `/ifq`'s phase announcement show exactly these opening sentences, so
-they are what the user reads.
+The portal's batch page shows exactly these opening sentences, so they are what the user reads.
 
 `bin/cfq lint` reports a missing numbered step as `warn: … changes-steps`, never as a finding, so an
 older batch still starts.
@@ -200,10 +210,12 @@ Every phase opens with `## Summary`, directly under the title and before `## Siz
 sentences: what the user sees or does today and what is different afterwards. It names no file,
 function, setting or command; those belong in Context and Changes. The reader is a junior sysadmin
 who reads the plan in the portal's batch page, so every term must make sense without knowing the
-code.
+code. For a `conversationLevel` other than `admin`, the reader and terms are those of
+`<plugin-root>/references/conversation-level.md`.
 
-The portal's batch page and the `/ifq` announcement show the Summary instead of Context. `bin/cfq lint`
-only warns (`summary-missing`) when it is absent, so an older batch still starts.
+The portal's batch page shows the Summary instead of Context. `/ifq` announces a phase by its title
+alone, so the `# ` title says what changes in plain words. `bin/cfq lint` only warns
+(`summary-missing`) when the Summary is absent, so an older batch still starts.
 
 ## 10. Facts about the current state are verified while planning
 
@@ -227,8 +239,8 @@ Each numbered step names:
 - the check command, with its expected result.
 
 Code bodies appear only where the algorithm is not obvious. A plan longer than the code it describes
-has written the code, which costs the most expensive tokens for nothing. The target reader is a
-junior sysadmin who can follow the plan and edit by hand from it.
+has written the code, which costs the most expensive tokens for nothing. The target reader is an
+implementer who can follow the plan and edit by hand from it without guessing.
 
 ## 12. No placeholders, an explicit `## Out of Scope`
 
@@ -238,6 +250,24 @@ This rule applies to every phase, without exception.
 - Every phase has a `## Out of Scope` section after `## Changes`, with 1-3 bullets naming what the
   phase deliberately leaves untouched, often what a named later phase does. Lint
   `out-of-scope-missing` only warns, so an older batch still starts.
+
+## 13. Tests are sized to the risk they cover
+
+This rule applies to every phase that adds or changes a test.
+
+For each changed behavior the phase names the failure its test must detect. It checks the existing
+tests first and extends one that covers the same risk at the same boundary instead of adding a
+second one. It uses the smallest test that can detect the defect and keeps integration-level proof
+for interactions such as authorization, persistence, installation, recovery and concurrency.
+
+For an expensive check the phase names the setup that can be reused, the resources that need
+isolation (state, directories, ports) and any real timing or ordering requirement. Related cases run
+in one runner invocation. A check that runs a whole suite activates the runner's own duration listing
+where it has one, so the slowest cases show in the output.
+
+A phase that changes how tests run (parallel workers, fixtures, case selection) writes the case
+counts that must hold into its `Expected:` line: passed, failed and skipped, with the reason for every
+intended difference. The worker reports the counts before and after in its `verification`.
 
 ---
 

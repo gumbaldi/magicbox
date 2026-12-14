@@ -51,6 +51,20 @@ def inbox_line(count, imported):
     return text.status_entry("Inbox", icon, detail)
 
 
+def todo_line(summary):
+    """The `Todo` status entry for waiting `todo/` entries, `None` when nothing waits."""
+    waiting = summary["waiting"]
+    if waiting == 0:
+        return None
+    detail = f"{waiting} waiting · oldest {summary['oldestDays']} days"
+    if summary["stale"]:
+        detail += f" · {summary['stale']} older than {summary['staleDays']} days"
+    sub = None
+    if summary["snoozed"] > 0:
+        sub = [f"{summary['snoozed']} snoozed until {summary['nextDue']}"]
+    return text.status_entry("Todo", "warn" if summary["stale"] else "done", detail, sub=sub)
+
+
 def pending_import(overview):
     """Framework-inbox entries still waiting, read from the overview header
     (`INBOX  <n> entries · <k> framework not imported`); 0 when the header has no such part."""
@@ -110,6 +124,8 @@ def build_result(repo, injected=False):
     inbox_n = text.inbox_count_from_overview(inbox_overview)
     inbox_detail = cfq_run("note", "list", repo, "--detail").stdout.rstrip("\n")
 
+    todo = todo_line(json.loads(cfq_run("note", "todos", repo).stdout))
+
     current_effort = os.environ.get("CLAUDE_EFFORT")
     required_effort = settings["planSessionEffort"]
     effort_warning = effort.check(current_effort, required_effort, "planSessionEffort")
@@ -138,6 +154,7 @@ def build_result(repo, injected=False):
             "codeLanguage": settings["codeLanguage"],
             "docLanguages": settings["docLanguages"],
             "docLevel": settings["docLevel"],
+            "conversationLevel": settings["conversationLevel"],
         },
         "effort": effort.status(current_effort, required_effort),
         "queue": {"openBatches": batches, "awaitingAudit": awaiting},
@@ -152,6 +169,7 @@ def build_result(repo, injected=False):
         "statusLines": [
             model_check_line(settings["allowAnyModel"], effort_warning),
             inbox_line(inbox_n, imported_n),
+            *([todo] if todo else []),
             text.plugin_boundaries_line(settings["planBlockedPlugins"]),
             *([tools_line] if tools_line else []),
         ],

@@ -4,6 +4,8 @@
 #        cfq_report.py skills <batch-dir>
 #        cfq_report.py last-failure <batch-dir> <phase-slug>
 #        cfq_report.py summary <batch-dir>
+#        cfq_report.py check-times <repo-root>
+#        cfq_report.py gates <repo-root> [--last N] [--json]
 """Implementation reports per batch. The report lives in the batch directory and travels with it.
 
 Ported from cfq-report.sh -- a port, not a redesign: the CLI contract (verbs, argument order,
@@ -12,7 +14,6 @@ JSON shapes, text output, exit codes, error objects) is the invariant this file 
 
 import argparse
 import json
-import math
 import os
 import pathlib
 import re
@@ -22,7 +23,7 @@ from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from cfq_lib import errors, phase_state, render, text  # noqa: E402
+from cfq_lib import check_stats, errors, paths, phase_state, queue, render, text  # noqa: E402
 from cfq_lib import sections as cfq_sections  # noqa: E402
 from cfq_lib.proc import cfq_argv  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
@@ -30,13 +31,6 @@ from cfq_lib.proc import git as proc_git  # noqa: E402
 PROG = "cfq_report.py"
 
 PHASE_ID_RE = re.compile(r"^[0-9]{2}-.+$")
-
-
-# ---- jq-semantics helpers -----------------------------------------------------------------
-
-def jq_round(x):
-    """Mirrors jq's `round` (round-half-away-from-zero), not Python's round-half-to-even."""
-    return math.floor(x + 0.5) if x >= 0 else math.ceil(x - 0.5)
 
 
 # ---- shared report helpers -----------------------------------------------------------------
@@ -119,7 +113,6 @@ def append_phase(dir_, phase_json, record_telemetry=True):
     data = json.loads(pathlib.Path(f).read_text())
     # The close time is stamped here, by the script: the telemetry record's own wallclock ends
     # when the session's transcript does, which in orchestrator mode is when the worker spawns.
-    # `phase_cost_entry()` measures the phase's duration up to this stamp.
     if "finished" not in phase_obj:
         phase_obj["finished"] = render.now_iso()
     data.setdefault("phases", []).append(phase_obj)
@@ -256,96 +249,6 @@ def phase_layer_sums(tel):
         "tester": {},
         "proofread": {},
     }
-
-
-_LAYER_LABELS = (
-    ("main", "session"), ("main_explore", "explore"),
-    ("worker", "worker"), ("worker_explore", "worker explore"),
-    ("tester", "tester"), ("proofread", "proof-reader"),
-)
-
-
-def _cost_tokens(n):
-    """The plain integer below 1000, otherwise `fmt_tokens()` (`12k`, `4.6M`)."""
-    if isinstance(n, (int, float)) and not isinstance(n, bool) and 0 < n < 1000:
-        return str(int(n))
-    return fmt_tokens(n)
-
-
-def _cost_num(layer, key):
-    v = layer.get(key)
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
-
-
-def _cost_duration(entry, tel):
-    start, end = parse_ts(tel.get("from")), parse_ts(entry.get("finished"))
-    if start and end:
-        seconds = int((end - start).total_seconds())
-        if seconds > 0:
-            return fmt_duration(seconds)
-    wall = tel.get("wallclock_s")
-    if isinstance(wall, (int, float)) and not isinstance(wall, bool) and wall > 0:
-        return fmt_duration(wall)
-    return ""
-
-
-def phase_cost_entry(dir_, phase_slug):
-    """The `Cost` status line for `phase_slug`'s most recent ledger entry in `dir_`'s report.json:
-    turns, tokens, duration (the record's `from` up to the entry's script-stamped `finished`),
-    the layer split, the models and the commit's diffstat. Renders what the record holds right
-    now -- the commit-time state, never corrected later. Returns None when there is no usable
-    telemetry; never raises."""
-    try:
-        data = json.loads(pathlib.Path(dir_, "report.json").read_text())
-        entries = [p for p in data.get("phases", []) if isinstance(p, dict) and p.get("phase") == phase_slug]
-        if not entries:
-            return None
-        entry = entries[-1]
-        tel = entry.get("telemetry")
-        if not isinstance(tel, dict):
-            return None
-        layers = phase_layer_sums(tel)
-        total = {k: sum(_cost_num(layers[n], k) for n in LAYER_NAMES)
-                 for k in ("turns", "output", "billable_in", "cache_read")}
-        if not any(total.values()):
-            return None
-        parts = [
-            f"{int(total['turns'])} turns", f"{_cost_tokens(total['output'])} out",
-            f"{_cost_tokens(total['billable_in'])} in", f"{_cost_tokens(total['cache_read'])} cached",
-        ]
-        duration = _cost_duration(entry, tel)
-        if duration:
-            parts.append(duration)
-        sub = []
-        with_turns = [(label, layers[n]) for n, label in _LAYER_LABELS if _cost_num(layers[n], "turns") > 0]
-        if len(with_turns) >= 2:
-            sub.append(" · ".join(
-                f"{label} {int(_cost_num(l, 'turns'))} turns · {_cost_tokens(_cost_num(l, 'output'))} out"
-                for label, l in with_turns))
-        if isinstance(tel.get("layers"), dict):
-            models = {m for n in LAYER_NAMES for m in (layers[n].get("models") or []) if isinstance(m, str)}
-        else:
-            by_model = tel.get("by_model")
-            models = {m for m in by_model if isinstance(m, str)} if isinstance(by_model, dict) else set()
-        if models:
-            sub.append("models " + " · ".join(sorted(models)))
-        stat = entry.get("diffstat")
-        files = stat.get("files") if isinstance(stat, dict) else None
-        if isinstance(files, int) and not isinstance(files, bool):
-            noun = "file" if files == 1 else "files"
-            sub.append(f"diff {files} {noun} · +{stat.get('insertions') or 0} -{stat.get('deletions') or 0}")
-        return text.status_entry("Cost", "done", " · ".join(parts), sub=sub)
-    except Exception:  # noqa: BLE001 -- a cost line must never cost the phase its close
-        return None
-
-
-def phase_cost_line(dir_, phase_slug):
-    """`phase_cost_entry()` or, when that has no usable telemetry (None), the `Cost` warning entry --
-    so a caller never composes a fallback and a missing measurement never vanishes silently."""
-    entry = phase_cost_entry(dir_, phase_slug)
-    if entry is not None:
-        return entry
-    return text.status_entry("Cost", "warn", "unavailable · no usable telemetry for this phase")
 
 
 _SUMMARY_KEYS = ("turns", "output", "billable_in")
@@ -508,31 +411,6 @@ def parse_ts(iso):
         return None
 
 
-def fmt_duration(seconds):
-    """`"0:46"`, `"1:13"`, `"1:02:03"` -- `m:ss` under an hour, `h:mm:ss` at or above.
-    `0`/`None`/a non-numeric value -> "–" (en dash), the placeholder for a missing figure."""
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds:
-        return "–"
-    total = int(seconds)
-    h, rem = divmod(total, 3600)
-    m, s = divmod(rem, 60)
-    if h:
-        return f"{h}:{m:02d}:{s:02d}"
-    return f"{m}:{s:02d}"
-
-
-def fmt_tokens(n):
-    """`jq_round`'s `k` rounding, stepped up to one decimal place of `M` above 1,000k (`12.4M`) --
-    the one token formatter `phase_cost_entry` uses. `0`/negative/non-numeric -> "–", same placeholder the
-    `k`-only rounding already used for a zero cost."""
-    if isinstance(n, bool) or not isinstance(n, (int, float)) or n <= 0:
-        return "–"
-    k = n / 1000.0
-    if k < 1000:
-        return f"{jq_round(k)}k"
-    return f"{k / 1000.0:.1f}M"
-
-
 # ---- .batch-context.md -> {heading: body}, read by cfq_portal.py -----------------------------
 
 def read_batch_context(dir_):
@@ -550,6 +428,168 @@ def read_batch_context(dir_):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         result[heading] = text[m.end():end].strip("\n")
     return result
+
+
+def _check_time_points(repo):
+    """One point per phase entry that carries a `checkTimings` list, over every batch of the
+    repository (open and done), sorted by `(finished, batch, phase)`. A missing or unreadable
+    report.json counts as no data."""
+    points = []
+    for root in (paths.impl_dir(repo), paths.impl_done_dir(repo)):
+        for batch_dir in queue.list_batch_dirs(pathlib.Path(root)):
+            try:
+                data = json.loads((batch_dir / "report.json").read_text())
+            except (OSError, ValueError):
+                continue
+            entries = data.get("phases") if isinstance(data, dict) else None
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict) or not isinstance(entry.get("checkTimings"), list):
+                    continue
+                seconds = entry.get("checkSeconds")
+                points.append({
+                    "batch": batch_dir.name,
+                    "phase": str(entry.get("phase", "")),
+                    "finished": phase_finished(entry),
+                    "timings": [t for t in entry["checkTimings"] if isinstance(t, dict)],
+                    "seconds": seconds if isinstance(seconds, (int, float)) else None,
+                })
+    points.sort(key=lambda p: (p["finished"], p["batch"], p["phase"]))
+    return points
+
+
+def cmd_check_times(args):
+    """Print, as one JSON object, every check command of the repository's batches with its phase
+    count, median, latest value, total and share of all check time, plus the commands that
+    jumped or keep drifting up (rules in `cfq_lib/check_stats.py`)."""
+    if not os.path.isdir(args.repo):
+        errors.die(f"not a directory: {args.repo}")
+    print(render.dump_json({"status": "OK", **check_stats.analyze(_check_time_points(args.repo))}))
+
+
+# ---- gates report: what each check costs and what it finds ------------------------------------
+
+_IMPL_LAYER_NAMES = ("main", "main_explore", "worker", "worker_explore", "tester")
+
+
+def _num(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _sum_or_none(values):
+    """Sum of the numbers in `values`; `None` when there is none, so a missing source never reads 0."""
+    values = [v for v in values if v is not None]
+    return sum(values) if values else None
+
+
+def _gates_batch(name, data):
+    """The gates figures of one finished batch's report.json (see `cmd_gates`); every figure is
+    `None` when its source is absent from the report."""
+    planning = data.get("planning") if isinstance(data.get("planning"), dict) else None
+    audit = [a for a in data["audit"] if isinstance(a, dict)] if isinstance(data.get("audit"), list) else None
+    entries = [p for p in data.get("phases", []) if isinstance(p, dict) and not is_skip_entry(p)] \
+        if isinstance(data.get("phases"), list) else []
+
+    plan_turns = plan_in = pr_turns = pr_in = None
+    if planning is not None:
+        totals = [_layer_totals(planning, n) for n in LAYER_NAMES]
+        plan_turns = sum(t["turns"] for t in totals)
+        plan_in = sum(t["billable_in"] for t in totals)
+        layers = planning.get("layers")
+        if isinstance(layers, dict) and isinstance(layers.get("proofread"), dict):
+            pr = _layer_totals(planning, "proofread")
+            pr_turns, pr_in = pr["turns"], pr["billable_in"]
+
+    statuses = [a.get("proofread") for a in audit or [] if isinstance(a.get("proofread"), str)]
+
+    spawns, t_turns, t_in, impl_in = [], [], [], []
+    fix_rounds, rounds, plan_errors = [], [], []
+    for p in entries:
+        tel = p.get("telemetry")
+        if isinstance(tel, dict):
+            sums = phase_layer_sums(tel)
+            impl_in.append(sum(_totals_field(sums[n], "billable_in") for n in _IMPL_LAYER_NAMES))
+            layers = tel.get("layers")
+            if isinstance(layers, dict) and isinstance(layers.get("tester"), dict):
+                tester_layer = sums["tester"]
+                spawns.append(_num(tester_layer.get("count")))
+                t_turns.append(_totals_field(tester_layer, "turns"))
+                t_in.append(_totals_field(tester_layer, "billable_in"))
+        tester = p.get("tester")
+        if isinstance(tester, dict):
+            fix_rounds.append(_num(tester.get("fixRounds")))
+            rounds.append(_num(tester.get("rounds")))
+            if isinstance(tester.get("planErrors"), list):
+                plan_errors.append(len(tester["planErrors"]))
+
+    tester_in = _sum_or_none(t_in)
+    all_in = _sum_or_none(impl_in)
+    share = round(tester_in / all_in, 2) if tester_in is not None and all_in else None
+    rounds = [r for r in rounds if r is not None]
+    return {
+        "batch": name,
+        "planning": {"turns": plan_turns, "billable_in": plan_in},
+        "proofread": {"turns": pr_turns, "billable_in": pr_in, "status": statuses[-1] if statuses else None},
+        "audit": {
+            "runs": len(audit) if audit is not None else None,
+            "findings": _sum_or_none(_num(a.get("findings")) for a in audit) if audit else None,
+            "applied": _sum_or_none(_num(a.get("applied")) for a in audit) if audit else None,
+        },
+        "critique": {
+            "corrections": _num(planning.get("critique_corrections")) if planning else None,
+            "dryRunHits": _num(planning.get("dry_run_hits")) if planning else None,
+        },
+        "tester": {
+            "spawns": _sum_or_none(spawns), "turns": _sum_or_none(t_turns), "billable_in": tester_in,
+            "share": share, "fixRounds": _sum_or_none(fix_rounds),
+            "phasesWithFix": sum(1 for r in rounds if r > 0) if rounds else None,
+            "planErrors": _sum_or_none(plan_errors),
+            "phases": len({str(p.get("phase")) for p in entries}),
+        },
+    }
+
+
+def gates(repo_root, last):
+    """`{"batches": [...], "last": last}`: the gates figures of the last `last` finished batches
+    of `impl/done/`, sorted by name; a batch whose report.json is unreadable is left out."""
+    batches = []
+    for batch_dir in queue.list_batch_dirs(pathlib.Path(paths.impl_done_dir(repo_root))):
+        try:
+            data = json.loads((batch_dir / "report.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            batches.append(_gates_batch(batch_dir.name, data))
+    return {"batches": batches[-last:] if last > 0 else [], "last": last}
+
+
+def _cell(value):
+    return "-" if value is None else str(value)
+
+
+def _gates_row(b):
+    audit, tester, critique = b["audit"], b["tester"], b["critique"]
+    return [
+        b["batch"], _cell(b["planning"]["billable_in"]), _cell(b["proofread"]["billable_in"]),
+        "/".join(_cell(audit[k]) for k in ("runs", "findings", "applied")),
+        _cell(critique["corrections"]), _cell(tester["spawns"]), _cell(tester["billable_in"]),
+        _cell(tester["share"]), _cell(tester["fixRounds"]),
+    ]
+
+
+def cmd_gates(args):
+    """Print what each check costs and finds for the last finished batches, as JSON (`--json`) or
+    one aligned table; a missing figure is `null` / `-`, never `0`."""
+    if not os.path.isdir(args.repo_root):
+        errors.die(f"not a directory: {args.repo_root}")
+    result = gates(args.repo_root, args.last)
+    if args.json:
+        print(render.dump_json(result))
+        return
+    headers = ["batch", "plan_in", "proofread_in", "audit_runs/found/applied", "critique",
+               "tester_spawns", "tester_in", "tester_share", "fix_rounds"]
+    lines = text.table([_gates_row(b) for b in result["batches"]], headers=headers,
+                       aligns=["l"] + ["r"] * 8)
+    print("\n".join(lines) if lines else "no finished batches")
 
 
 # ---- argument parsing ------------------------------------------------------------------------
@@ -582,6 +622,16 @@ def build_parser():
     p.add_argument("dir")
     p.set_defaults(func=cmd_summary)
 
+    p = sub.add_parser("check-times")
+    p.add_argument("repo")
+    p.set_defaults(func=cmd_check_times)
+
+    p = sub.add_parser("gates")
+    p.add_argument("repo_root")
+    p.add_argument("--last", type=int, default=8)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_gates)
+
     return parser
 
 
@@ -595,7 +645,9 @@ def main(argv):
             f"set-commit <batch-dir> <phase-slug> <sha> | "
             f"skills <batch-dir> | "
             f"last-failure <batch-dir> <phase-slug> | "
-            f"summary <batch-dir>"
+            f"summary <batch-dir> | "
+            f"check-times <repo-root> | "
+            f"gates <repo-root> [--last N] [--json]"
         )
     func(args)
 

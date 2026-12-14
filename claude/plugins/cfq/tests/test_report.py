@@ -535,6 +535,145 @@ class TestReport(CfqTestCase):
         self.assertEqual(out["models"], ["haiku", "sonnet"])
         self.assertEqual(out["efforts"], ["low", "medium"])
 
+    def _write_timed_report(self, directory, phases):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "report.json").write_text(json.dumps({"phases": phases}))
+
+    def _timed_phase(self, slug, finished, seconds):
+        return {"phase": slug, "status": "green", "finished": finished, "checkSeconds": seconds,
+                "checkTimings": [{"command": "pytest", "by": "main", "seconds": seconds, "runs": 1}]}
+
+    def test_check_times_reads_open_and_done_batches(self):
+        repo = self.make_repo("check-times")
+        impl = repo / ".claude" / "cfq" / "impl"
+        self._write_timed_report(impl / "001-2026-12-01-a", [
+            self._timed_phase("02-b", "2026-12-05T10:00:00Z", 40.0),
+            self._timed_phase("01-a", "2026-12-04T10:00:00Z", 20.0),
+        ])
+        self._write_timed_report(impl / "done" / "002-2026-12-03-b", [
+            self._timed_phase("01-c", "2026-12-03T10:00:00Z", 60.0),
+            {"phase": "02-d", "status": "green", "finished": "2026-12-06T10:00:00Z"},
+        ])
+        out = json.loads(self.run_cfq("report", "check-times", str(repo), check=True).stdout)
+        self.assertEqual(out["status"], "OK")
+        self.assertEqual(out["phases"], 3)
+        self.assertEqual(out["commands"][0]["command"], "pytest")
+        self.assertEqual(out["commands"][0]["phases"], 3)
+        # file order (open batch, then done batch) would end on 60.0; finish order ends on 40.0
+        self.assertEqual(out["commands"][0]["last"], 40.0)
+        self.assertEqual(out["commands"][0]["total"], 120.0)
+        self.assertEqual(out["phaseTotals"], {"phases": 3, "median": 40.0, "last": 40.0, "total": 120.0})
+
+    def test_check_times_without_data_is_empty(self):
+        repo = self.make_repo("check-times-empty")
+        out = json.loads(self.run_cfq("report", "check-times", str(repo), check=True).stdout)
+        self.assertEqual(out, {"status": "OK", "phases": 0, "phaseTotals": None,
+                               "commands": [], "outliers": []})
+
+    def test_check_times_rejects_a_missing_directory(self):
+        proc = self.run_cfq("report", "check-times", str(self._repos_dir / "nope"))
+        self.assertNotEqual(proc.returncode, 0)
+
+    # ---- gates report -----------------------------------------------------------------------
+
+    @staticmethod
+    def _gl(turns=0, billable_in=0, count=None):
+        layer = {"turns": turns, "output": 0, "billable_in": billable_in}
+        if count is not None:
+            layer["count"] = count
+        return layer
+
+    def _write_done_batch(self, repo, name, data):
+        d = repo / ".claude" / "cfq" / "impl" / "done" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "report.json").write_text(data if isinstance(data, str) else json.dumps(data))
+
+    def _full_gates_batch(self):
+        gl = self._gl
+        planning_layers = {
+            "main": gl(10, 1000), "main_explore": gl(2, 200), "worker": {}, "worker_explore": {},
+            "tester": {}, "proofread": gl(3, 300),
+        }
+
+        def phase(slug, tester_layer, tester):
+            layers = {"main": gl(5, 400), "main_explore": {}, "worker": gl(20, 3000),
+                      "worker_explore": {}, "tester": tester_layer, "proofread": {}}
+            return {"phase": slug, "status": "green", "telemetry": {"layers": layers}, "tester": tester}
+
+        return {
+            "planning": {"layers": planning_layers, "critique_corrections": 2, "dry_run_hits": 1},
+            "audit": [{"findings": 3, "applied": 2, "proofread": "ok"},
+                      {"findings": 1, "applied": 0, "proofread": "skipped"}],
+            "phases": [
+                phase("01-a", gl(4, 600, count=1), {"rounds": 1, "fixRounds": 1, "planErrors": [{"item": "x"}]}),
+                phase("02-b", gl(6, 1000, count=2), {"rounds": 0, "fixRounds": 2, "planErrors": []}),
+            ],
+        }
+
+    def _old_gates_batch(self):
+        gl = self._gl
+        layers = {"main": gl(5, 400), "main_explore": {}, "worker": gl(20, 3000),
+                  "worker_explore": {}, "tester": {}}
+        return {
+            "planning": {"layers": {"main": gl(10, 1000)}},
+            "audit": [{"findings": 2}],
+            "phases": [{"phase": "01-a", "status": "green", "telemetry": {"layers": layers}},
+                       {"phase": "02-b", "status": "green"}],
+        }
+
+    def _gates(self, repo, *extra):
+        return json.loads(self.run_cfq("report", "gates", str(repo), "--json", *extra, check=True).stdout)
+
+    def test_gates_json_reads_a_batch_with_all_fields(self):
+        repo = self.make_repo("gates-full")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._full_gates_batch())
+        out = self._gates(repo)
+        self.assertEqual(out["last"], 8)
+        self.assertEqual(out["batches"], [{
+            "batch": "001-2026-12-01-a",
+            "planning": {"turns": 15, "billable_in": 1500},
+            "proofread": {"turns": 3, "billable_in": 300, "status": "skipped"},
+            "audit": {"runs": 2, "findings": 4, "applied": 2},
+            "critique": {"corrections": 2, "dryRunHits": 1},
+            "tester": {"spawns": 3, "turns": 10, "billable_in": 1600, "share": 0.19,
+                       "fixRounds": 3, "phasesWithFix": 1, "planErrors": 1, "phases": 2},
+        }])
+
+    def test_gates_shows_null_for_an_older_batch(self):
+        repo = self.make_repo("gates-old")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._old_gates_batch())
+        batch = self._gates(repo)["batches"][0]
+        self.assertEqual(batch["proofread"], {"turns": None, "billable_in": None, "status": None})
+        self.assertEqual(batch["audit"], {"runs": 1, "findings": 2, "applied": None})
+        self.assertEqual(batch["critique"], {"corrections": None, "dryRunHits": None})
+        self.assertEqual(batch["tester"]["fixRounds"], None)
+        self.assertEqual(batch["tester"]["planErrors"], None)
+        self.assertEqual(batch["tester"]["phasesWithFix"], None)
+        self.assertEqual(batch["tester"]["phases"], 2)
+
+    def test_gates_last_takes_the_newest_batches_by_name(self):
+        repo = self.make_repo("gates-last")
+        for name in ("003-2026-12-03-c", "001-2026-12-01-a", "002-2026-12-02-b"):
+            self._write_done_batch(repo, name, self._old_gates_batch())
+        out = self._gates(repo, "--last", "2")
+        self.assertEqual(out["last"], 2)
+        self.assertEqual([b["batch"] for b in out["batches"]], ["002-2026-12-02-b", "003-2026-12-03-c"])
+
+    def test_gates_skips_an_unreadable_report(self):
+        repo = self.make_repo("gates-bad")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._old_gates_batch())
+        self._write_done_batch(repo, "002-2026-12-02-b", "not json")
+        self.assertEqual([b["batch"] for b in self._gates(repo)["batches"]], ["001-2026-12-01-a"])
+
+    def test_gates_text_prints_a_dash_for_missing_figures(self):
+        repo = self.make_repo("gates-text")
+        self._write_done_batch(repo, "001-2026-12-01-a", self._old_gates_batch())
+        out = self.run_cfq("report", "gates", str(repo), check=True).stdout
+        self.assertIn("tester_share", out)
+        self.assertIn("001-2026-12-01-a", out)
+        self.assertIn("-", out.splitlines()[-1])
+        self.assertNotIn("None", out)
+
 # ---- phase 01: derivation helpers cfq_report.py's summary and the portal funnel through --
 # pure functions over a phase dict, no batch directory, no subprocess.
 
@@ -631,7 +770,7 @@ class TestDerivations(unittest.TestCase):
         # a phase that went red and was retried green is MIXED, not RED
         self.assertEqual(cfq_report.outcome([red, green]), "MIXED")
 
-    # -- parse_ts / fmt_duration -----------------------------------------------------------
+    # -- parse_ts -----------------------------------------------------------
 
     def test_parse_ts_z_with_fractional_seconds(self):
         self.assertEqual(
@@ -650,163 +789,12 @@ class TestDerivations(unittest.TestCase):
     def test_parse_ts_malformed_returns_none_not_an_exception(self):
         self.assertIsNone(cfq_report.parse_ts("not-a-date"))
 
-    def test_fmt_duration_minutes_and_hours(self):
-        self.assertEqual(cfq_report.fmt_duration(46), "0:46")
-        self.assertEqual(cfq_report.fmt_duration(73), "1:13")
-        self.assertEqual(cfq_report.fmt_duration(3723), "1:02:03")
 
-    def test_fmt_duration_zero_and_none_are_dash(self):
-        self.assertEqual(cfq_report.fmt_duration(0), "–")
-        self.assertEqual(cfq_report.fmt_duration(None), "–")
-
-
-_ZERO_LAYER = {"turns": 0, "output": 0, "billable_in": 0, "cache_read": 0, "models": []}
-
-
-def _layer(turns, output, billable_in=0, cache_read=0, models=("model-a",)):
-    return {"turns": turns, "output": output, "billable_in": billable_in,
-            "cache_read": cache_read, "models": list(models)}
-
-
-class PhaseCostEntryTest(CfqTestCase):
-    """`cfq_report.phase_cost_entry()` -- the `Cost` status line `phase commit` and `worker
-    verdict` print when a phase closes."""
-
-    def _dir(self, name="cost-batch"):
+class TimestampTest(CfqTestCase):
+    def _dir(self, name):
         d = self._repos_dir / name
         d.mkdir(parents=True, exist_ok=True)
         return d
-
-    def _entry(self, layers=None, finished="2026-01-01T10:09:12+00:00", diffstat=True,
-               slug="02-x", **tel_extra):
-        tel = {"schema": 3, "kind": "phase", "from": "2026-01-01T10:00:00.000Z", "wallclock_s": 35}
-        tel["layers"] = layers if layers is not None else {
-            "main": _layer(10, 6692, 14561, 985297),
-            "main_explore": dict(_ZERO_LAYER),
-            "worker": _layer(60, 5615, 158631, 3636035),
-            "worker_explore": dict(_ZERO_LAYER),
-        }
-        tel.update(tel_extra)
-        entry = {"phase": slug, "status": "green", "telemetry": tel}
-        if finished is not None:
-            entry["finished"] = finished
-        if diffstat:
-            entry["diffstat"] = {"files": 5, "insertions": 212, "deletions": 40}
-        return entry
-
-    def _cost(self, *entries, slug="02-x"):
-        d = self._dir()
-        (d / "report.json").write_text(json.dumps({"batch": "x", "phases": list(entries)}))
-        return cfq_report.phase_cost_entry(str(d), slug)
-
-    def test_routine_orchestrator_record(self):
-        entry = self._cost(self._entry())
-        self.assertEqual(entry["label"], "Cost")
-        self.assertEqual(entry["icon"], "done")
-        self.assertEqual(entry["detail"], "70 turns · 12k out · 173k in · 4.6M cached · 9:12")
-        self.assertEqual(entry["sub"], [
-            "session 10 turns · 7k out · worker 60 turns · 6k out",
-            "models model-a",
-            "diff 5 files · +212 -40",
-        ])
-        self.assert_status_lines_shape([entry])
-
-    def test_classic_record_has_no_layer_sub_line(self):
-        layers = {"main": _layer(8, 3000, 1000, 2000), "main_explore": dict(_ZERO_LAYER),
-                  "worker": dict(_ZERO_LAYER), "worker_explore": dict(_ZERO_LAYER)}
-        entry = self._cost(self._entry(layers=layers))
-        self.assertEqual(entry["sub"], ["models model-a", "diff 5 files · +212 -40"])
-
-    def test_explore_layers_are_ordered(self):
-        layers = {"main": _layer(10, 1000), "main_explore": _layer(4, 2000),
-                  "worker": _layer(60, 3000), "worker_explore": _layer(3, 4000)}
-        entry = self._cost(self._entry(layers=layers))
-        self.assertEqual(
-            entry["sub"][0],
-            "session 10 turns · 1k out · explore 4 turns · 2k out · "
-            "worker 60 turns · 3k out · worker explore 3 turns · 4k out",
-        )
-
-    def test_models_are_sorted_union(self):
-        layers = {"main": _layer(2, 10, models=("model-b", "model-a")),
-                  "main_explore": dict(_ZERO_LAYER),
-                  "worker": _layer(3, 10, models=("model-b",)), "worker_explore": dict(_ZERO_LAYER)}
-        entry = self._cost(self._entry(layers=layers))
-        self.assertIn("models model-a · model-b", entry["sub"])
-
-    def test_value_below_1000_is_plain(self):
-        layers = {"main": _layer(2, 412, 5, 7), "main_explore": dict(_ZERO_LAYER),
-                  "worker": dict(_ZERO_LAYER), "worker_explore": dict(_ZERO_LAYER)}
-        entry = self._cost(self._entry(layers=layers))
-        self.assertIn("412 out · 5 in · 7 cached", entry["detail"])
-        self.assertNotIn("0k", entry["detail"])
-
-    def test_diffstat_singular_and_missing(self):
-        e = self._entry()
-        e["diffstat"] = {"files": 1, "insertions": 3, "deletions": 0}
-        self.assertIn("diff 1 file · +3 -0", self._cost(e)["sub"])
-        entry = self._cost(self._entry(diffstat=False))
-        self.assertFalse([s for s in entry["sub"] if s.startswith("diff")])
-
-    def test_duration_falls_back_and_is_left_out(self):
-        entry = self._cost(self._entry(finished=None))
-        self.assertTrue(entry["detail"].endswith("cached · 0:35"), entry["detail"])
-        entry = self._cost(self._entry(finished=None, wallclock_s=0))
-        self.assertTrue(entry["detail"].endswith("cached"), entry["detail"])
-        self.assertFalse(entry["detail"].endswith(" · "))
-
-    def test_record_without_layers_uses_totals_and_by_model(self):
-        tel = {"schema": 1, "kind": "phase", "from": "2026-01-01T10:00:00.000Z",
-               "totals": {"turns": 5, "output": 2000, "billable_in": 3000, "cache_read": 4000},
-               "subagent_worker": {"turns": 7, "output": 1000, "billable_in": 1000, "cache_read": 1000},
-               "by_model": {"model-b": {}, "model-a": {}}}
-        entry = self._cost({"phase": "02-x", "status": "green", "telemetry": tel,
-                            "finished": "2026-01-01T10:01:00+00:00"})
-        self.assertEqual(entry["detail"], "12 turns · 3k out · 4k in · 5k cached · 1:00")
-        self.assertEqual(entry["sub"][0], "session 5 turns · 2k out · worker 7 turns · 1k out")
-        self.assertIn("models model-a · model-b", entry["sub"])
-
-    def test_last_entry_for_the_slug_wins(self):
-        first = self._entry()
-        first["status"] = "red"
-        second = self._entry(layers={"main": _layer(3, 100), "main_explore": dict(_ZERO_LAYER),
-                                     "worker": dict(_ZERO_LAYER), "worker_explore": dict(_ZERO_LAYER)})
-        self.assertTrue(self._cost(first, second)["detail"].startswith("3 turns"))
-
-    def test_returns_none_without_usable_telemetry(self):
-        d = self._dir("none-batch")
-        self.assertIsNone(cfq_report.phase_cost_entry(str(d), "02-x"))
-        (d / "report.json").write_text("{not json")
-        self.assertIsNone(cfq_report.phase_cost_entry(str(d), "02-x"))
-        self.assertIsNone(self._cost({"phase": "02-x", "status": "green"}))
-        self.assertIsNone(self._cost(self._entry(), slug="09-other"))
-        zero = {n: dict(_ZERO_LAYER) for n in cfq_report.LAYER_NAMES}
-        self.assertIsNone(self._cost(self._entry(layers=zero)))
-        self.assertIsNone(self._cost("not a dict"))
-
-    def test_cost_line_falls_back_to_unavailable(self):
-        expected = "unavailable · no usable telemetry for this phase"
-
-        def check(entry):
-            self.assertEqual(entry["label"], "Cost")
-            self.assertEqual(entry["icon"], "warn")
-            self.assertEqual(entry["detail"], expected)
-
-        d = self._dir("line-batch")
-        check(cfq_report.phase_cost_line(str(d), "02-x"))
-        (d / "report.json").write_text("{not json")
-        check(cfq_report.phase_cost_line(str(d), "02-x"))
-        d = self._dir()
-        (d / "report.json").write_text(json.dumps({"batch": "x", "phases": [{"phase": "02-x", "status": "green"}]}))
-        check(cfq_report.phase_cost_line(str(d), "02-x"))
-        (d / "report.json").write_text(json.dumps({"batch": "x", "phases": [self._entry()]}))
-        check(cfq_report.phase_cost_line(str(d), "09-other"))
-        zero = {n: dict(_ZERO_LAYER) for n in cfq_report.LAYER_NAMES}
-        (d / "report.json").write_text(json.dumps({"batch": "x", "phases": [self._entry(layers=zero)]}))
-        check(cfq_report.phase_cost_line(str(d), "02-x"))
-        # the routine record passes through unchanged
-        (d / "report.json").write_text(json.dumps({"batch": "x", "phases": [self._entry()]}))
-        self.assertEqual(cfq_report.phase_cost_line(str(d), "02-x"), cfq_report.phase_cost_entry(str(d), "02-x"))
 
     def test_append_phase_stamps_finished(self):
         d = self._dir("stamp-batch")

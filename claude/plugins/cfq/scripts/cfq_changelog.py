@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # Usage: cfq_changelog.py init            <repo-root> <branch> <base> <batch>
 #        cfq_changelog.py finish          <repo-root> <branch> <batch-dir>
-#        cfq_changelog.py reserve         <repo-root> <batchNumber> <batch>
 #        cfq_changelog.py rename-batch    <repo-root> <old-batch> <new-batch>
 #        cfq_changelog.py branch-for      <repo-root> <batch>
 #        cfq_changelog.py commit-message  <repo-root> <batch> <phase> <status> <message-file>
@@ -279,6 +278,7 @@ def cmd_init(args):
     started = date.today().isoformat()
     reserved_start = None
     if os.path.isfile(target):
+        # a parked block can only come from an older cfq version and is replaced here
         reserved_start = find_block_start(target, "  batch:", batch, want_status="parked")
 
     new_block = render_block(number_str, batch, branch, base, started, "in-progress", "", "")
@@ -331,23 +331,6 @@ def cmd_finish(args):
                 started = ""
         new_block = render_block(number_str, batch, branch, "", started, "done", finished, phases)
         prepend_block(target, new_block)
-
-
-def cmd_reserve(args):
-    repo, number, batch = args.repo, args.number, args.batch
-    if not re.fullmatch(r"[0-9]+", number or ""):
-        errors.die(f"{PROG}: reserve: batchNumber must be a positive integer, got '{number}'")
-    target = changelog_file(repo)
-    if target is None:
-        errors.die(f"{PROG}: reserve: changelogFile is disabled, cannot reserve a numbered batch")
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    normalize_if_exists(target)
-    if os.path.isfile(target):
-        existing_lines = set(pathlib.Path(target).read_text().split("\n"))
-        if f"- batchNumber: {number}" in existing_lines or f"  batch: {batch}" in existing_lines:
-            errors.die(f"{PROG}: reserve: duplicate batchNumber/batch identity: {number}/{batch}")
-    block = "\n".join([f"- batchNumber: {number}", f"  batch: {batch}", "  status: parked"])
-    prepend_block(target, block)
 
 
 def cmd_rename_batch(args):
@@ -528,12 +511,6 @@ def build_parser():
     p.add_argument("batch_dir")
     p.set_defaults(func=cmd_finish)
 
-    p = sub.add_parser("reserve")
-    p.add_argument("repo")
-    p.add_argument("number")
-    p.add_argument("batch")
-    p.set_defaults(func=cmd_reserve)
-
     p = sub.add_parser("rename-batch")
     p.add_argument("repo")
     p.add_argument("old")
@@ -581,7 +558,6 @@ def main(argv):
         errors.die(
             f"usage: {PROG} init <repo-root> <branch> <base> <batch> | "
             f"finish <repo-root> <branch> <batch-dir> | "
-            f"reserve <repo-root> <batchNumber> <batch> | "
             f"rename-batch <repo-root> <old-batch> <new-batch> | "
             f"branch-for <repo-root> <batch> | "
             f"commit-message <repo-root> <batch> <phase> <status> <message-file> | "

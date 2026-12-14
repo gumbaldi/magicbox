@@ -11,6 +11,7 @@ import os
 import pathlib
 import shlex
 import shutil
+from datetime import date
 import time
 import unittest
 
@@ -96,6 +97,44 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         self.assertEqual(out["status"], "OK", msg=f"fresh repo status = {out}")
         self.assertFalse(out["repo"]["known"], msg=f"fresh repo should be known=false: {out}")
         self.assertEqual(out["queue"]["openBatches"], [], msg=f"fresh repo openBatches should be []: {out}")
+
+    def _todo_repo(self, name, entries):
+        repo = self._git_repo(name)
+        todo = repo / ".claude" / "cfq" / "todo"
+        todo.mkdir(parents=True)
+        for fname, body in entries.items():
+            (todo / fname).write_text(body)
+        return repo
+
+    def _todo_entry(self, out):
+        labels = [e["label"] for e in out["statusLines"]]
+        return labels, next((e for e in out["statusLines"] if e["label"] == "Todo"), None)
+
+    def test_todo_line_absent_without_waiting_entries(self):
+        repo = self._todo_repo("todo-none", {})
+        out = self.json_out(self._run_pf(str(repo)))
+        labels, entry = self._todo_entry(out)
+        self.assertIsNone(entry, msg=f"no entries must give no Todo line: {labels}")
+
+    def test_todo_line_counts_waiting_and_oldest(self):
+        repo = self._todo_repo("todo-count", {
+            "2026-01-01-a.md": "# A\n\ncheck: true\n",
+            "2026-02-01-b.md": "# B\n\ndue: 2099-01-01\n",
+        })
+        out = self.json_out(self._run_pf(str(repo), env={"CFQ_TODO_STALE_DAYS": "100000"}))
+        labels, entry = self._todo_entry(out)
+        age = (date.today() - date(2026, 1, 1)).days
+        self.assertEqual(labels.index("Todo"), labels.index("Inbox") + 1, msg=f"labels = {labels}")
+        self.assertEqual(entry["icon"], "done", msg=f"Todo entry = {entry}")
+        self.assertEqual(entry["detail"], f"1 waiting · oldest {age} days", msg=f"Todo entry = {entry}")
+        self.assertEqual(entry["sub"], ["1 snoozed until 2099-01-01"], msg=f"Todo entry = {entry}")
+
+    def test_todo_line_warns_when_stale(self):
+        repo = self._todo_repo("todo-stale", {"2026-01-01-a.md": "# A\n\ncheck: true\n"})
+        out = self.json_out(self._run_pf(str(repo)))
+        _, entry = self._todo_entry(out)
+        self.assertEqual(entry["icon"], "warn", msg=f"Todo entry = {entry}")
+        self.assertTrue(entry["detail"].endswith("· 1 older than 30 days"), msg=f"Todo entry = {entry}")
 
     def test_non_git_path(self):
         out = self.json_out(self._run_pf(str(self._repos_dir / "does-not-exist")))
@@ -190,7 +229,7 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         for k in [
             "planModels", "allowAnyModel", "planExploreModel", "planExploreModelComplex",
             "planBlockedPlugins", "grillMode", "useMattpocockGrilling", "usePonytailAudit",
-            "codeLanguage", "docLanguages", "docLevel",
+            "codeLanguage", "docLanguages", "docLevel", "conversationLevel",
             "workerModels", "exploreEffort", "exploreEffortComplex", "planProofRead",
             "dialogLines",
         ]:
@@ -225,6 +264,18 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         )
         out = self.json_out(self._run_pf(str(reg)))
         self.assertEqual(out["planningPolicy"]["implModels"], ["sonnet", "haiku"], msg=f"{out}")
+
+    def test_language_carries_the_conversation_level(self):
+        reg = self._repos_dir / "convlevel-reg"
+        (reg / ".claude" / "cfq").mkdir(parents=True)
+        self.run_clean("git", "init", "-q", cwd=reg)
+        out = self.json_out(self._run_pf(str(reg)))
+        self.assertEqual(out["language"]["conversationLevel"], "admin", msg=f"{out}")
+
+        self.run_cfq("settings", "set", "--repo", str(reg), "conversationLevel", "eli5",
+                     home=self.home, check=True)
+        out = self.json_out(self._run_pf(str(reg)))
+        self.assertEqual(out["language"]["conversationLevel"], "eli5", msg=f"{out}")
 
     def test_planning_policy_carries_worker_and_effort_defaults(self):
         reg = self._repos_dir / "workermodels-reg"

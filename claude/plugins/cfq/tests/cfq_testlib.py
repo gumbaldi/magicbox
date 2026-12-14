@@ -72,6 +72,18 @@ def write_status_for_phase_dirs(root):
         write_status(batch)
 
 
+def write_changelog_block(repo, number, batch, status="parked", changelog_file=".claude/cfq/changelog.yml"):
+    """Prepends one three-line block (`batchNumber`, `batch`, `status`) and a blank line to
+    `<repo>/<changelog_file>` (default `.claude/cfq/changelog.yml`), creating the file and its
+    directory when missing. Test
+    setup for a changelog that already holds a block, without going through a cfq verb."""
+    target = pathlib.Path(repo) / changelog_file
+    target.parent.mkdir(parents=True, exist_ok=True)
+    old = target.read_text() if target.exists() else ""
+    block = f"- batchNumber: {number}\n  batch: {batch}\n  status: {status}\n\n"
+    target.write_text(block + old)
+
+
 class PhaseDirsStatus:
     """Mixin (before CfqTestCase): gives every phase-file directory under the test repos dir its
     status.json before each run_cfq()/run_clean() call; an existing entry is never changed."""

@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-# Usage: cfq_brief.py <batch-dir> [--phase <NN> [--classic-fallback]|--with-done|--overview]
+# Usage: cfq_brief.py <batch-dir> [--phase <NN> [--classic-fallback]|--with-done|--overview [--list]
+#        |--banner [--continue] [--failed <NN>]]
 """Prints the flat batch listing the dashboard's next-batch expansion shows (default mode), or (with
---phase <NN>) a single-phase announcement block (title, goal, files, the first 10 numbered
-`## Changes` steps at two lines each, check command), or (with --with-done) the same flat listing
-with done phases listed first, ticked, and skipped ones after them, or (with --overview) the aligned-monospace batch-overview
-block (header, phase count/done/error/skipped line, the untruncated labelled `.batch-context.md` block, the
-phase table interleaved with each phase's own `## Context` excerpt and a `-> <file>` pointer, and
-closing `Plans` and (report portal on) `Portal` lines) shown at `ifq`'s start gate. Batch mode (default and --with-done) prints an optional
-`goal:` line right after the header, read from `.batch-context.md`'s `## Goal`; --phase mode never
-does, since it is the per-phase announcement. Read-only except for its own exit code: --phase
-refuses (MODE_MISMATCH, exit 2) when the owning repo has orchestratorMode on, unless
---classic-fallback is passed -- the deterministic half of the classic/orchestrator mode gate, see
+--phase <NN>) the two-line phase announcement (position and title, then size), or (with
+--with-done) the same flat listing with done phases listed first, ticked, and skipped ones after
+them, or (with --overview) the batch header `ifq` prints when it starts or resumes a batch (batch
+number and slug, goal in at most 3 lines, phase counts and, with the report portal on, its link);
+--list appends the phase table shown at the start gate, with the worker model per phase while
+orchestratorMode is on. With --banner it prints the closing banner of a phase or batch (batch
+complete, phase done, paused or failed, plus the next command and the report link; --continue keeps
+the headline alone, --failed names a phase that did not close). Batch mode (default and --with-done) prints an optional `goal:` line right
+after the header, read from `.batch-context.md`'s `## Goal`; --phase mode never does, since it is
+the per-phase announcement. Read-only except for its own exit code: --phase refuses
+(MODE_MISMATCH, exit 2) when the owning repo has orchestratorMode on, unless --classic-fallback is
+passed -- the deterministic half of the classic/orchestrator mode gate, see
 references/orchestrator.md section 6.
 
 Ported from cfq-brief.sh -- a port, not a redesign: the CLI contract (argument order, text
@@ -19,6 +22,7 @@ every blank line and indent is part of the contract.
 """
 
 import argparse
+import json
 import pathlib
 import re
 import sys
@@ -32,6 +36,7 @@ from cfq_lib import proc as cfq_proc  # noqa: E402
 from cfq_lib import queue as cfq_queue  # noqa: E402
 from cfq_lib import sections  # noqa: E402
 from cfq_lib import text as cfq_text  # noqa: E402
+from cfq_lib.models import resolve_model  # noqa: E402
 
 PROG = "cfq_brief.py"
 
@@ -147,39 +152,11 @@ def parse_phase_body(text, fallback_title=None):
     }
 
 
-MAX_ANNOUNCED_STEPS = 10
-
-
-def render_phase(num, fields, model_applies=True):
-    head = f"PHASE {num} · {fields['title']} · Size {fields['size'] or 'M'}"
-    if fields.get("model"):
-        head += f" · Model {fields['model']}"
-        if not model_applies:
-            head += " (not applied: classic mode)"
-    lines = [head]
-    summary = fields.get("summary")
-    goal_lines = cfq_text.wrap(summary or fields["context"], width=68, max_lines=6 if summary else 4)
-    for i, line in enumerate(goal_lines):
-        prefix = "  Goal     " if i == 0 else " " * 11
-        lines.append(f"{prefix}{line}")
-    if fields["files"]:
-        lines.append(f"  Files    {', '.join(fields['files'])}")
-    steps = fields["steps"]
-    for i, step in enumerate(steps[:MAX_ANNOUNCED_STEPS], 1):
-        prefix = f"{i}. "
-        wrapped = cfq_text.wrap(step["lead"], width=62, max_lines=2) or [""]
-        for j, w in enumerate(wrapped):
-            if j == 0:
-                head = "  Steps    " if i == 1 else " " * 11
-                lines.append(f"{head}{prefix}{w}")
-            else:
-                lines.append(" " * 14 + w)
-    extra = len(steps) - MAX_ANNOUNCED_STEPS
-    if extra > 0:
-        lines.append(f"           … +{extra} more step{'s' if extra != 1 else ''}")
-    if fields["check"]:
-        lines.append(f"  Check    {fields['check']}")
-    return "\n".join(lines)
+def render_phase(num, fields, total, worker=None):
+    size = f"  Size {fields['size'] or 'M'}"
+    if worker:
+        size += f" · Worker {worker}"
+    return f"PHASE {num}/{total:02d} · {fields['title']}\n{size}"
 
 
 def render_brief(num, fields):
@@ -209,78 +186,90 @@ def _phase_groups(d):
     )
 
 
-def _overview_header(d):
-    """`BATCH <number> · <date> · <slug>` for a numbered batch, `BATCH <slug>` alone for a
-    legacy unnumbered one -- never a literal `None` in either case. The numeric prefix is read
-    straight off the directory name rather than re-formatted from `parse_batch_name`'s `int`, so
-    a leading zero survives without this module reimplementing `cfq_batch_id.py`'s
-    `numbered_width`."""
+def phase_total(d):
+    """The number of phases of the batch: done, skipped and pending."""
+    return sum(len(group) for group in _phase_groups(d))
+
+
+def _batch_id(d):
+    """`(number, slug)` of the batch directory, `number` `None` for a legacy unnumbered one. The
+    numeric prefix is read straight off the directory name rather than re-formatted from
+    `parse_batch_name`'s `int`, so a leading zero survives without this module reimplementing
+    `cfq_batch_id.py`'s `numbered_width`."""
     parsed = cfq_text.parse_batch_name(d.name)
-    if parsed["number"] is None:
-        return f"BATCH {parsed['slug']}"
-    number = d.name.split("-", 1)[0]
-    return f"BATCH {number} · {parsed['date']} · {parsed['slug']}"
+    number = None if parsed["number"] is None else d.name.split("-", 1)[0]
+    return number, parsed["slug"]
 
 
-def _overview_rows(d):
-    """Table rows, each phase's own `## Context` excerpt and file pointer (`<name>`,
-    `done/<name>` or `skipped/<name>`) as parallel lists in the same order, plus the
-    done/skipped/error counts feeding the count line. Done phases sort first, then skipped ones,
-    then pending ones, each group ascending by number. The status column is the phase's own
-    status.json state: `done`, `skipped`, `error` or `open`."""
-    done, skipped, pending = _phase_groups(d)
+def _overview_header(d):
+    """`BATCH <number> · <slug>` for a numbered batch, `BATCH <slug>` alone for a legacy
+    unnumbered one -- never a literal `None` in either case."""
+    number, slug = _batch_id(d)
+    return f"BATCH {slug}" if number is None else f"BATCH {number} · {slug}"
 
+
+def _worker_settings(d):
+    """The owning repo's settings when its phases run on workers (`orchestratorMode` on), else
+    None. Fail-open: an unresolvable repo or unreadable settings only drop the `Worker` column."""
+    repo = _repo_root_from_batch_dir(d)
+    if repo is None:
+        return None
+    result = cfq_proc.cfq_run("settings", "list", "--repo", str(repo))
+    if result.returncode != 0:
+        return None
+    try:
+        settings = json.loads(result.stdout)
+    except ValueError:
+        return None
+    return settings if settings.get("orchestratorMode") is True else None
+
+
+def _phase_table(d, records):
+    """One row per phase in the given order. The status column is the phase's own status.json
+    state: `done`, `skipped`, `error` or `open`; an `error` phase has a failed attempt, so its
+    worker is resolved without the plan's `## Model`."""
+    settings = _worker_settings(d)
+    headers = ["#", "Phase", "Size", "Status"]
+    if settings is not None:
+        headers.insert(3, "Worker")
     rows = []
-    contexts = []
-    pointers = []
-    for r in done + skipped + pending:
+    for r in records:
         f = r["path"]
         fields = parse_phase_body(f.read_text(), fallback_title=f.stem)
-        size = fields["size"] or "M"
-        if fields["model"]:
-            size = f"{size} · {fields['model']}"
-        rows.append([r["num"], fields["title"], size, r["status"]])
-        contexts.append(fields["context"])
-        pointers.append(str(f.relative_to(d)))
+        row = [r["num"], fields["title"], fields["size"] or "M", r["status"]]
+        if settings is not None:
+            model = resolve_model(fields["model"], settings, r["status"] == "error")[0]
+            row.insert(3, model or "-")
+        rows.append(row)
+    return cfq_text.table(rows, headers=headers)
 
+
+def render_overview(d, with_list=False):
+    done, skipped, pending = _phase_groups(d)
+    records = done + skipped + pending
+    lines = [_overview_header(d)]
+
+    goal = cfq_queue.read_goal_full(d)
+    if goal is not None:
+        for i, line in enumerate(cfq_text.wrap(goal, width=68, max_lines=3)):
+            prefix = "  Goal     " if i == 0 else " " * 11
+            lines.append(f"{prefix}{line}")
+
+    counts = f"  Phases   {len(records)} · {len(done)} done · {len(pending)} open"
     error_n = sum(1 for r in pending if r["status"] == "error")
-    return rows, contexts, len(done), len(skipped), error_n, pointers
-
-
-def _count_line(done_n, skipped_n, error_n, total_n):
-    line = f"{total_n} phases planned · {done_n} done"
     if error_n:
-        line += f" · {error_n} error"
-    if skipped_n:
-        line += f" · {skipped_n} skipped"
-    return line
+        counts += f" · {error_n} error"
+    if skipped:
+        counts += f" · {len(skipped)} skipped"
+    lines.append(counts)
 
-
-def render_overview(d):
-    rows, contexts, done_n, skipped_n, error_n, pointers = _overview_rows(d)
-    lines = [_overview_header(d), _count_line(done_n, skipped_n, error_n, len(rows))]
-
-    ctx = render_context_block(d)
-    if ctx:
-        lines.append("")
-        lines.extend(ctx)
-        lines.append("")
-
-    table_lines = cfq_text.table(
-        rows, headers=["#", "Phase", "Size", "Status"], aligns=["l", "l", "l", "l"],
-    )
-    if table_lines:
-        lines.append(table_lines[0])
-        for line, excerpt, pointer in zip(table_lines[1:], contexts, pointers):
-            lines.append(line)
-            lines.extend(cfq_text.wrap(excerpt, width=66, indent="      ", max_lines=2))
-            lines.append(f"      → {pointer}")
-
-    lines.append("")
-    lines.append(f"  Plans    {d.resolve()}")
     portal = _portal_line(d)
     if portal is not None:
         lines.append(portal)
+
+    if with_list and records:
+        lines.append("")
+        lines.extend(_phase_table(d, records))
 
     return "\n".join(lines)
 
@@ -374,59 +363,52 @@ def changes_steps(text):
     return steps
 
 
-def _render_md_blocks(lines, indent, para_gap):
-    """Raw Markdown lines as wrapped blocks: a column-0 `- ` line plus its indented continuation
-    is one bullet (continuation lines at `indent` + 2 spaces), consecutive other non-blank lines
-    one paragraph. Never truncates; width stays within 72 columns."""
-    blocks = []
-    cur = None
-    for line in lines:
-        if not line.strip():
-            cur = None
-            continue
-        if line.startswith("- "):
-            cur = ["bullet", [line[2:].strip()]]
-            blocks.append(cur)
-        elif cur is not None and cur[0] == "bullet" and line[0] in " \t":
-            cur[1].append(line.strip())
-        elif cur is not None and cur[0] == "para":
-            cur[1].append(line.strip())
-        else:
-            cur = ["para", [line.strip()]]
-            blocks.append(cur)
-    out = []
-    for kind, parts in blocks:
-        if para_gap and out:
-            out.append("")
-        text = " ".join(parts)
-        if kind == "bullet":
-            wrapped = cfq_text.wrap(text, width=72 - len(indent) - 2)
-            for i, w in enumerate(wrapped):
-                out.append(f"{indent}- {w}" if i == 0 else f"{indent}  {w}")
-        else:
-            out.extend(cfq_text.wrap(text, width=72 - len(indent), indent=indent))
-    return out
-
-
-REVIEW_SECTIONS = ("Goal", "Decisions", "Invariants", "Cross-Phase Contracts", "Non-Goals")
-
-
-def render_context_block(d):
-    out = []
-    for heading in REVIEW_SECTIONS:
-        lines = cfq_queue.read_section_lines(d, heading)
-        if lines:
-            out.append(f"  {heading}")
-            out.extend(_render_md_blocks(lines, "    ", para_gap=False))
-    return out
-
-
 def _portal_line(d):
-    """`  Portal   <url>` when the batch sits in a queue layout and `htmlReport` is on, else None."""
+    """`  Report   <url>` when the batch sits in a queue layout and `htmlReport` is on, else None."""
     repo = _repo_root_from_batch_dir(d)
     if repo is None or cfq_proc.settings_get(repo, "htmlReport") != "true":
         return None
-    return f"  Portal   {host_paths.portal_batch_url(repo, d.name)}"
+    return f"  Report   {host_paths.portal_batch_url(repo, d.name)}"
+
+
+def render_banner(batch_dir, branch_detail=None, mid_session=False, failed=None):
+    """The closing banner of a phase or batch, from status.json: `FAILED` (`failed` names the phase
+    that did not close, else the pending phase in `error`), `PHASE .. DONE`, `PAUSED` (nothing done
+    yet) or `COMPLETE`. `mid_session` returns the headline alone."""
+    d = pathlib.Path(batch_dir)
+    done, skipped, pending = _phase_groups(d)
+    total = len(done) + len(skipped) + len(pending)
+    number, slug = _batch_id(d)
+    batch = number or slug
+    if failed is None:
+        failed = next((r["num"] for r in pending if r["status"] == "error"), None)
+
+    resume = False
+    if failed is not None:
+        headline = f"❌ PHASE {failed.zfill(2)}/{total:02d} FAILED · batch stopped"
+    elif pending and done:
+        last = max(r["num"] for r in done)
+        headline = f"✅ PHASE {last}/{total:02d} DONE · {len(pending)} open"
+        resume = True
+    elif pending:
+        headline = f"➖ BATCH {batch} PAUSED · {len(pending)} open"
+        resume = True
+    else:
+        headline = f"✅ BATCH {batch} COMPLETE · {len(done)}/{total} green"
+        if skipped:
+            headline += f" · {len(skipped)} skipped"
+    if mid_session:
+        return headline
+
+    lines = [headline]
+    if branch_detail is not None:
+        lines.append(f"  Branch   {branch_detail}")
+    if resume:
+        lines.append("  Next     /clear → /ifq resume")
+    portal = _portal_line(d)
+    if portal is not None:
+        lines.append(portal)
+    return "\n".join(lines)
 
 
 def _check_orchestrator_gate(batch_dir):
@@ -473,11 +455,15 @@ def cmd_brief(args):
             print(f"{PROG}: no phase {args.phase} in {d}", file=sys.stderr)
             sys.exit(1)
         fields = parse_phase_body(f.read_text(), fallback_title=f.stem)
-        print(render_phase(phase_num(f), fields, model_applies=False))
+        print(render_phase(phase_num(f), fields, phase_total(d)))
         return
 
     if args.overview:
-        print(render_overview(d))
+        print(render_overview(d, with_list=args.list))
+        return
+
+    if args.banner:
+        print(render_banner(d, mid_session=args.mid_session, failed=args.failed))
         return
 
     name = d.name
@@ -518,6 +504,10 @@ def build_parser():
     group.add_argument("--phase")
     group.add_argument("--with-done", action="store_true")
     group.add_argument("--overview", action="store_true")
+    group.add_argument("--banner", action="store_true")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--continue", dest="mid_session", action="store_true")
+    parser.add_argument("--failed", metavar="NN")
     parser.add_argument("--classic-fallback", action="store_true")
     parser.set_defaults(func=cmd_brief)
     return parser
@@ -526,6 +516,10 @@ def build_parser():
 def main(argv):
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.list and not args.overview:
+        parser.error("--list requires --overview")
+    if (args.mid_session or args.failed is not None) and not args.banner:
+        parser.error("--continue and --failed require --banner")
     args.func(args)
 
 

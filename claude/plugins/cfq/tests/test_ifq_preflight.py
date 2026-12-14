@@ -247,6 +247,19 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(out["policy"]["dialogLines"], 20, msg=f"policy = {out['policy']}")
 
+    def test_policy_carries_the_conversation_level(self):
+        repo = self._setup_repo("convlevel-policy")
+        batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
+        batch.mkdir(parents=True)
+        (batch / "01-a.md").write_text("# T\n\n## Size\n\nS\n")
+
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["conversationLevel"], "admin", msg=f"policy = {out['policy']}")
+
+        self._cfq_set("--repo", str(repo), "conversationLevel", "eli5")
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["policy"]["conversationLevel"], "eli5", msg=f"policy = {out['policy']}")
+
     def test_use_ponytail_audit_not_in_policy(self):
         repo = self._setup_repo("ponytail-policy")
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
@@ -702,17 +715,13 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assertEqual(out["nextPhase"]["status"], "open", msg=f"nextPhase = {out['nextPhase']}")
         self.assertFalse(out["startGate"]["offerSkip"], msg=f"startGate = {out['startGate']}")
         self.assertEqual(out["batch"]["skipped"], 1, msg=f"batch = {out['batch']}")
-        batch_line = next(e for e in out["statusLines"] if e["label"] == "Batch")
-        self.assertTrue(batch_line["detail"].endswith(" · 1 skipped"), msg=f"line = {batch_line}")
 
-    def test_no_skipped_phase_leaves_batch_line_without_skipped_clause(self):
+    def test_no_skipped_phase_reports_zero_skipped(self):
         repo = self._setup_repo("skip-none")
         self._phase_batch(repo, "2026-01-01-noskip", ["01-a"])
 
         out = self.json_out(self._run_pf(str(repo)))
         self.assertEqual(out["batch"]["skipped"], 0, msg=f"batch = {out['batch']}")
-        batch_line = next(e for e in out["statusLines"] if e["label"] == "Batch")
-        self.assertNotIn("skipped", batch_line["detail"], msg=f"line = {batch_line}")
 
     def test_error_phase_stays_next_and_offers_skip_when_gate_fires(self):
         repo = self._setup_repo("skip-error")
@@ -1088,10 +1097,10 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assert_status_lines_shape(out["statusLines"])
         labels = [e["label"] for e in out["statusLines"]]
         self.assertEqual(
-            labels, ["Model Gate", "Plugin Boundaries", "Batch", "Lint"], msg=f"labels = {labels}"
+            labels, ["Model Gate", "Plugin Boundaries", "Lint"], msg=f"labels = {labels}"
         )
 
-        # empty_result path (NO_BATCH) still carries the first two, generically shaped, no Batch
+        # empty_result path (NO_BATCH) still carries the first two, generically shaped
         empty_repo = self._setup_repo("statuslines-shape-empty")
         out = self.json_out(self._run_pf(str(empty_repo)))
         self.assertEqual(out["status"], "NO_BATCH", msg=f"status = {out}")
@@ -1114,7 +1123,9 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         # -> the applicable list is orchestratorModels, not implModels.
         self.assertEqual(gate["detail"], "checked against orchestratorModels", msg=f"gate = {gate}")
         boundaries = next(e for e in out["statusLines"] if e["label"] == "Plugin Boundaries")
-        self.assertEqual(boundaries["icon"], "done", msg=f"boundaries = {boundaries}")
+        # implBlockedPlugins defaults to the empty list -> nothing is blocked.
+        self.assertEqual(boundaries["icon"], "skip", msg=f"boundaries = {boundaries}")
+        self.assertEqual(boundaries["detail"], "none blocked", msg=f"boundaries = {boundaries}")
 
         out = self.json_out(self._run_pf(str(repo), env={"CFQ_ALLOW_ANY_MODEL": "1"}))
         gate = next(e for e in out["statusLines"] if e["label"] == "Model Gate")
@@ -1193,54 +1204,6 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assertEqual(out["status"], "NO_BATCH")
         self.assertFalse(out["effort"]["ok"], msg=f"out = {out}")
         self.assertEqual(len(self._gate(out)["sub"]), 1)
-
-    def test_batch_line_four_phrasings(self):
-        # single selectable
-        repo = self._setup_repo("batch-line-single")
-        qdir = repo / ".claude" / "cfq" / "impl"
-        (qdir / "2026-01-01-solo").mkdir(parents=True)
-        (qdir / "2026-01-01-solo" / "01-a.md").touch()
-        out = self.json_out(self._run_pf(str(repo)))
-        entry = next(e for e in out["statusLines"] if e["label"] == "Batch")
-        self.assertEqual(
-            entry["detail"], "2026-01-01-solo · only open batch · 1 phases · mode=orchestrator",
-            msg=f"single-selectable Batch detail = {entry}",
-        )
-
-        # multiple selectable -- order-picked default
-        repo2 = self._setup_repo("batch-line-multi")
-        qdir2 = repo2 / ".claude" / "cfq" / "impl"
-        (qdir2 / "2026-01-01-alpha").mkdir(parents=True)
-        (qdir2 / "2026-01-01-alpha" / "01-a.md").touch()
-        (qdir2 / "2026-01-02-beta").mkdir(parents=True)
-        (qdir2 / "2026-01-02-beta" / "01-b.md").touch()
-        out2 = self.json_out(self._run_pf(str(repo2)))
-        entry2 = next(e for e in out2["statusLines"] if e["label"] == "Batch")
-        self.assertEqual(
-            entry2["detail"], "2026-01-01-alpha · next in order · 1 phases · mode=orchestrator",
-            msg=f"multiple-selectable Batch detail = {entry2}",
-        )
-
-        # --select explicit
-        out3 = self.json_out(self._run_pf(str(repo2), "--select", "2026-01-02-beta"))
-        entry3 = next(e for e in out3["statusLines"] if e["label"] == "Batch")
-        self.assertEqual(
-            entry3["detail"], "2026-01-02-beta · selected by argument · 1 phases · mode=orchestrator",
-            msg=f"--select Batch detail = {entry3}",
-        )
-
-        # in-progress resume
-        repo3 = self._setup_repo("batch-line-resume")
-        qdir3 = repo3 / ".claude" / "cfq" / "impl"
-        (qdir3 / "2026-01-01-inprog" / "done").mkdir(parents=True)
-        (qdir3 / "2026-01-01-inprog" / "done" / "00-x.md").touch()
-        (qdir3 / "2026-01-01-inprog" / "01-a.md").touch()
-        out4 = self.json_out(self._run_pf(str(repo3)))
-        entry4 = next(e for e in out4["statusLines"] if e["label"] == "Batch")
-        self.assertEqual(
-            entry4["detail"], "resumed 2026-01-01-inprog · 1/2 phases done · mode=orchestrator",
-            msg=f"resumed Batch detail = {entry4}",
-        )
 
     # ---- startGate / --intent (batch 039 phase 01) ---------------------------------------------
 

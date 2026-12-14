@@ -37,7 +37,7 @@ M
 ## Verification
 
 ```bash
-<command with filtered output>
+<command with filtered output. A check that must match nothing is one git grep -n '<pattern>' -- <paths> ':(exclude)<path>' in its own block.>
 ```
 
 Expected: <the result that counts as passing>.

@@ -108,7 +108,7 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertIn("phaseCommit", body["commands"])
         self.assertIn("phaseRecordRed", body["commands"])
         self.assertIn("announcement", body)
-        self.assertTrue(body["announcement"].startswith("PHASE 02 · "), f"announcement: {body['announcement']!r}")
+        self.assertTrue(body["announcement"].startswith("PHASE 02/01 · "), f"announcement: {body['announcement']!r}")
         self.assertFalse(
             any(l.endswith(" ") for l in body["announcement"].splitlines()),
             f"announcement must carry no trailing whitespace: {body['announcement']!r}",
@@ -125,7 +125,7 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         self.assertEqual(
             out["prompt"], f"Read your briefing at {brief_file} first, then implement that phase."
         )
-        self.assertTrue(out["announcement"].startswith("PHASE 02 · "), out)
+        self.assertTrue(out["announcement"].startswith("PHASE 02/01 · "), out)
         self.assertEqual(
             {"status", "batch", "batchDir", "phase", "briefFile", "prompt", "announcement",
              "model", "effort", "escalation"},
@@ -223,10 +223,18 @@ class WorkerBriefTest(PhaseDirsStatus, CfqTestCase):
         body = self.json_out(self._brief("02"))
         phase_file = self.batch_dir / "02-something.md"
         expected = render_phase(
-            phase_num(phase_file), parse_phase_body(phase_file.read_text(), fallback_title=phase_file.stem)
+            phase_num(phase_file), parse_phase_body(phase_file.read_text(), fallback_title=phase_file.stem),
+            1, worker=body["model"],
         )
         self.assertEqual(body["announcement"], expected)
-        self.assertIn("  Steps    1. First step of the phase.\n           2. Second step of the phase.", body["announcement"])
+        self.assertEqual(body["announcement"], f"PHASE 02/01 · Some phase\n  Size M · Worker {body['model']}")
+
+    def test_announcement_counts_done_skipped_and_pending_phases(self):
+        (self.batch_dir / "01-first.md").write_text(PHASE_NO_SIZE)
+        (self.batch_dir / "03-third.md").write_text(PHASE_NO_SIZE)
+        write_status(self.batch_dir, **{"01_first": "done", "03_third": "skipped"})
+        out = self.json_out(self._brief("02"))
+        self.assertEqual(out["announcement"].splitlines()[0], "PHASE 02/03 · Some phase", out)
 
     def test_note_plan_framework_command_inserts_flag_after_note_plan(self):
         body = self._brief_file()
@@ -376,7 +384,9 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
             with self.subTest(phase_model=phase_model, settings=settings):
                 body = self._resolved(phase_model, dict(settings, workerModels=[]))
                 self.assertEqual(body["model"], phase_model, body)
-                self.assertEqual(body["escalation"], {"next": expected}, body)
+                self.assertEqual(
+                    body["escalation"], {"next": expected, "nextEffort": "xhigh", "used": []}, body,
+                )
 
     def test_default_model_counts_as_escalation_target(self):
         body = self._resolved("haiku", {
@@ -431,6 +441,92 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
                 self.assertEqual((body["effort"], out["effort"]), (effort, effort), body)
                 self.assertEqual(body["exploreEfforts"], {"locate": "medium", "judge": "high"})
 
+    def test_worker_brief_carries_the_conversation_level(self):
+        self._phase("haiku")
+        self._settings()
+        self._brief()
+        body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+        self.assertEqual(body["conversationLevel"], "admin", body)
+
+        self._settings(conversationLevel="developer")
+        self._brief()
+        body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+        self.assertEqual(body["conversationLevel"], "developer", body)
+
+    def _log(self):
+        return json.loads((self.batch_dir / ".escalation-log.json").read_text())
+
+    def test_effort_override_next_raises_one_step(self):
+        rows = [("haiku\nEffort: medium", {}, "high"), ("haiku", {}, "xhigh")]
+        for model_block, settings, effort in rows:
+            with self.subTest(model_block=model_block):
+                self._phase(model_block)
+                self._settings(**settings)
+                out = self.json_out(self._brief("--effort-override", "next"))
+                body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+                self.assertEqual((body["effort"], out["effort"]), (effort, effort), body)
+
+    def test_effort_override_at_the_top_is_refused(self):
+        self._phase("haiku")
+        self._settings(workerEffort="max")
+        proc = self._brief("--effort-override", "next")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stderr)["status"], "EFFORT_OVERRIDE_NOT_ALLOWED")
+        self.assertFalse((self.batch_dir / ".worker-brief.json").exists())
+        self.assertFalse((self.batch_dir / ".escalation-log.json").exists())
+
+    def test_effort_override_with_model_override_starts_from_the_setting(self):
+        self._phase("haiku\nEffort: low")
+        self._settings(workerEffort="medium", implModels=["sonnet", "haiku"])
+        body = self._read(self._brief("--model-override", "sonnet", "--effort-override", "next"))
+        self.assertEqual((body["model"], body["effort"]), ("sonnet", "high"), body)
+
+    def test_escalation_object_lists_next_steps_and_used_kinds(self):
+        self._phase("haiku")
+        self._settings(implModels=["sonnet", "haiku"], workerModels=[])
+        body = self._read(self._brief())
+        self.assertEqual(
+            body["escalation"], {"next": "sonnet", "nextEffort": "xhigh", "used": []}, body,
+        )
+        self._brief("--effort-override", "next")
+        body = self._read(self._brief())
+        self.assertEqual(body["escalation"]["used"], ["effort"], body)
+        self.assertIsNone(body["escalation"]["nextEffort"], body)
+        self.assertEqual(body["escalation"]["next"], "sonnet", body)
+        self._brief("--model-override", "sonnet")
+        body = self._read(self._brief())
+        self.assertEqual(body["escalation"]["used"], ["effort", "model"], body)
+        self.assertIsNone(body["escalation"]["next"], body)
+
+    def test_escalation_log_is_replaced_for_another_phase(self):
+        self._phase("haiku")
+        (self.batch_dir / "03-other.md").write_text(PHASE)
+        self._settings(implModels=["sonnet", "haiku"])
+        self._brief("--effort-override", "next")
+        proc = self.run_cfq("worker", "brief", str(self.batch_dir), "--phase", "03", "--effort-override", "next")
+        self.assertEqual(self.json_out(proc)["status"], "OK")
+        log = self._log()
+        self.assertEqual((log["phase"], len(log["entries"])), ("03-other", 1), log)
+        body = self._read(self._brief())
+        self.assertEqual(body["escalation"]["used"], [], body)
+
+    def test_effort_retry_after_a_model_retry_keeps_the_stronger_model(self):
+        self._phase("haiku")
+        self._settings(implModels=["sonnet", "haiku"], workerEffort="medium")
+        self._brief("--model-override", "sonnet")
+        body = self._read(self._brief("--effort-override", "next"))
+        self.assertEqual((body["model"], body["modelSource"]), ("sonnet", "escalated"), body)
+        self.assertEqual(body["effort"], "high", body)
+
+    def test_escalation_log_entries_record_from_and_to(self):
+        self._phase("haiku")
+        self._settings(implModels=["sonnet", "haiku"])
+        self._brief("--effort-override", "next")
+        self.assertEqual(self._log()["entries"], [{"kind": "effort", "from": "high", "to": "xhigh"}])
+        self._brief("--model-override", "sonnet")
+        self.assertEqual(self._log()["entries"][-1], {"kind": "model", "from": "haiku", "to": "sonnet"})
+
     def test_override_with_handover(self):
         self._phase("haiku")
         self._settings(implModels=["sonnet", "haiku"])
@@ -441,6 +537,7 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
         self.assertEqual(body["status"], "OK", body)
         self.assertEqual((body["model"], body["modelSource"]), ("sonnet", "escalated"), body)
         self.assertEqual(body["handover"], handover)
+        self.assertTrue(body["announcement"].endswith(" · Worker sonnet"), body["announcement"])
 
     def test_override_must_be_allowed(self):
         self._phase("haiku")
@@ -562,7 +659,7 @@ class WorkerVerdictTest(CfqTestCase):
         }]}))
         return str(d)
 
-    def test_green_and_red_carry_the_cost_line(self):
+    def test_green_and_red_carry_no_status_line(self):
         d = self._batch_with_telemetry()
         for report, verdict in (
             ({"phase": "02-x", "status": "green"}, "CONTINUE"),
@@ -571,34 +668,16 @@ class WorkerVerdictTest(CfqTestCase):
         ):
             body = json.loads(self._verdict(report, batch_dir=d).stdout)
             self.assertEqual(body["verdict"], verdict)
-            self.assert_status_lines_shape(body["statusLines"])
-            self.assertEqual([e["label"] for e in body["statusLines"]], ["Cost"])
+            self.assertEqual(body["statusLines"], [])
 
-    def test_green_without_usable_telemetry_carries_unavailable_cost(self):
-        d = self._repos_dir / "zero-batch"
-        d.mkdir(parents=True, exist_ok=True)
-        zero = {"turns": 0, "output": 0, "billable_in": 0, "cache_read": 0, "models": []}
-        (d / "report.json").write_text(json.dumps({"batch": "x", "phases": [{
-            "phase": "02-x", "status": "green",
-            "telemetry": {"schema": 3, "kind": "phase", "layers": {
-                n: dict(zero) for n in ("main", "main_explore", "worker", "worker_explore")}},
-        }]}))
-        body = json.loads(self._verdict({"phase": "02-x", "status": "green"}, batch_dir=str(d)).stdout)
-        self.assert_status_lines_shape(body["statusLines"])
-        self.assertEqual(len(body["statusLines"]), 1)
-        self.assertEqual(body["statusLines"][0]["icon"], "warn")
-        self.assertEqual(body["statusLines"][0]["detail"], "unavailable · no usable telemetry for this phase")
-
-    def test_question_has_no_status_lines_missing_batch_warns(self):
+    def test_question_and_missing_batch_have_no_status_lines(self):
         d = self._batch_with_telemetry()
         body = json.loads(self._verdict({"phase": "02-x", "status": "question", "question": "?"}, batch_dir=d).stdout)
         self.assertEqual(body["statusLines"], [])
         proc = self._verdict({"phase": "02-x", "status": "green"})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         body = json.loads(proc.stdout)
-        self.assertEqual(len(body["statusLines"]), 1)
-        self.assertEqual(body["statusLines"][0]["label"], "Cost")
-        self.assertEqual(body["statusLines"][0]["icon"], "warn")
+        self.assertEqual(body["statusLines"], [])
         self.assertEqual(body["verdict"], "CONTINUE")
 
     # --- outOfScope parking, strictWorkerReport and commit normalization (batch 061 phase 06) ---
@@ -642,7 +721,7 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(len(self._plan_files(repo)), 1)
         body = json.loads(second.stdout)
-        self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual(body["parkedPlanEntries"], [str(f) for f in self._plan_files(repo)])
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(json.loads(first.stdout)["verdict"], "CONTINUE")
 
@@ -665,6 +744,27 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(len(names), 2, names)
         self.assertTrue(any(n.endswith("-stale-lock-helper-2.md") for n in names), names)
 
+    def test_red_report_parks_its_findings(self):
+        repo, batch = self._repo_batch()
+        proc = self._verdict({"phase": "02-x", "status": "red", "errors": ["boom"],
+                              "outOfScope": self._oos("Stale lock helper")}, batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "STOP")
+        files = self._plan_files(repo)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(body["parkedPlanEntries"], [str(files[0])])
+
+    def test_red_report_with_malformed_out_of_scope_still_stops(self):
+        repo, batch = self._repo_batch()
+        proc = self._verdict({"phase": "02-x", "status": "red", "outOfScope": "not a list"},
+                             batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "STOP")
+        self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual(self._plan_files(repo), [])
+
     def test_duplicate_finding_closed_entry_parks_nothing(self):
         repo, batch = self._repo_batch()
         report = {"phase": "02-x", "status": "green", "outOfScope": self._oos("Stale lock helper")}
@@ -677,7 +777,7 @@ class WorkerVerdictTest(CfqTestCase):
         proc = self._verdict(report, batch_dir=batch)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self._plan_files(repo), [])
-        self.assertEqual(json.loads(proc.stdout)["parkedPlanEntries"], [])
+        self.assertEqual(json.loads(proc.stdout)["parkedPlanEntries"], [str(closed)])
 
     def test_strict_off_parks_nothing(self):
         repo, batch = self._repo_batch()
@@ -716,6 +816,47 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(len(set(body["parkedPlanEntries"])), 2)
         self.assertEqual(len(self._plan_files(repo)), 2)
 
+    # --- follow-up for a left-out change ---
+
+    def _omitted(self, batch, deviations):
+        proc = self._verdict({"phase": "02-x", "status": "green", "triggers": ["omitted"],
+                              "deviations": deviations}, batch_dir=batch)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertEqual(body["verdict"], "ASK")
+        return body
+
+    LEFT_OUT_EDIT = "CLAUDE.md edit left out: /r/CLAUDE.md — where: Notes — old: none — new: a line"
+
+    def test_a_left_out_change_is_noted_for_follow_up(self):
+        repo, batch = self._repo_batch()
+        body = self._omitted(batch, ["No retry backoff.", self.LEFT_OUT_EDIT, "No log line."])
+        (entry,) = self._plan_files(repo)
+        self.assertTrue(entry.name.endswith("-follow-ups-001-2026-01-01-x.md"), entry.name)
+        self.assertEqual(body["parkedPlanEntries"], [str(entry)])
+        self.assertIn(
+            "- Phase 02-x left out a planned change. What was recorded: No retry backoff.; "
+            "No log line.", entry.read_text())
+        self.assertNotIn("CLAUDE.md edit", entry.read_text())
+
+    def test_only_left_out_claude_md_edits_write_no_follow_up(self):
+        repo, batch = self._repo_batch()
+        self.assertEqual(self._omitted(batch, [self.LEFT_OUT_EDIT])["parkedPlanEntries"], [])
+        self.assertEqual(self._plan_files(repo), [])
+
+    def test_a_left_out_change_without_a_deviation_says_so(self):
+        repo, batch = self._repo_batch()
+        self._omitted(batch, [])
+        (entry,) = self._plan_files(repo)
+        self.assertIn("What was recorded: no reason was recorded.", entry.read_text())
+
+    def test_a_failed_follow_up_write_only_warns(self):
+        repo, batch = self._repo_batch()
+        (repo / ".claude" / "cfq" / "plan").write_text("not a directory\n")
+        body = self._omitted(batch, ["No retry backoff."])
+        self.assertEqual(body["parkedPlanEntries"], [])
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Inbox"])
+
     # --- planned checks (batch 061 phase 07) ---
 
     def _checks(self, *skipped):
@@ -742,8 +883,8 @@ class WorkerVerdictTest(CfqTestCase):
         self.assertEqual(body["skippedChecks"], [{
             "check": "browser check", "attempted": "npx playwright test", "reason": "Playwright not started",
         }])
-        self.assertEqual([l["label"] for l in body["statusLines"]], ["Cost", "Check Skipped"])
-        line = body["statusLines"][1]
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Check Skipped"])
+        line = body["statusLines"][0]
         self.assertEqual(line["icon"], "warn")
         self.assertEqual(line["detail"], "browser check")
         self.assertEqual(line["sub"], ["attempted: npx playwright test", "reason: Playwright not started"])
@@ -1119,7 +1260,9 @@ class WorkerDeferredCommitTest(CfqTestCase):
 
     def test_f_commit_closes_the_phase_and_removes_the_handover(self):
         self._hand_over(commit=None)
-        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "haiku"}
+        tester = {"rounds": 1, "testerFailures": 0, "verdict": "pass", "workerModel": "haiku",
+                  "planErrors": [{"item": "step 2", "proof": "file exists at HEAD"}],
+                  "escalated": 1}
         (self.batch_dir / ".tester-state.json").write_text(json.dumps(tester))
         proc = self._commit()
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1127,7 +1270,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(body["status"], "OK")
         self.assertEqual(body["sha"], self._head_sha()[:len(body["sha"])])
         self.assertTrue(body["sha"])
-        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit", "Cost"])
+        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit"])
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(body["triggers"], [])
         self.assertEqual(body["report"]["phase"], "01-a")
@@ -1169,7 +1312,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         body = json.loads(proc.stdout)
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(body["triggers"], [])
-        self.assertEqual([l["label"] for l in body["statusLines"]], ["Commit", "Cost", "Check Skipped"])
+        self.assertEqual([l["label"] for l in body["statusLines"]], ["Commit", "Check Skipped"])
 
     # ---- the skipped-check question comes before the commit --------------------------------
 
@@ -1181,28 +1324,26 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
 
-    def test_skipped_check_is_asked_before_the_commit(self):
+    def test_skipped_check_is_listed_but_not_asked_before_the_commit(self):
         self._hand_over(checks=[self.SKIPPED])
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "TEST")
-        self.assertEqual(body["askBeforeCommit"], [
-            {"check": "npx playwright test", "attempted": "npx playwright test",
-             "reason": "Playwright not started"},
-        ])
+        self.assertNotIn("askBeforeCommit", body)
+        self.assertEqual([e["check"] for e in body["skippedChecks"]], ["npx playwright test"])
 
     def test_left_out_dependent_skip_is_not_asked(self):
         skipped = dict(self.SKIPPED, reason="depends on the left-out CLAUDE.md edit: the file is unchanged")
         self._hand_over(checks=[skipped])
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "TEST")
-        self.assertEqual(body["askBeforeCommit"], [])
+        self.assertNotIn("askBeforeCommit", body)
         self.assertEqual([e["check"] for e in body["skippedChecks"]], ["npx playwright test"])
 
     def test_no_skipped_check_asks_nothing_before_the_commit(self):
         self._hand_over(checks=[{"check": "unit", "status": "ran", "result": "ok"}])
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "TEST")
-        self.assertEqual(body["askBeforeCommit"], [])
+        self.assertNotIn("askBeforeCommit", body)
 
     def test_commit_does_not_raise_skipped_check_again(self):
         self._hand_over(checks=[self.SKIPPED])
@@ -1218,7 +1359,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(body["verdict"], "ASK")
         self.assertEqual(body["triggers"], ["omitted"])
 
-    def test_skipped_check_without_tester_still_asks_from_the_verdict(self):
+    def test_skipped_check_without_tester_continues_from_the_verdict(self):
         source = self._repos_dir / "plain.json"
         source.write_text(json.dumps({"phase": "01-a", "status": "green", "checks": [self.SKIPPED]}))
         self.assertEqual(self._worker("report", str(self.batch_dir), str(source)).returncode, 0)
@@ -1226,7 +1367,6 @@ class WorkerDeferredCommitTest(CfqTestCase):
         body = self._verdict_body()
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(body["triggers"], [])
-        self.assertNotIn("askBeforeCommit", body)
 
     def test_failed_phase_commit_stops_and_keeps_the_handover(self):
         self.assertEqual(self._report().returncode, 0)  # nothing staged
@@ -1253,7 +1393,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(body["status"], "OK")
         self.assertIs(body["recovered"], True)
         self.assertEqual(body["sha"], first["sha"])
-        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit", "Cost"])
+        self.assertEqual([line["label"] for line in body["statusLines"]], ["Commit"])
         self.assertEqual(body["verdict"], "CONTINUE")
         self.assertEqual(self._head_sha(), head)
         for name in self.HANDOVER_FILES:
@@ -1300,6 +1440,31 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertIn("exit 0", body["detail"])
         self.assertTrue(self.report_file.exists())
         self.assertTrue(self.commit_file.exists())
+
+    def test_m_a_progress_line_before_the_result_is_no_recovery(self):
+        self._hand_over()
+        env = {**self._base_env(), "HOME": str(self.home)}
+        real = cfq_worker.cfq_run
+
+        def with_progress_line(*a, **k):
+            proc = real(*a, env=env)
+            return subprocess.CompletedProcess(
+                a, proc.returncode,
+                stdout="telemetry: 3 turns, 10 out / 20 in (5 cached)\n" + proc.stdout,
+                stderr=proc.stderr)
+
+        out, err, code = io.StringIO(), io.StringIO(), None
+        with mock.patch.object(cfq_worker, "cfq_run", with_progress_line), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                cfq_worker.cmd_commit(argparse.Namespace(batch_dir=str(self.batch_dir)))
+            except SystemExit as e:
+                code = e.code
+        self.assertIsNone(code, err.getvalue())
+        body = json.loads(out.getvalue())
+        self.assertEqual(body["status"], "OK")
+        self.assertNotIn("recovered", body)
+        self.assertFalse(body["statusLines"][0]["text"].endswith("recovered"), body["statusLines"])
 
 
 if __name__ == "__main__":
