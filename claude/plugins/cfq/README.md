@@ -275,6 +275,8 @@ still on the old layout needs an older plugin version to run the migration first
   `ifq` writes them, `/cfq` works them off for the current repo via `note sweep` (runs the `check:`
   lines and moves the green cards into `todo/done/`), An entry may
   carry a `check: <shell-command>` line — exit 0 means it is done.
+  Waiting entries show in the planning start and, with the age of the oldest one, in the queue
+  overview; `note snooze` pushes one to a later date.
 
 ```mermaid
 flowchart TB

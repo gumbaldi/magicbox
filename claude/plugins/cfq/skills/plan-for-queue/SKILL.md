@@ -53,7 +53,7 @@ already carries.
 `inbox.pendingImport` above `0` → follow **Pending Import** in
 `${CLAUDE_PLUGIN_ROOT}/references/plan-inbox.md` before printing anything.
 
-Print `Inbox` as returned, then `inbox.overview` verbatim right after it — always, with or without
+Print `Inbox` as returned (and `Todo` right after it when `statusLines` has one), then `inbox.overview` verbatim right after it — always, with or without
 arguments, zero entries included (`INBOX  empty`). Arguments were passed with the invocation → don't open the inbox question regardless of
 entry count; plan the arguments; entries the finished plan covers are closed at **Park** (**Closing
 Question**). When those arguments refer to or ask about inbox entries, print `inbox.detail` right

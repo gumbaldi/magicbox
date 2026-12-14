@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Usage: cfq_scan.py [--format=json|next]
 """The single source of numbers for the dashboard. json (default): one JSON object on stdout:
-{ "repos": [ { "path", "plan", "todo", "batches": [
+{ "repos": [ { "path", "plan", "todo", "todoOldestDays", "batches": [
   {name, priority, open, error, done, skipped, archived, report, dependsOn, blocked, unknownDeps, inProgress,
    planning, audit} ] } ] } -- byte-identical to the no-flag output for every existing caller.
 next: one object per repo -- { path, next, reason, blocked, planning } -- next is the batch name
@@ -20,6 +20,7 @@ import pathlib
 import subprocess
 import sys
 import time
+from datetime import date
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -28,6 +29,7 @@ from cfq_lib import errors  # noqa: E402
 from cfq_lib import paths as cfq_lib_paths  # noqa: E402
 from cfq_lib import phase_state  # noqa: E402
 from cfq_lib import queue as cfq_queue  # noqa: E402
+from cfq_lib import todo_entries  # noqa: E402
 from cfq_lib import render  # noqa: E402
 from cfq_lib.env import home_dir  # noqa: E402
 from cfq_lib.proc import cfq_run  # noqa: E402
@@ -214,13 +216,20 @@ def scan_repo(repo):
 
     plan = md_count(qdir / "plan", "*.md")
     todo = md_count(qdir / "todo", "*.md")
+    todo_dir = qdir / "todo"
+    todo_files = sorted(f for f in todo_dir.glob("*.md") if f.is_file()) if todo_dir.is_dir() else []
+    today = date.today()
+    todo_summary = todo_entries.summarize([todo_entries.parse(f, today) for f in todo_files], 1)
 
     impl_dir = pathlib.Path(cfq_lib_paths.impl_dir(repo))
     impl_done_dir = pathlib.Path(cfq_lib_paths.impl_done_dir(repo))
     batches = [open_batch_record(b, impl_dir, stale_s) for b in cfq_queue.list_batch_dirs(impl_dir)]
     batches += [archived_batch_record(b) for b in cfq_queue.list_batch_dirs(impl_done_dir)]
 
-    return {"path": repo, "plan": plan, "todo": todo, "batches": batches}
+    return {
+        "path": repo, "plan": plan, "todo": todo, "todoOldestDays": todo_summary["oldestDays"],
+        "batches": batches,
+    }
 
 
 def build_scan_data():

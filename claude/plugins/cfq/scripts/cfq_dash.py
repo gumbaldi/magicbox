@@ -107,6 +107,7 @@ def repo_rollup(r):
     batches = r["batches"]
     return {
         "path": r["path"], "name": r["path"].split("/")[-1], "plan": r["plan"], "todo": r["todo"],
+        "todoOldestDays": r.get("todoOldestDays"),
         "open": sum(1 for b in batches if not b["archived"]),
         "done": sum(1 for b in batches if b["archived"]),
         "reports": sum(1 for b in batches if b["report"]),
@@ -236,6 +237,11 @@ def build_next(repo, scan_repos):
     return expanded, header, note
 
 
+def todo_cell(r):
+    oldest = r.get("todoOldestDays")
+    return f"{r['todo']} (oldest {oldest}d)" if oldest is not None else f"{r['todo']}"
+
+
 def render_body(repos, this_repo, settings_json, all_flag, next_expanded, next_header, next_note):
     lines = []
 
@@ -244,7 +250,7 @@ def render_body(repos, this_repo, settings_json, all_flag, next_expanded, next_h
     else:
         lines += ["", "QUEUES", "| Repo | Plan | Todo | Batches | Reports | Status |", "|---|---|---|---|---|---|"]
         lines += [
-            f"| {r['name']} | {r['plan']} | {r['todo']} | {r['open']}/{r['done']} | {r['reports']} | {r['status']} |"
+            f"| {r['name']} | {r['plan']} | {todo_cell(r)} | {r['open']}/{r['done']} | {r['reports']} | {r['status']} |"
             for r in repos
         ]
 
