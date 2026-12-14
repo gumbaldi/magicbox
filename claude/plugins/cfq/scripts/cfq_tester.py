@@ -225,6 +225,7 @@ def cmd_brief(args):
         "baseCommit": worker.get("baseCommit"),
         "diffCommand": "git diff --cached",
         "round": round_,
+        "conversationLevel": settings.get("conversationLevel"),
         "verifications": checks,
         "steps": steps,
         "exempt": exempt,

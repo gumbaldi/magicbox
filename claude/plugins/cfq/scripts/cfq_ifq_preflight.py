@@ -215,7 +215,7 @@ def cmd_preflight(args):
         "implExploreModel", "implExploreModelComplex", "orchestratorMode", "orchestratorModels",
         "batchReview", "batchReviewFindings",
         "workerModels", "workerEffort", "testerModel", "testerEffort", "exploreEffort", "exploreEffortComplex",
-        "dialogLines",
+        "dialogLines", "conversationLevel",
     ])
     if not policy["orchestratorModels"]:
         policy["orchestratorModels"] = policy["implModels"]

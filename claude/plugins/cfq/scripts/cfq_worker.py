@@ -378,6 +378,7 @@ def cmd_brief(args):
             "branch": branch,
             "baseCommit": base_commit(repo_root, batch_dir.name),
             "language": language,
+            "conversationLevel": settings.get("conversationLevel"),
             "blockedPlugins": blocked_plugins,
             "exploreModels": explore_models,
             "exploreEfforts": {

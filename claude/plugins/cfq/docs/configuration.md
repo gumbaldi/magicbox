@@ -197,6 +197,7 @@ setting; the rule is fixed, never a judgment call.
 | `codeLanguage` | `CFQ_CODE_LANGUAGE` | `en` | global, repo | language of everything executed or read as an instruction: code, comments, commit messages, `README`, `CLAUDE.md`, `SKILL.md` |
 | `docLanguages` | `CFQ_DOC_LANGUAGES` | `""` | global, repo | additional languages kept under `docs/<lang>/`; empty means documentation follows `codeLanguage` alone |
 | `docLevel` | `CFQ_DOC_LEVEL` | `minimal` | global, repo | how much documentation a repo keeps: `minimal` (`README` only), `standard` (`docs/` with setup, usage, configuration) |
+| `conversationLevel` | `CFQ_CONVERSATION_LEVEL` | `admin` | global, repo | who cfq writes its questions, messages and plan summaries for: `expert`, `developer`, `admin` (a junior system administrator) or `eli5` (no technical background); it steers terms and background, not length |
 | `i18nExcludePatterns` | `CFQ_I18N_EXCLUDE_PATTERNS` | `*/locales/*, */locale/*, */i18n/*, */lang/*, */translations/*` | global, repo | Git pathspec exclusions applied to `ifq`'s language-prose sample — directories that intentionally hold multiple languages, never judged as a `codeLanguage` violation |
 
 ### Maintenance & security
@@ -296,7 +297,7 @@ restate a field list inline — read the field here, then read it back from the 
   {planModels, workerModels, allowAnyModel, planExploreModel, planExploreModelComplex,
   exploreEffort, exploreEffortComplex, planBlockedPlugins, grillMode, useMattpocockGrilling,
   usePonytailAudit, planProofRead, dialogLines}, language: {codeLanguage, docLanguages,
-  docLevel}, queue: {openBatches: [{name, priority, open, dependsOn}]}, maintenance: {status, n},
+  docLevel, conversationLevel}, queue: {openBatches: [{name, priority, open, dependsOn}]}, maintenance: {status, n},
   security: {available}, reporting: {reportDir, htmlReport}}`. `status`: `OK` or `NO_REPO` (only
   `repo.root`/`.known` set then). With `--injected` (the call `commands/pfq.md` runs when the command
   loads) the call is read-only: it skips `note import`, adds `injected: true` and `inbox.pendingImport`
@@ -308,7 +309,7 @@ restate a field list inline — read the field here, then read it back from the 
 - **`bin/cfq preflight-impl <repo-root> [--select <batch>] [--injected]`** — `{status, repo: {root}, policy:
   {implModels, allowAnyModel, implBlockedPlugins, onePhasePerSession, implExploreModel,
   implExploreModelComplex, orchestratorMode, orchestratorModels, workerModels, workerEffort,
-  testerModel, testerEffort, exploreEffort, exploreEffortComplex, dialogLines, batchReview,
+  testerModel, testerEffort, exploreEffort, exploreEffortComplex, dialogLines, conversationLevel, batchReview,
   batchReviewFindings}, reporting: {reportDir, htmlReport}, selection: {selectable: [{name,
   priority, open, done}], blocked: [{name, dependsOn, unknownDeps}], planning: [name, …],
   inProgress, multipleInProgress}, batch: {name, priority, phaseCount, dependsOn} |

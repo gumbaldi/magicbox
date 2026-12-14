@@ -441,6 +441,18 @@ class WorkerModelTest(PhaseDirsStatus, CfqTestCase):
                 self.assertEqual((body["effort"], out["effort"]), (effort, effort), body)
                 self.assertEqual(body["exploreEfforts"], {"locate": "medium", "judge": "high"})
 
+    def test_worker_brief_carries_the_conversation_level(self):
+        self._phase("haiku")
+        self._settings()
+        self._brief()
+        body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+        self.assertEqual(body["conversationLevel"], "admin", body)
+
+        self._settings(conversationLevel="developer")
+        self._brief()
+        body = json.loads((self.batch_dir / ".worker-brief.json").read_text())
+        self.assertEqual(body["conversationLevel"], "developer", body)
+
     def _log(self):
         return json.loads((self.batch_dir / ".escalation-log.json").read_text())
 

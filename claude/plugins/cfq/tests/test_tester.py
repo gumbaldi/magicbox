@@ -150,6 +150,16 @@ class TesterTest(CfqTestCase):
 
     # ---- brief -----------------------------------------------------------------------------
 
+    def test_tester_brief_carries_the_conversation_level(self):
+        self._brief()
+        self.assertEqual(json.loads(self.brief_file.read_text())["conversationLevel"], "admin")
+
+        d = self.repo / ".claude" / "cfq"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "settings.json").write_text(json.dumps({"conversationLevel": "developer"}))
+        self._brief()
+        self.assertEqual(json.loads(self.brief_file.read_text())["conversationLevel"], "developer")
+
     def test_brief_writes_the_checklist(self):
         out = self._brief()
         self.assertEqual(

@@ -154,6 +154,7 @@ def build_result(repo, injected=False):
             "codeLanguage": settings["codeLanguage"],
             "docLanguages": settings["docLanguages"],
             "docLevel": settings["docLevel"],
+            "conversationLevel": settings["conversationLevel"],
         },
         "effort": effort.status(current_effort, required_effort),
         "queue": {"openBatches": batches, "awaitingAudit": awaiting},

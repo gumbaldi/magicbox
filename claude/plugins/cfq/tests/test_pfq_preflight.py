@@ -229,7 +229,7 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         for k in [
             "planModels", "allowAnyModel", "planExploreModel", "planExploreModelComplex",
             "planBlockedPlugins", "grillMode", "useMattpocockGrilling", "usePonytailAudit",
-            "codeLanguage", "docLanguages", "docLevel",
+            "codeLanguage", "docLanguages", "docLevel", "conversationLevel",
             "workerModels", "exploreEffort", "exploreEffortComplex", "planProofRead",
             "dialogLines",
         ]:
@@ -264,6 +264,18 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         )
         out = self.json_out(self._run_pf(str(reg)))
         self.assertEqual(out["planningPolicy"]["implModels"], ["sonnet", "haiku"], msg=f"{out}")
+
+    def test_language_carries_the_conversation_level(self):
+        reg = self._repos_dir / "convlevel-reg"
+        (reg / ".claude" / "cfq").mkdir(parents=True)
+        self.run_clean("git", "init", "-q", cwd=reg)
+        out = self.json_out(self._run_pf(str(reg)))
+        self.assertEqual(out["language"]["conversationLevel"], "admin", msg=f"{out}")
+
+        self.run_cfq("settings", "set", "--repo", str(reg), "conversationLevel", "eli5",
+                     home=self.home, check=True)
+        out = self.json_out(self._run_pf(str(reg)))
+        self.assertEqual(out["language"]["conversationLevel"], "eli5", msg=f"{out}")
 
     def test_planning_policy_carries_worker_and_effort_defaults(self):
         reg = self._repos_dir / "workermodels-reg"

@@ -541,6 +541,37 @@ class SettingsTest(CfqTestCase):
         ).stdout.strip()
         self.assertEqual(got, "10", msg=f"env override maintenanceEvery -> got '{got}'")
 
+    def test_conversation_level_enum_default_env(self):
+        got = self.run_clean(str(CFQ_BIN), "settings", "get", "conversationLevel").stdout.strip()
+        self.assertEqual(got, "admin", msg=f"default conversationLevel = '{got}', want admin")
+
+        listed = self.run_cfq("settings", "list", home=self.home, check=True).stdout
+        self.assertIn("conversationLevel", listed)
+        self.assertIn("admin", [ln for ln in listed.splitlines() if "conversationLevel" in ln][0])
+
+        self.run_cfq("settings", "set", "conversationLevel", "eli5", home=self.home, check=True)
+        got = self.run_cfq("settings", "get", "conversationLevel", home=self.home).stdout.strip()
+        self.assertEqual(got, "eli5", msg=f"set conversationLevel eli5 -> got '{got}'")
+
+        proc = self.run_cfq("settings", "set", "conversationLevel", "junior", home=self.home)
+        self.assertNotEqual(proc.returncode, 0, msg="set conversationLevel junior should fail")
+
+        got = self.run_cfq(
+            "settings", "get", "conversationLevel", home=self.home,
+            env={"CFQ_CONVERSATION_LEVEL": "expert"},
+        ).stdout.strip()
+        self.assertEqual(got, "expert", msg=f"env override conversationLevel -> got '{got}'")
+
+        with tempfile.TemporaryDirectory() as fixture_s:
+            self.run_cfq(
+                "settings", "set", "--repo", fixture_s, "conversationLevel", "developer",
+                home=self.home, check=True,
+            )
+            got = self.run_cfq(
+                "settings", "get", "--repo", fixture_s, "conversationLevel", home=self.home
+            ).stdout.strip()
+            self.assertEqual(got, "developer", msg=f"repo set conversationLevel -> got '{got}'")
+
     def test_todo_stale_days_int_default_env(self):
         got = self.run_clean(str(CFQ_BIN), "settings", "get", "todoStaleDays").stdout.strip()
         self.assertEqual(got, "30", msg=f"default todoStaleDays = '{got}', want 30")
@@ -1296,7 +1327,7 @@ class SettingsTest(CfqTestCase):
                 "stopUsed", "stopFiveHourPct", "stopSevenDayPct", "ctxWindowLimits",
                 "sessionStaleSeconds", "todoStaleDays",
             },
-            "language": {"codeLanguage", "docLanguages", "docLevel", "i18nExcludePatterns"},
+            "language": {"codeLanguage", "docLanguages", "docLevel", "conversationLevel", "i18nExcludePatterns"},
             "maintenance": {
                 "maintenanceEvery", "usePonytailAudit", "securityTimeoutSeconds",
                 "securityFindingsCap",
