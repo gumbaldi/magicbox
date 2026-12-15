@@ -1186,3 +1186,15 @@ The four levels are `expert` (a developer who knows cfq), `developer` (a develop
 The research found no single standard. Common practice is a length control, a jargon rule and a trigger for teaching-style output. Claude Code's own output styles steer teaching and length, not the reader, so they are not used here (integration stays out of scope).
 
 `admin` is the default and keeps the wording that was already in `output-format.md`, `batch-context.md`, `phase-quality.md` and the agent definitions. A session at the default reads nothing extra; each place adds one sentence that sends another level to the reference. A plan or entry already written is not rewritten when the level changes.
+
+## ifq: why worker commit refuses a phase the tester has not passed
+
+In batch 158 of another repository the tester answered `FIX` for a phase whose tests all passed, and one `bin/cfq worker commit` call still committed and pushed it, because `cmd_commit` only checked the staged tree and the green worker report. The checker's decision could be bypassed with a single call.
+
+`worker commit` reads `.tester-state.json`. Three standings let the commit through: the verdict is `pass`, `plan-error` (every failed item proven a plan error) or `unavailable` (the tester failed twice). A missing state file, an empty verdict (a fix is pending) and `fail` refuse the commit with `TESTER_NOT_PASSED`. A phase that is already committed is recovered without the gate.
+
+`--accept-findings "<reason>"` is the explicit override. Only two callers use it: the user, who accepted the phase in orchestrator step 8, and the orchestrator, after it ran the failed check itself and proved every finding false, with the command and its result as the reason. The commit records `accepted` (`reason`, `standing`, `gate`) in the ledger entry's `tester` object, prints a `Tester` warning line and adds a follow-up entry.
+
+`testerCommitGate` is the rollback switch: `refuse` (default), `warn` (commit and record) or `off` (the old behaviour).
+
+The comparison metric is `tester.accepted` per phase and the `accepted` column of `report gates`. After five batches the numbers are reviewed; when accepted commits are mostly false alarms the tester should have proven itself, the setting moves to `warn` or `off`.

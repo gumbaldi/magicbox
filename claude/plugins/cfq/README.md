@@ -114,7 +114,7 @@ with docs also writes `CONTEXT.md` and `docs/adr/`. It then reads the code, clar
 proposes a phase split and parks the numbered plan files under `impl/<batch>/`. Each batch context
 holds a Goal, a Background (what exists today and what prompted the batch) and an Approach (the chosen
 way, the rejected alternative and the phase roadmap). Each phase file follows
-[`references/phase-template.md`](references/phase-template.md). The post-write audit runs in the
+`<plugin-root>/references/phase-template.md`. The post-write audit runs in the
 background, and while it runs `/ifq` does not offer the batch. `auditBarrier` (default on) switches
 that hold off when set to `false`.
 
@@ -227,6 +227,7 @@ Or use `/cfq settings`, which walks the same schema interactively. The most used
 | `orchestratorMode` | `true` | Each phase runs in its own worker sub-agent. |
 | `workerModels` | `sonnet,haiku` | Models phase workers may run on. The first entry is the default. |
 | `testerModel` | `haiku` | Checks each staged phase before commit. `off` disables the check. |
+| `testerCommitGate` | `refuse` | Stops the phase commit while the tester has not passed the phase. `warn` commits and records it, `off` skips the rule. |
 | `planModels` / `implModels` | `opus,fable` / `sonnet,haiku` | Models `/pfq` and `/ifq` may run under. |
 | `stopUsed` | `125000` | Context tokens at which `/ifq` hands off. `-1` never stops for this reason. |
 | `stopFiveHourPct` / `stopSevenDayPct` | `70` / `95` | Rate-limit thresholds that warn. `-1` disables one. |

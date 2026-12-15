@@ -1178,14 +1178,20 @@ class WorkerDeferredCommitTest(CfqTestCase):
             "report", str(self.batch_dir), str(source), "--message-file", str(self.message_file),
         )
 
-    def _hand_over(self, **fields):
+    def _tester_state(self, verdict="pass", **extra):
+        state = {"rounds": 0, "testerFailures": 0, "verdict": verdict, "workerModel": "haiku", **extra}
+        (self.batch_dir / ".tester-state.json").write_text(json.dumps(state))
+
+    def _hand_over(self, tester_verdict="pass", **fields):  # "absent" writes no state file
         self._stage_change()
         proc = self._report(**fields)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        if tester_verdict != "absent":
+            self._tester_state(tester_verdict)
         return proc
 
-    def _commit(self):
-        return self._worker("commit", str(self.batch_dir))
+    def _commit(self, *flags):
+        return self._worker("commit", str(self.batch_dir), *flags)
 
     # ---- cases -----------------------------------------------------------------------------
 
@@ -1297,6 +1303,86 @@ class WorkerDeferredCommitTest(CfqTestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(json.loads(proc.stderr)["status"], "NO_HANDOVER")
 
+
+    def test_commit_refuses_without_a_tester_state(self):
+        self._hand_over(tester_verdict="absent")
+        before = self._head_sha()
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "TESTER_NOT_PASSED")
+        self.assertEqual(self._head_sha(), before)
+        self.assertTrue(self.report_file.exists())
+        self.assertTrue(self.commit_file.exists())
+
+    def test_commit_refuses_while_findings_are_open(self):
+        for verdict in (None, "fail"):
+            with self.subTest(verdict=verdict):
+                self._stage_change(f"f-{verdict}.txt")
+                self.assertEqual(self._report().returncode, 0)
+                self._tester_state(verdict)
+                before = self._head_sha()
+                proc = self._commit()
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertEqual(json.loads(proc.stderr)["status"], "TESTER_NOT_PASSED")
+                self.assertEqual(self._head_sha(), before)
+
+    def test_commit_allows_a_passed_plan_error_or_unavailable_tester(self):
+        for index, verdict in enumerate(("pass", "plan-error", "unavailable")):
+            with self.subTest(verdict=verdict):
+                # a committed phase is recovered without the gate, so each verdict gets its own batch
+                self.repo, self.batch_dir = self._git_batch(f"gaterepo{index}", "001-2026-01-01-x")
+                (self.batch_dir / "01-a.md").write_text(PHASE)
+                write_status(self.batch_dir)
+                self.report_file = self.batch_dir / ".worker-report.json"
+                self.commit_file = self.batch_dir / ".worker-commit.json"
+                self._stage_change(f"f-{verdict}.txt")
+                self.assertEqual(self._report().returncode, 0)
+                self._tester_state(verdict)
+                proc = self._commit()
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout)["status"], "OK")
+
+    def test_accept_findings_commits_and_records_the_reason(self):
+        self._hand_over(tester_verdict=None)
+        reason = "ran the check unfiltered: 23 passed"
+        proc = self._commit("--accept-findings", reason)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        entry = json.loads((self.batch_dir / "report.json").read_text())["phases"][-1]
+        self.assertEqual(entry["tester"]["accepted"],
+                         {"reason": reason, "standing": "open", "gate": "refuse"})
+        lines = [line for line in body["statusLines"] if line["label"] == "Tester"]
+        self.assertEqual(len(lines), 1, body["statusLines"])
+        self.assertEqual(lines[0]["icon"], "warn")
+        self.assertIn("accepted", lines[0]["detail"])
+
+    def test_accept_findings_needs_a_reason(self):
+        self._hand_over(tester_verdict=None)
+        before = self._head_sha()
+        proc = self._commit("--accept-findings", "  ")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(json.loads(proc.stderr)["status"], "MISSING_REASON")
+        self.assertEqual(self._head_sha(), before)
+
+    def test_gate_warn_commits_and_records(self):
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "testerCommitGate", "warn",
+                     home=self.home, check=True)
+        self._hand_over(tester_verdict="absent")
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        entry = json.loads((self.batch_dir / "report.json").read_text())["phases"][-1]
+        self.assertEqual(entry["tester"]["accepted"]["gate"], "warn")
+        self.assertEqual(entry["tester"]["accepted"]["reason"], "testerCommitGate is warn")
+
+    def test_gate_off_keeps_the_old_behaviour(self):
+        self.run_cfq("settings", "set", "--repo", str(self.repo), "testerCommitGate", "off",
+                     home=self.home, check=True)
+        self._hand_over(tester_verdict="absent")
+        proc = self._commit()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        entry = json.loads((self.batch_dir / "report.json").read_text())["phases"][-1]
+        self.assertNotIn("accepted", entry.get("tester", {}))
+
     def test_i_commit_asks_for_the_reports_triggers(self):
         self._hand_over(triggers=["omitted"], checks=[dict(_SKIP, attempted="x", reason="y")])
         proc = self._commit()
@@ -1370,6 +1456,7 @@ class WorkerDeferredCommitTest(CfqTestCase):
 
     def test_failed_phase_commit_stops_and_keeps_the_handover(self):
         self.assertEqual(self._report().returncode, 0)  # nothing staged
+        self._tester_state()
         proc = self._commit()
         self.assertEqual(proc.returncode, 1, proc.stderr)
         body = json.loads(proc.stdout)

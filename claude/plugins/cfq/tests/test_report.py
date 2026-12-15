@@ -605,7 +605,8 @@ class TestReport(CfqTestCase):
             "audit": [{"findings": 3, "applied": 2, "proofread": "ok"},
                       {"findings": 1, "applied": 0, "proofread": "skipped"}],
             "phases": [
-                phase("01-a", gl(4, 600, count=1), {"rounds": 1, "fixRounds": 1, "planErrors": [{"item": "x"}]}),
+                phase("01-a", gl(4, 600, count=1), {"rounds": 1, "fixRounds": 1, "planErrors": [{"item": "x"}],
+                                                    "accepted": {"reason": "x"}}),
                 phase("02-b", gl(6, 1000, count=2), {"rounds": 0, "fixRounds": 2, "planErrors": []}),
             ],
         }
@@ -636,7 +637,7 @@ class TestReport(CfqTestCase):
             "audit": {"runs": 2, "findings": 4, "applied": 2},
             "critique": {"corrections": 2, "dryRunHits": 1},
             "tester": {"spawns": 3, "turns": 10, "billable_in": 1600, "share": 0.19,
-                       "fixRounds": 3, "phasesWithFix": 1, "planErrors": 1, "phases": 2},
+                       "fixRounds": 3, "phasesWithFix": 1, "planErrors": 1, "accepted": 1, "phases": 2},
         }])
 
     def test_gates_shows_null_for_an_older_batch(self):
@@ -649,6 +650,7 @@ class TestReport(CfqTestCase):
         self.assertEqual(batch["tester"]["fixRounds"], None)
         self.assertEqual(batch["tester"]["planErrors"], None)
         self.assertEqual(batch["tester"]["phasesWithFix"], None)
+        self.assertIsNone(batch["tester"]["accepted"])
         self.assertEqual(batch["tester"]["phases"], 2)
 
     def test_gates_last_takes_the_newest_batches_by_name(self):

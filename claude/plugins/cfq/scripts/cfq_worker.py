@@ -3,7 +3,7 @@
 #                            [--handover-file <path>] [--defer-commit]
 #        cfq_worker.py report <batch-dir> <report-json-file|-> [--message-file <path>]
 #        cfq_worker.py verdict <batch-dir> [--from-file]
-#        cfq_worker.py commit <batch-dir>
+#        cfq_worker.py commit <batch-dir> [--accept-findings <reason>]
 """The deterministic spine of orchestrator mode: composing the briefing a phase worker is spawned
 with (`brief`), and deciding what the worker's returned report means for the stop rule
 (`verdict`). Both are functions of data already on disk plus, for `verdict`, the worker's own
@@ -40,7 +40,15 @@ adds it to the result as `report` and removes the file; a verdict that fails kee
 
 `commit` commits the handed-over phase through `bin/cfq phase commit`. It fails `NO_HANDOVER`
 without a green report and its matching handover, and `TREE_CHANGED` when the index no longer
-equals the stored `tree`. The ledger entry is the report without `commit`, plus `tester`, the
+equals the stored `tree`. Unless the phase is already committed (recovered), it also reads the
+tester's standing from `<batch-dir>/.tester-state.json`: `none` (no readable file), `open` (the
+`verdict` is empty, a fix is pending) or the verdict itself. `pass`, `plan-error` and `unavailable`
+commit as usual. For `none`, `open` and `fail` the `testerCommitGate` setting decides: `refuse` (the
+default) fails `TESTER_NOT_PASSED`, exit 1, nothing committed and the handover kept, unless
+`--accept-findings "<reason>"` is given; `warn` commits and records it; `off` commits without
+looking. `--accept-findings` with an empty reason fails `MISSING_REASON`. A commit that went through
+despite the standing adds `accepted` (`{reason, standing, gate}`) to the ledger entry's `tester`
+object and a `Tester` warning line, and writes a follow-up entry. The ledger entry is the report without `commit`, plus `tester`, the
 object in `<batch-dir>/.tester-state.json` when that file parses. It prints the `phase commit`
 result with `verdict`: on `OK` also `triggers` and `report`, as `CONTINUE`/`ASK`, and the three
 handover files are removed; otherwise `STOP`, exit 1, the files kept. A phase already
@@ -109,6 +117,8 @@ BRIEF_FILE = ".worker-brief.json"
 REPORT_FILE = ".worker-report.json"
 COMMIT_FILE = ".worker-commit.json"
 TESTER_STATE_FILE = ".tester-state.json"
+# Tester verdicts after which `commit` goes ahead without a written override.
+GATE_PASSING = ("pass", "plan-error", "unavailable")
 ESCALATION_FILE = escalation.FILE
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -631,7 +641,51 @@ def recovered_commit(batch_dir, slug):
     }
 
 
+def commit_gate(repo_root):
+    """The `testerCommitGate` setting; `refuse` when it cannot be read or holds another value."""
+    got = cfq_run("settings", "get", "--repo", str(repo_root), "testerCommitGate")
+    value = got.stdout.strip().lower() if got.returncode == 0 else ""
+    return value if value in ("refuse", "warn", "off") else "refuse"
+
+
+def tester_standing(batch_dir):
+    """`none` without a readable state, `open` while the verdict is null, else the verdict."""
+    try:
+        state = json.loads((batch_dir / TESTER_STATE_FILE).read_text())
+    except (OSError, ValueError):
+        return "none"
+    if not isinstance(state, dict):
+        return "none"
+    return state.get("verdict") or "open"
+
+
+STANDING_WHY = {
+    "none": "the tester never ran for this phase",
+    "open": "the tester asked for a fix and has not passed the phase since",
+    "fail": "the tester's last report still has findings",
+}
+
+
+def apply_commit_gate(batch_dir, reason):
+    """`None` when the commit may go ahead as usual, else the `accepted` object to record;
+    refuses with `TESTER_NOT_PASSED` when the gate is `refuse` and no reason was given."""
+    gate = commit_gate(repo_root_of(batch_dir))
+    standing = tester_standing(batch_dir)
+    if gate == "off" or standing in GATE_PASSING:
+        return None
+    if reason:
+        return {"reason": reason, "standing": standing, "gate": gate}
+    if gate == "warn":
+        return {"reason": "testerCommitGate is warn", "standing": standing, "gate": "warn"}
+    errors.fail("TESTER_NOT_PASSED", detail=(
+        f"{STANDING_WHY.get(standing, 'the tester has not passed the phase')}. Run the tester "
+        "again, or pass --accept-findings \"<reason>\" after checking the finding by hand."))
+
+
 def cmd_commit(args):
+    given = getattr(args, "accept_findings", None)
+    if given is not None and not given.strip():
+        errors.fail("MISSING_REASON", detail="--accept-findings needs a non-empty reason")
     batch_dir = pathlib.Path(args.batch_dir).resolve()
     report = read_handover(batch_dir / REPORT_FILE)
     handover = read_handover(batch_dir / COMMIT_FILE)
@@ -645,12 +699,17 @@ def cmd_commit(args):
         errors.fail("TREE_CHANGED", detail=f"staged tree {current} differs from the worker's {stored}")
 
     result = recovered_commit(batch_dir, report["phase"])
+    accepted = None
     if result is None:
+        accepted = apply_commit_gate(batch_dir, given.strip() if given else None)
         phase_json = {k: v for k, v in report.items() if k != "commit"}
         try:
             phase_json["tester"] = json.loads((batch_dir / TESTER_STATE_FILE).read_text())
         except (OSError, ValueError):
             pass
+        if accepted:
+            tester = phase_json.get("tester")
+            phase_json["tester"] = {**(tester if isinstance(tester, dict) else {}), "accepted": accepted}
         with tempfile.TemporaryDirectory() as tmp:
             phase_path = pathlib.Path(tmp) / "phase.json"
             message_path = pathlib.Path(tmp) / "message.txt"
@@ -676,8 +735,18 @@ def cmd_commit(args):
     if strict_worker_report(batch_dir) and valid_checks(report.get("checks")):
         skipped = skipped_checks(report["checks"])
     triggers = green_triggers(report)
+    tester_lines = []
+    if accepted:
+        path, failure = note_followup(repo_root_of(batch_dir), batch_dir.name, [
+            f"Phase {report['phase']}: committed although the tester had not passed it "
+            f"({STANDING_WHY.get(accepted['standing'], accepted['standing'])}); "
+            f"reason given: {accepted['reason']}. Check the result by hand."])
+        tester_lines = [text.status_entry(
+            "Tester", "warn", f"accepted · {accepted['reason']}",
+            sub=[failure or f"noted for follow-up: {path}"])]
     print(render.dump_json({
-        **result, "statusLines": [*result.get("statusLines", []), *skipped_check_lines(skipped)],
+        **result,
+        "statusLines": [*result.get("statusLines", []), *tester_lines, *skipped_check_lines(skipped)],
         "verdict": "ASK" if triggers else "CONTINUE", "triggers": triggers,
         "report": report,
     }))
@@ -709,6 +778,7 @@ def build_parser():
 
     p = sub.add_parser("commit")
     p.add_argument("batch_dir")
+    p.add_argument("--accept-findings", dest="accept_findings", metavar="REASON", default=None)
     p.set_defaults(func=cmd_commit)
 
     return parser
@@ -722,7 +792,7 @@ def main(argv):
         errors.die(
             f"usage: {PROG} brief <batch-dir> --phase <NN> [--defer-commit] "
             "| report <batch-dir> <file|-> [--message-file <path>] "
-            "| verdict <batch-dir> [--from-file] | commit <batch-dir>"
+            "| verdict <batch-dir> [--from-file] | commit <batch-dir> [--accept-findings <reason>]"
         )
         return
     func(args)

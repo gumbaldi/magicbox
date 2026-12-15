@@ -502,7 +502,7 @@ def _gates_batch(name, data):
     statuses = [a.get("proofread") for a in audit or [] if isinstance(a.get("proofread"), str)]
 
     spawns, t_turns, t_in, impl_in = [], [], [], []
-    fix_rounds, rounds, plan_errors = [], [], []
+    fix_rounds, rounds, plan_errors, accepted = [], [], [], []
     for p in entries:
         tel = p.get("telemetry")
         if isinstance(tel, dict):
@@ -518,6 +518,7 @@ def _gates_batch(name, data):
         if isinstance(tester, dict):
             fix_rounds.append(_num(tester.get("fixRounds")))
             rounds.append(_num(tester.get("rounds")))
+            accepted.append(1 if isinstance(tester.get("accepted"), dict) else 0)
             if isinstance(tester.get("planErrors"), list):
                 plan_errors.append(len(tester["planErrors"]))
 
@@ -543,6 +544,7 @@ def _gates_batch(name, data):
             "share": share, "fixRounds": _sum_or_none(fix_rounds),
             "phasesWithFix": sum(1 for r in rounds if r > 0) if rounds else None,
             "planErrors": _sum_or_none(plan_errors),
+            "accepted": _sum_or_none(accepted),
             "phases": len({str(p.get("phase")) for p in entries}),
         },
     }
@@ -572,7 +574,7 @@ def _gates_row(b):
         b["batch"], _cell(b["planning"]["billable_in"]), _cell(b["proofread"]["billable_in"]),
         "/".join(_cell(audit[k]) for k in ("runs", "findings", "applied")),
         _cell(critique["corrections"]), _cell(tester["spawns"]), _cell(tester["billable_in"]),
-        _cell(tester["share"]), _cell(tester["fixRounds"]),
+        _cell(tester["share"]), _cell(tester["fixRounds"]), _cell(tester["accepted"]),
     ]
 
 
@@ -586,9 +588,9 @@ def cmd_gates(args):
         print(render.dump_json(result))
         return
     headers = ["batch", "plan_in", "proofread_in", "audit_runs/found/applied", "critique",
-               "tester_spawns", "tester_in", "tester_share", "fix_rounds"]
+               "tester_spawns", "tester_in", "tester_share", "fix_rounds", "accepted"]
     lines = text.table([_gates_row(b) for b in result["batches"]], headers=headers,
-                       aligns=["l"] + ["r"] * 8)
+                       aligns=["l"] + ["r"] * 9)
     print("\n".join(lines) if lines else "no finished batches")
 
 

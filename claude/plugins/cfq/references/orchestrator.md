@@ -129,10 +129,18 @@ to the user follow **Plain Messages** in `<plugin-root>/references/output-format
    its `verdict`: `COMMIT` (step 4), `FIX` (5), `ESCALATE` (6), `RETRY` (7) or `ASK` (8).
 4. `COMMIT` → `bin/cfq worker commit "<batch-dir>"`. Its `statusLines` are
    printed where section 5 prints the verdict's. Its `verdict` is handled like section 3's
-   `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED` or
-   `NO_HANDOVER` → handled like section 3's `STOP`, with the result's `detail`; the phase is still
-   `open`, so only `--failed <NN>` makes the banner report it. A `COMMIT` whose result carries
-   `planErrors` is committed like any other `COMMIT`, with no question.
+   `CONTINUE` / `ASK`, with its `report` as the phase-summary source. `STOP`, `TREE_CHANGED`,
+   `TESTER_NOT_PASSED` or `NO_HANDOVER` → handled like section 3's `STOP`, with the result's
+   `detail`; the phase is still `open`, so only `--failed <NN>` makes the banner report it.
+   `TESTER_NOT_PASSED` means the tester has not passed the phase: go back to the matching step (1
+   when no tester ran, 5 to 8 for the open verdict) and never repeat the commit unchanged. A
+   `COMMIT` whose result carries `planErrors` is committed like any other `COMMIT`, with no question.
+
+   `bin/cfq worker commit "<batch-dir>" --accept-findings "<reason>"` has two uses only: the user
+   accepted the phase in step 8, or the orchestrator ran the failed check itself, without its output
+   filter or otherwise, and proved every finding false, the reason naming that command and its
+   result in one sentence. It never replaces a tester run and never covers a finding not checked by
+   hand; the returned `Tester` line is printed like any other.
 5. `FIX` → send the `findings` to the same worker per section 4 (`SendMessage`, a follow-up that
    stores the report again). After its completion, run section 3's `--from-file` verdict call again;
    it returns `TEST` again.
@@ -153,7 +161,8 @@ to the user follow **Plain Messages** in `<plugin-root>/references/output-format
    and the question whether to accept the phase, send it back or stop the batch. A phase the user
    accepts despite the findings also runs `bin/cfq note followup "<repo-root>" --batch <batch-name>`
    with those findings and the result's `planErrors`, one item each (**Batch Follow-Ups** in
-   `<plugin-root>/references/queue-entries.md`).
+   `<plugin-root>/references/queue-entries.md`). The commit of an accepted phase passes
+   `--accept-findings` with the user's decision as the reason.
 
 ## 4. Resuming after an answer
 
