@@ -3,7 +3,18 @@
   branch: cfq/081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
   base: cfq/080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
   started: 2026-12-15
-  status: in-progress
+  status: done
+  finished: 2026-12-15
+  phases:
+    - phase: "01-refuse-commit-until-tester-passed"
+      status: "green"
+      summary: "worker commit now refuses with TESTER_NOT_PASSED unless the tester passed, with --accept-findings override, the testerCommitGate setting, a report gates accepted column, orchestrator rules and docs."
+    - phase: "02-tester-empty-filter-is-a-plan-error"
+      status: "green"
+      summary: "Added the unfiltered-run proof for an output filter that matches nothing to the tester's Plan errors rule, widened the re-run rule, and appended the design-notes section."
+    - phase: "03-warn-about-reporter-specific-filters"
+      status: "green"
+      summary: "Added the verification-reporter-filter lint warning with four tests, rule 14 in phase-quality.md, a plan-reader point, a design-notes section and the 0.61.0 version bump."
 - batchNumber: 80
   batch: 080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
   branch: cfq/080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
