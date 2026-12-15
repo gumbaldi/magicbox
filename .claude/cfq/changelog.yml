@@ -1,3 +1,9 @@
+- batchNumber: 81
+  batch: 081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
+  branch: cfq/081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
+  base: cfq/080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
+  started: 2026-12-15
+  status: in-progress
 - batchNumber: 80
   batch: 080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
   branch: cfq/080-2026-12-14-changelog-numbers-todo-visibility-conversation-level
