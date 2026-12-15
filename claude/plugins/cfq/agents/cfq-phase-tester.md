@@ -34,6 +34,13 @@ one JSON object. Then read the phase file at `phaseFile`.
     a file the phase's `## Affected Files` lists; when the output names no file, judge (2) from the
     phase text and say so in the `planError`. A different output, a command that cannot run in the
     worktree (for example missing dependencies) or an unreadable `HEAD` is no proof.
+  - For a check whose command pipes a runner into a filter (`grep`, `sed`, `awk`, `head`) and whose
+    output shows no line at all, skip the `HEAD` run and run the command once more without
+    everything from the first `|` on. The proof holds when that unfiltered run exits 0 and its
+    summary shows the passing counts the `Expected:` line names (no failures, when it names none).
+    Write the `planError` as one clause, for example: `the filter matches nothing in the
+    installed reporter's output; the unfiltered run passes (23 passed, 0 failed)`. An unfiltered
+    run that fails or shows other counts is no proof; the check stays a plain failure.
   - For a step, the plan's premise is false at `HEAD` (`git cat-file -e HEAD:<path>` succeeds for a
     path the plan marks `(new)`, or `git show HEAD:<path>` shows that the text the step replaces is
     already the new text) and the staged tree already meets the step's goal; quote that diff line in
@@ -51,7 +58,8 @@ one JSON object. Then read the phase file at `phaseFile`.
 - Filter large output (`tail`, `grep`).
 - A command that cannot run counts as `ok: false`, with the error as `observed`.
 - Re-run nothing else: a passing check is never repeated, and a failing check gets exactly the one
-  single-spec re-run and the one `HEAD` run from Checks.
+  single-spec re-run and either the one `HEAD` run or, for a filter that matches nothing, the one
+  unfiltered run from Checks.
 
 ## Report
 

@@ -1198,3 +1198,13 @@ In batch 158 of another repository the tester answered `FIX` for a phase whose t
 `testerCommitGate` is the rollback switch: `refuse` (default), `warn` (commit and record) or `off` (the old behaviour).
 
 The comparison metric is `tester.accepted` per phase and the `accepted` column of `report gates`. After five batches the numbers are reviewed; when accepted commits are mostly false alarms the tester should have proven itself, the setting moves to `warn` or `off`.
+
+## ifq: why an empty output filter is a plan error
+
+In batch 158 of another repository a plan filtered `node --test` with `grep -E '^(not )?ok|^# (pass|fail)'`. The installed Node prints `✔` and `ℹ pass 23`, so the filter printed nothing although every test passed, and the tester answered `FIX` for a green phase.
+
+For a check whose command pipes a runner into a filter and whose output shows no line, the tester runs the same command once without everything from the first `|` on. The unfiltered run is the proof because nothing is hidden when the whole output passes: it exits 0 and its summary shows the counts the `Expected:` line names. The `HEAD` run is skipped, since the question is not whether the failure existed before the phase but whether the phase failed at all.
+
+The verdict then follows the existing `plan-error` route: the failed check carries a `planError`, `cfq tester verdict` returns `COMMIT` and `follow_ups_of` writes the proof into the batch's follow-up entry. An unfiltered run that fails or shows other counts is no proof and the check stays a plain failure.
+
+The risk accepted is a tester that is somewhat more generous: a filter that matches nothing is excused whenever the whole run passes. The follow-up entry keeps every such case visible.
