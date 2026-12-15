@@ -564,6 +564,36 @@ x
         self.assertEqual(code, 0, out)
         self.assertNotIn("verification-filter", out)
 
+    def test_node_test_tap_filter_warns(self):
+        batch = self._filter_batch("node --test tests/js/a.test.mjs | grep -E '^(not )?ok|^# (pass|fail)'")
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(_rule_count(out, "verification-reporter-filter"), 1, out)
+        line = next(l for l in out.splitlines() if "verification-reporter-filter" in l)
+        self.assertTrue(line.startswith("warn: "), line)
+
+    def test_node_test_with_a_pinned_reporter_is_clean(self):
+        batch = self._filter_batch(
+            "node --test --test-reporter=tap tests/js/a.test.mjs | grep -E '^(not )?ok|^# (pass|fail)'"
+        )
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-reporter-filter", out)
+
+    def test_node_test_without_a_filter_or_with_tail_is_clean(self):
+        for command in ("node --test tests/js/a.test.mjs", "node --test tests/js/a.test.mjs | tail -5"):
+            with self.subTest(command=command):
+                batch = self._filter_batch(command)
+                code, out = self._lint_out(batch)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("verification-reporter-filter", out)
+
+    def test_other_runner_grep_is_clean(self):
+        batch = self._filter_batch('python3 -m pytest tests | grep -E "^ok"')
+        code, out = self._lint_out(batch)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("verification-reporter-filter", out)
+
     # ---- status.json (batch 051 phase 05) -------------------------------------------------------
 
     def _status_batch(self, repo, phases=("01-a", "02-b")):

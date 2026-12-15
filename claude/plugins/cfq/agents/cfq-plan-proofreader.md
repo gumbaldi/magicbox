@@ -21,6 +21,9 @@ Read each listed phase as the implementer who must follow it without asking. Rep
 3. Every `## Verification` command that must match nothing and uses the shell's `grep` instead of
    `git grep`, and every command that needs an environment variable it does not set itself. Report
    each as kind `guess`.
+4. Every `## Verification` command that filters a test tool's output for the lines of one reporter
+   format (for example `grep` for TAP `ok` lines or `# pass`) without selecting the reporter in the
+   command and without relying on the exit status. Report each as kind `guess`.
 
 Three things are not missing under the second point, because they do not exist yet:
 

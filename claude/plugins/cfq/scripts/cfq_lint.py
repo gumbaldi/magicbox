@@ -2,7 +2,8 @@
 # Usage: cfq_lint.py <batch-dir>
 """Lints a parked batch of phase plans before pfq hands it off. Reports, never repairs, never
 aborts on soft findings (`depends`, `changes-steps`, `summary-missing`, `haiku-size`, `placeholder`,
-`out-of-scope-missing`, `context-overview` and `context-roadmap` are warn-only, and `model-reason` is
+`out-of-scope-missing`, `context-overview`, `context-roadmap` and `verification-reporter-filter` are
+warn-only, and `model-reason` is
 warn-only in a relaxed batch; none of them affects the exit code).
 
 Three rules resolve a file that no phase has created yet, against the plan itself: a bare absolute
@@ -38,6 +39,8 @@ PROG = "cfq_lint.py"
 BULLET_RE = re.compile(r"^- `([^`]*)`")
 UNITTEST_K_RE = re.compile(r"\bunittest\b.*?\s-k\s+([\"'])(.*?)\1")
 K_EXPR_RE = re.compile(r"(^|\s)(or|and|not)(\s|$)")
+NODE_TEST_RE = re.compile(r"\bnode\b[^|]*\s--test\b")
+TAP_FILTER_RE = re.compile(r"\|\s*(?:e?grep|rg)\b[^|]*(?:\bok\b|#\s*\(?(?:pass|fail|tests)\b|\^#)")
 PLACEHOLDER_RE = re.compile(r"\b(TBD|TODO)\b|handle edge cases", re.IGNORECASE)
 HAIKU_MAX_STEPS = 8
 HAIKU_MAX_FILES = 5
@@ -294,6 +297,12 @@ def lint_open_file(f, findings, warn_findings, impl_models=None, creators=None,
                         f"{name}: verification-filter: unittest -k takes a name pattern, not an "
                         f"expression ({pattern!r}); repeat -k per name or select a module with -p"
                     )
+            if NODE_TEST_RE.search(line) and "--test-reporter" not in line and TAP_FILTER_RE.search(line):
+                warn_findings.append(
+                    f"warn: {name}: verification-reporter-filter: node --test output is filtered for "
+                    "TAP lines, but the installed reporter may print another style; check the exit "
+                    "status or add --test-reporter=tap"
+                )
 
     if has_heading(text, "Model") and impl_models is not None:
         if model is None:

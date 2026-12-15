@@ -6,11 +6,12 @@ introduces non-trivial logic of its own (a branch, a loop, a parser, a multi-ste
 an adapter). Rules 1-4 name their own trigger condition inline, so a phase outside that condition
 simply has nothing to apply for that rule; rule 5 steers the phase's `Size` letter; rules 6, 7, 9, 10
 and 12 apply to every phase without exception; rule 8 is optional; rule 11 applies to cheaper-worker
-phases; rule 13 applies to every phase that adds or changes a test. This file governs what a phase's text must contain once it exists;
+phases; rule 13 applies to every phase that adds or changes a test; rule 14 applies to every phase
+whose Verification filters a test tool's output. This file governs what a phase's text must contain once it exists;
 `<plugin-root>/references/plan-self-critique.md`'s **Self-Critique of the Phase Cut** governs
 whether the phase should exist at all — keep the two separate.
 
-The thirteen rules below are a standing checkpoint against runaway debugging tokens and untested
+The fourteen rules below are a standing checkpoint against runaway debugging tokens and untested
 verbatim moves, not a one-time lesson repeated only in a post-mortem.
 
 ## Contents
@@ -28,6 +29,7 @@ verbatim moves, not a one-time lesson repeated only in a post-mortem.
 - 11. A phase for a cheaper worker is decision-complete
 - 12. No placeholders, an explicit `## Out of Scope`
 - 13. Tests are sized to the risk they cover
+- 14. A check does not depend on the runner's output format
 - Phase File Structure
 
 ## 1. Test-first, not shell exploration
@@ -268,6 +270,20 @@ where it has one, so the slowest cases show in the output.
 A phase that changes how tests run (parallel workers, fixtures, case selection) writes the case
 counts that must hold into its `Expected:` line: passed, failed and skipped, with the reason for every
 intended difference. The worker reports the counts before and after in its `verification`.
+
+## 14. A check does not depend on the runner's output format
+
+This rule applies to every phase whose `## Verification` runs a test tool and filters its output.
+
+A check is decided by the command's exit status, or by a count the `Expected:` line names and the
+tool prints in a form the phase has fixed itself: the command selects the reporter explicitly (for
+`node --test`, `--test-reporter=tap` or `--test-reporter=spec`), or the planner has run the command
+once against the installed tool and quotes the lines it printed. A filter written for one
+reporter's lines (`ok`, `# pass`, `✔`, `ℹ pass`) matches nothing when the installed version prints
+another style, and the tester then reports a failure although every test passed. `bin/cfq lint`
+warns about the known case, `node --test` piped into `grep` with TAP markers and no
+`--test-reporter` (`verification-reporter-filter`); the plan reader reports the same pattern for
+other tools.
 
 ---
 

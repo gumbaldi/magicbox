@@ -1208,3 +1208,13 @@ For a check whose command pipes a runner into a filter and whose output shows no
 The verdict then follows the existing `plan-error` route: the failed check carries a `planError`, `cfq tester verdict` returns `COMMIT` and `follow_ups_of` writes the proof into the batch's follow-up entry. An unfiltered run that fails or shows other counts is no proof and the check stays a plain failure.
 
 The risk accepted is a tester that is somewhat more generous: a filter that matches nothing is excused whenever the whole run passes. The follow-up entry keeps every such case visible.
+
+## pfq: why a verification line must not depend on the reporter format
+
+In batch 158 of another repository a plan checked `node --test` with `grep -E '^(not )?ok|^# (pass|fail)'`. The installed Node prints `✔` and `ℹ pass 23`, so the check could never match, although every test passed.
+
+The guard has three parts: rule 14 in `references/phase-quality.md`, a point for the plan reader (`agents/cfq-plan-proofreader.md`) and the lint warning `verification-reporter-filter`. The warning is narrow on purpose: it covers one known pattern, `node --test` piped into `grep` with TAP markers and no `--test-reporter`, so it raises no false alarm on other tools. Other tools are left to the rule and the plan reader, which can judge a filter in context.
+
+The warning never blocks. A filter that looks like the pattern may still be right for the installed tool, and the tester's empty-filter proof catches the real case at check time.
+
+The broader idea of running every verification line while planning stays an open inbox entry (`2026-12-04-pfq-verification-lines-dry-run`).
