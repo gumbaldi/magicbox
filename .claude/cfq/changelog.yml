@@ -1,3 +1,9 @@
+- batchNumber: 82
+  batch: 082-2026-12-18-compact-pfq-ifq-closing-output
+  branch: cfq/082-2026-12-18-compact-pfq-ifq-closing-output
+  base: cfq/081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
+  started: 2026-12-18
+  status: in-progress
 - batchNumber: 81
   batch: 081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
   branch: cfq/081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
