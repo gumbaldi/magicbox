@@ -193,8 +193,8 @@ opens only on a `STOP`, a red phase, or a finished batch.
 ## Step 6 — Batch Done
 
 The batch has no open phase left (`nextPhase: null`) → print the `POSTCHECKS` header (this closes
-`IMPLEMENTATION`). `policy.batchReview` is `off` → print `➖ Review  off`; anything else → read
-`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-review.md` and follow it. Then run
+`IMPLEMENTATION`). `policy.batchReview` is not `off` → read
+`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-review.md` and follow it; with `off` no `Review` line is printed. Then run
 `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" finish "<repo-root>" "<batch-dir>" "<branch>"` and read
 `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Batch-Done Report Fields**. End with
 **Closing Reports**.

@@ -160,6 +160,9 @@ With `batchReview` set, a `Review` line closes the batch after its last phase is
 - `➖ Review  skipped · <reason>` — the review did not run (context too full, no base branch to
   diff against, or `code-review` not available) and the batch finishes anyway.
 
+With `batchReview` off no `Review` line is printed. A clean batch end shows one `Checks` line
+(language, security diff, changelog); a problem brings back the single lines.
+
 ### Phase states and skipping a phase
 
 Every batch carries a `status.json` that records the state of each phase. The batch directory

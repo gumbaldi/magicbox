@@ -12,7 +12,8 @@ SECTION HEADER IN CAPS
 Icons: `✅` done · `⚠️` warning/unavailable/degraded · `❌` failed · `➖` skipped/not applicable · `⏳` running, only
 where a step ends the turn to wait for a background agent.
 Rules: detail = what happened, not what happens next · a step that didn't run still gets its line
-with `➖`/`⚠️` and the reason · sub-information → indented `   └ ` line, never the detail column ·
+with `➖`/`⚠️` and the reason, except `Review` while `batchReview` is `off` (that step is not part of
+the normal flow, so no line names it) · sub-information → indented `   └ ` line, never the detail column ·
 headers/labels/status lines are always English, and so are values — including the `pfq` `RESULT` block's
 label/value list (`none`, not `nichts`); only `AskUserQuestion` copy, the batch briefing,
 interview prose and the messages named under **Plain Messages** follow the user's language · padding is plain space characters, never HTML entities
@@ -31,8 +32,14 @@ order — no re-padding, no re-wording, no re-ordering, and never merging two en
 one exception is the text of a `Check Skipped` line, see **Plain Messages**.
 
 Which lines this covers: `Model Gate`/`Plugin Boundaries`/`Commit Hook` (`cfq_ifq_preflight.py`),
-`Model Gate`/`Inbox`/`Plugin Boundaries` (`cfq_pfq_preflight.py`), `Security` (`planning open`), `Lint`/`Release`/`Telemetry`/`Portal` (`planning close`), `Language`/`Maintenance`/
-`Security Diff`/`Changelog`/`Telemetry` (`cfq_finish.py`), `Commit` (`cfq_phase.py commit`), `Check Skipped` (`cfq_worker.py`), `Skip`/`Unskip` (`cfq_phase.py`), `Skipped` (`cfq_finish.py`).
+`Model Gate`/`Inbox`/`Plugin Boundaries` (`cfq_pfq_preflight.py`), `Security` (`planning open`), `Closed`/`Lint`/`Release`/`Telemetry`/`Portal` (`planning close`), `Language`/`Maintenance`/
+`Security Diff`/`Changelog`/`Checks`/`Telemetry` (`cfq_finish.py`), `Commit` (`cfq_phase.py commit`), `Check Skipped` (`cfq_worker.py`), `Skip`/`Unskip` (`cfq_phase.py`), `Skipped` (`cfq_finish.py`).
+
+A clean run prints one summary line instead of several: `Closed` (`planning close`: lint clean,
+batch released, telemetry recorded) and `Checks` (`cfq_finish.py`: language, security diff and
+changelog all clean). A warning or an error on any of them brings back the single lines, each with
+its own sub-lines. `Portal` always keeps its own line, because it carries the link.
+
 `Model Gate` renders only the deterministic half — which list applies, or that
 `allowAnyModel` skips the check entirely; the actual substring match against the running model
 (only known to the session itself, from its own system prompt) stays skill-composed, unchanged.
