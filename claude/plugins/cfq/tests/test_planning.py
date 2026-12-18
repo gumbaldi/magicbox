@@ -157,14 +157,27 @@ class TestPlanningClose(PlanningTestBase):
         self.assertEqual(out["warnings"], [])
         self.assertEqual(out["batch"], batch_dir.name)
         self.assertFalse((batch_dir / ".planning").exists())
-        self.assertEqual({e["label"] for e in out["statusLines"]}, {"Lint", "Release", "Telemetry", "Portal"})
-        self.assertEqual(self._line(out, "Lint")["icon"], "done")
-        self.assertEqual(self._line(out, "Release")["icon"], "done")
+        self.assertEqual({e["label"] for e in out["statusLines"]}, {"Closed", "Portal"})
+        closed = self._line(out, "Closed")
+        self.assertEqual(closed["icon"], "done")
+        self.assertEqual(closed["detail"], "lint clean · ready for /ifq · telemetry recorded")
         self.assertIsInstance(out["cost"], dict, out["errors"])
         self.assertEqual(out["errors"], [])
         self.assert_status_lines_shape(out["statusLines"])
         self.assertIsNone(out["portal"])
         self.assertEqual(self._line(out, "Portal")["icon"], "skip")
+
+    def test_warnings_keep_separate_lines(self):
+        batch_dir = self._linted_batch()
+        phase = batch_dir / "01-a.md"
+        phase.write_text(phase.read_text().replace("## Out of Scope\n\n- Nothing else.\n", ""))
+        proc = self._close(batch_dir, env={"CFQ_HTML_REPORT": "false"})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = self.json_out(proc)
+        self.assertEqual({e["label"] for e in out["statusLines"]}, {"Lint", "Release", "Telemetry", "Portal"})
+        lint = self._line(out, "Lint")
+        self.assertEqual(lint["icon"], "warn")
+        self.assertTrue(lint["sub"])
 
     def test_close_records_critique_corrections_and_dry_run_hits(self):
         batch_dir = self._linted_batch()

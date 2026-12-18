@@ -4,6 +4,8 @@
 """The two bundle commands of a `plan-for-queue` session: `open` runs the security check, the batch
 allocation and the security snapshot, `close` runs lint, release, the planning telemetry and the
 portal link -- each in a fixed order, each printing one JSON object with a `statusLines` array.
+When `close` finds no lint warning and no telemetry error, the `Lint`, `Release` and `Telemetry`
+entries are replaced by the single entry `Closed`; with a warning or an error all three stay.
 
 A per-call failure that does not invalidate the rest is recorded in `errors` and the sequence goes
 on; the model-driven parts (the `plan/` security entry, what to do with a finding) stay in the
@@ -169,6 +171,15 @@ def cmd_close(args):
     if settings_get(str(repo), "htmlReport") == "true":
         portal = host_paths.portal_batch_url(str(repo), batch_dir.name)
 
+    # A clean run is one `Closed` line; a warning or error keeps the single lines.
+    if warnings or tel_errs:
+        lines = [lint_line(warnings),
+                 cfq_text.status_entry("Release", "done", "ready for /ifq"),
+                 telemetry_line(sync_text, tel_errs)]
+    else:
+        lines = [cfq_text.status_entry("Closed", "done", "lint clean · ready for /ifq · telemetry recorded")]
+    lines.append(portal_line(portal))
+
     emit({
         "status": "OK",
         "batch": batch_dir.name,
@@ -176,12 +187,7 @@ def cmd_close(args):
         "cost": cost,
         "portal": portal,
         "errors": errs,
-        "statusLines": [
-            lint_line(warnings),
-            cfq_text.status_entry("Release", "done", "ready for /ifq"),
-            telemetry_line(sync_text, tel_errs),
-            portal_line(portal),
-        ],
+        "statusLines": lines,
     })
 
 
