@@ -16,7 +16,7 @@ from cfq_testlib import CfqTestCase, PLUGIN_ROOT, SCRIPTS_DIR
 
 import cfq_changelog  # noqa: E402
 import cfq_finish  # noqa: E402
-from cfq_lib import proc as proc_lib  # noqa: E402
+from cfq_lib import proc as proc_lib, text as cfq_text  # noqa: E402
 
 # The suite's own default (`tests/cfq_testlib.py`'s `_base_env()`) sets `CFQ_PORTAL_SYNC=0` so
 # every other test's directory-content assertions stay unaffected by the portal sync `finish`
@@ -129,6 +129,46 @@ class StatusLineRenderingTest(unittest.TestCase):
         cfq_finish.attach_errors(lines, ["changelog: git commit/push failed"])
         self.assertEqual(lines[0]["icon"], "warn")
         self.assertIn("changelog: git commit/push failed", lines[0]["sub"])
+
+    def test_merge_clean_checks_merges_three_clean_lines(self):
+        lines = [
+            cfq_finish.language_line({"issues": 0, "findings": []}),
+            cfq_finish.security_diff_line({"planning": {"low": 1}, "now": {"low": 1}, "new": {}}),
+            cfq_finish.changelog_line("2026-01-01-x done · 3 phases"),
+        ]
+        merged = cfq_finish.merge_clean_checks(lines)
+        self.assertEqual(len(merged), 1)
+        entry = merged[0]
+        self.assertEqual((entry["label"], entry["icon"]), ("Checks", "done"))
+        self.assertEqual(entry["detail"], "language clean · no new security findings · changelog updated")
+        self.assertEqual(entry["sub"], [])
+        self.assertEqual(entry["text"], cfq_text.status_line("done", "Checks", entry["detail"]))
+
+    def test_merge_clean_checks_leaves_a_problem_alone(self):
+        lines = [
+            cfq_finish.language_line({"issues": 1, "findings": ["x"]}),
+            cfq_finish.changelog_line("2026-01-01-x done · 3 phases"),
+        ]
+        merged = cfq_finish.merge_clean_checks(lines)
+        self.assertEqual(len(merged), len(lines))
+        for before, after in zip(lines, merged):
+            self.assertIs(before, after)
+        self.assertEqual([e["label"] for e in merged], ["Language", "Changelog"])
+
+    def test_merge_clean_checks_without_security_and_with_skipped_changelog(self):
+        skipped = cfq_finish.skipped_line(1, 1, False)
+        lines = [
+            cfq_finish.language_line({"issues": 0, "findings": []}),
+            None,
+            cfq_finish.changelog_line("changelogFile empty"),
+            skipped,
+        ]
+        merged = cfq_finish.merge_clean_checks(lines)
+        self.assertEqual(len(merged), 3)
+        self.assertEqual((merged[0]["label"], merged[0]["icon"]), ("Checks", "done"))
+        self.assertEqual(merged[0]["detail"], "language clean · changelog off")
+        self.assertIsNone(merged[1])
+        self.assertIs(merged[2], skipped)
 
 
 class FinishTest(CfqTestCase):
@@ -852,7 +892,9 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         repo = self._new_repo("repo-work")
         subprocess.run(["git", "-C", str(repo), "branch", "-M", "work"], check=True)
         _changed, _prose, out = self._lang_refs(repo, "work")
-        self.assertTrue(any(e["label"] == "Language" for e in out["statusLines"]), out)
+        self.assertTrue(
+            any(e["label"] == "Checks" and "language clean" in e["detail"] for e in out["statusLines"]), out,
+        )
 
     # ---- push state of the batch branch -------------------------------------------------------
 
@@ -1040,7 +1082,9 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         changed_ref, prose_ref, out = self._lang_refs(repo, "basenolog")
         self.assertEqual(changed_ref, prose_ref)
         self.assertEqual(changed_ref, proc_lib.default_branch(str(repo), True)[1])
-        self.assertTrue(any(e["label"] == "Language" for e in out["statusLines"]), out)
+        self.assertTrue(
+            any(e["label"] == "Checks" and "language clean" in e["detail"] for e in out["statusLines"]), out,
+        )
 
     # ---- the banner's Branch line -----------------------------------------------------------
 

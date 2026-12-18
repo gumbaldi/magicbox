@@ -9,7 +9,8 @@ branch values (`push` is `{state, ahead, behind}`, `null` without a branch).
 
 Language findings and new security findings are added to the batch's follow-up entry (`note
 followup`); the matching `Language` or `Security Diff` line names the entry in a sub line, and a
-failed write is an entry in `errors`.
+failed write is an entry in `errors`. A clean language, security and changelog result is one
+`Checks` entry; any finding or error keeps the separate lines.
 
 The language checks compare against the batch's own base branch (the changelog block's `base:`,
 `origin` first, then local), so a batch cut from an unmerged predecessor is checked only for its
@@ -255,6 +256,36 @@ def attach_errors(status_lines, errs):
         else:
             line["icon"] = "warn" if line["icon"] == "done" else line["icon"]
         add_sub(line, e)
+
+
+CLEAN_PARTS = {
+    ("Language", "done"): "language clean",
+    ("Security Diff", "done"): "no new security findings",
+    ("Changelog", "done"): "changelog updated",
+    ("Changelog", "skip"): "changelog off",
+}
+
+
+def merge_clean_checks(status_lines):
+    """One `Checks` entry in place of the `Language`, `Security Diff` and `Changelog` entries that
+    are present, but only when every one of them is clean (`CLEAN_PARTS`, no `sub` lines). The
+    first of them is replaced, the others dropped, every other entry (`None` placeholders
+    included) keeps its place. Any finding or error returns the list unchanged."""
+    group = [line for line in status_lines
+             if line is not None and line["label"] in ("Language", "Security Diff", "Changelog")]
+    if not group or any(line["sub"] or (line["label"], line["icon"]) not in CLEAN_PARTS
+                        for line in group):
+        return status_lines
+    detail = " · ".join(CLEAN_PARTS[(line["label"], line["icon"])] for line in group)
+    merged = cfq_text.status_entry("Checks", "done", detail)
+    out = []
+    for line in status_lines:
+        if any(line is g for g in group):
+            if line is group[0]:
+                out.append(merged)
+        else:
+            out.append(line)
+    return out
 
 
 def noteworthy(line):
@@ -523,6 +554,7 @@ def cmd_finish(args):
             if line is not None and line["label"] in noted:
                 add_sub(line, f"noted for follow-up: {noted[line['label']]}")
         attach_errors(status_lines, errs)
+        status_lines = merge_clean_checks(status_lines)
 
         print(render.dump_json({
             "moved": str(batch_dir),
