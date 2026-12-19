@@ -45,27 +45,29 @@ least), `Git Exclude`, `Registry`.
 
 ## Final Report Fields
 
-`RESULT · plan-for-queue` header, then a label/value list under the `Output Format` padding rule:
-`Batch` (absolute path) · `Phases` (in order, each with its size) · `Portal` (the `portal` value of `planning close`, omitted when it is null) · `Edit` (plain
-Markdown in `Batch`; editable by hand until `/ifq` starts the phase, `/ifq` lints again at its
-start) · `Priority` (only when **Start
-Block**'s flag answer was high, omit otherwise) · `Waiting on` (the `.dependsOn` edge and its
-reason, omit when none) · `Cost` (interview depth plus the script-derived numbers below) ·
-`Security` (count, "unavailable"+hint, or "no findings") · `Handoff` (`/clear` → `/model <first
-implModels>` → `/ifq`). A maintenance `plan/` entry from **Maintenance** is named in one extra
-`Inbox` line, not a second `RESULT` block.
+`RESULT · plan-for-queue` header, then one line per field under the `Output Format` padding rule, in
+this order:
 
-`Cost`'s numbers are never a model estimate. Build the line from the `cost` object of `bin/cfq
-planning close` (the output of `telemetry show --session`), field by field, rendering its own top-level fields: `turns`, `billable_in` as "in", `output` as
-"out" — the whole session's own sum (the planning session itself plus every sub-agent it spawned,
-never only the top-level transcript), `cache_read` named separately, `models`, `efforts`. When
-`layers.main_explore.turns` is non-zero, add one further clause naming the Explore sub-agent's own
-`turns`/`output` share, read from `layers.main_explore` — that activity is already folded into the
-top-level numbers above, this clause only surfaces the split, so a planning session that delegated
-research to an Explore agent doesn't have that share stay invisible. Interview depth is the one
-part of this line that stays prose, not a script field — it is a fact about this session, not
-something the script can see. If `cost` is null or unusable, the whole line
-reads `⚠️ unavailable` — never a guessed number in its place.
+- `Batch`: the batch directory's name, not its path.
+- `Phases`: the phase count; then one `   └ NN <slug> (<size>)` sub-line per phase, in order.
+- `Priority`: `high`; only when **Start Block**'s flag answer was high.
+- `Waiting on`: the `.dependsOn` edge and its reason; only when there is one.
+- `Security`: the detail of the `Security` line printed at **Park**; only when it names findings. A
+  result of "no findings" or an unavailable check prints no line here.
+- `Cost`: `<interview depth> · <n> turns · <m> out`, for example `thorough grilling · 76 turns · 98k out`.
+- `Handoff`: `/clear` → `/model <first implModels>` → `/ifq`.
+
+There is no `Portal` or `Edit` line: `planning close` already printed the portal link, and
+`docs/usage.md` ("Editing the plan") says the plan files are plain Markdown that the user may edit by
+hand until `/ifq` starts the phase. A maintenance `plan/` entry from **Maintenance** is still named in
+one extra `Inbox` line, not a second `RESULT` block.
+
+`Cost`'s numbers are never a model estimate. They come from the `cost` object of `bin/cfq planning
+close`: field `turns` and field `output`, the whole session's own sum (sub-agents included). An
+`output` below 1000 is written as is; from 1000 on it is written as `<n>k`, rounded to the nearest
+thousand. Interview depth stays prose, because it is a fact about the session. Cache reads, models,
+efforts and the Explore share are not listed; the portal's batch page shows them. If `cost` is null or
+unusable, the whole line reads `⚠️ unavailable`, never a guessed number.
 
 A correction asked for after the report is made in the plan files, then `bin/cfq park` if a phase
 file was added, renamed or removed, then `bin/cfq planning close` again (idempotent).

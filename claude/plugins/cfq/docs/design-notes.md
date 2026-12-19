@@ -1218,3 +1218,7 @@ The guard has three parts: rule 14 in `references/phase-quality.md`, a point for
 The warning never blocks. A filter that looks like the pattern may still be right for the installed tool, and the tester's empty-filter proof catches the real case at check time.
 
 The broader idea of running every verification line while planning stays an open inbox entry (`2026-12-04-pfq-verification-lines-dry-run`).
+
+## pfq and ifq: why the closing output is compact
+
+The end of a `/pfq` session does not repeat the portal link, the edit hint or the security result, and it does not list token numbers nobody reads. The details live in the portal, so the result block keeps the batch name, the phases one per line, a one-line cost and the next steps. The three clean planning-close lines and the three clean batch-end check lines merge into `Closed` and `Checks` only when everything is clean, so a warning always keeps its own line. `Review` is not printed while `batchReview` is `off`. No setting exists for this, because the change affects only printed text and Git reverts it. The risk accepted is that a reader who wants the absolute batch path or the cache numbers has to open the portal.
