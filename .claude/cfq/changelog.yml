@@ -3,7 +3,21 @@
   branch: cfq/082-2026-12-18-compact-pfq-ifq-closing-output
   base: cfq/081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
   started: 2026-12-18
-  status: in-progress
+  status: done
+  finished: 2026-12-19
+  phases:
+    - phase: "01-close-line-merge"
+      status: "green"
+      summary: "planning close prints one Closed line when lint and telemetry are clean, and keeps the separate lines on a warning or error."
+    - phase: "02-finish-checks-line"
+      status: "green"
+      summary: "Added merge_clean_checks to cfq_finish.py and call it after attach_errors, so a clean batch end prints one Checks line."
+    - phase: "03-ifq-end-and-output-rules"
+      status: "green"
+      summary: "Described the Closed and Checks summary lines in the output rules, batch-end text and usage doc, and removed the Review off line from ifq Step 6."
+    - phase: "04-pfq-result-block-docs"
+      status: "green"
+      summary: "Rebuilt the pfq result block description in plan-park.md as a short field list with a compact Cost line, updated the usage doc, added the design-notes section and raised the version to 0.62.0."
 - batchNumber: 81
   batch: 081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
   branch: cfq/081-2026-12-15-tester-commit-gate-and-reporter-filter-guard
