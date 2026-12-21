@@ -1,3 +1,9 @@
+- batchNumber: 83
+  batch: 083-2026-12-19-dependency-aware-base-branch-fallback
+  branch: cfq/083-2026-12-19-dependency-aware-base-branch-fallback
+  base: cfq/082-2026-12-18-compact-pfq-ifq-closing-output
+  started: 2026-12-21
+  status: in-progress
 - batchNumber: 82
   batch: 082-2026-12-18-compact-pfq-ifq-closing-output
   branch: cfq/082-2026-12-18-compact-pfq-ifq-closing-output
