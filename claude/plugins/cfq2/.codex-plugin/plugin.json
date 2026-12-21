@@ -1,0 +1,14 @@
+{
+  "name": "cfq2",
+  "version": "0.1.0",
+  "description": "Plan with goals and acceptance criteria, park the plan, and let an orchestrator hand the packages to cheaper workers. Shares its queue with Claude Code.",
+  "author": {"name": "gumbaldi", "url": "https://github.com/gumbaldi"},
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "cfq2",
+    "shortDescription": "Plan, park and orchestrate work in packages.",
+    "developerName": "gumbaldi",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"]
+  }
+}

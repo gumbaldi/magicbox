@@ -12,6 +12,12 @@
       "description": "code-for-queue (cfq) — plan with an expensive model, implement with a cheap one, phased plans parked in a repo-local queue.",
       "source": "./claude/plugins/cfq",
       "category": "productivity"
+    },
+    {
+      "name": "cfq2",
+      "description": "Plan with goals, park the plan, and let an orchestrator hand the packages to cheaper workers. One queue for Claude Code and Codex. Successor of cfq, enable one of the two.",
+      "source": "./claude/plugins/cfq2",
+      "category": "productivity"
     }
   ]
 }

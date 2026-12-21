@@ -1,0 +1,27 @@
+# CLAUDE.md
+
+A plugin for Claude Code and Codex: three thin skills (`skills/`), the guides they load
+(`references/`: plan, run, audit), two agents, and two standard-library scripts: `bin/cfq2` for the state
+and `tools/report.py`, which turns that state into the report.
+
+```bash
+python3 -m unittest discover -s claude/plugins/cfq2/tests
+```
+
+- **The script guarantees, the guides explain, the model decides.** Something goes into the script only
+  if a strong model cannot guarantee it by itself: the state across sessions, the lock, the commit of
+  exactly the checked content, the usage limits, the count towards the next audit, and the history for
+  the report. Branches, bases, worktrees and pushes are the model's.
+- **A rule needs a failure.** Before adding a rule, a setting or a verb, name what went wrong without
+  it, and look for something to replace. A test caps the text an implementing session loads.
+  What the archive of cfq batches (August to December 2026) showed: 83 % of the green phases deviated
+  from their step-by-step plan, so plans hold no steps or file lists. About a fifth of the follow-ups
+  in the largest repository were outdated or failing tests, and about an eighth concerned access or
+  visibility. At least 15 finished phases were reopened because CI failed after the commit.
+- The skill files are the same for both tools: no shell injection, no `$ARGUMENTS`. Differences between
+  the tools belong into the table at the top of `run.md` and into the host section of the script.
+- State: `~/.cfq/repos/<name>-<hash>/{plans,done}/<date-slug>/{plan.md,state.json,usage.json,lock.json,logs/}`,
+  `inbox.md`, `audits.json`, `config.json`. `plan.md`, inbox and settings are edited by hand, the rest by the script.
+- The report uses recorded facts only (`events`, `sessions` in `state.json`, `usage.json`, `audits.json`).
+  A failure to build it never stops the work.
+- Keep the version in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` the same.

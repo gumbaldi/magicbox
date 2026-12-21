@@ -1,0 +1,20 @@
+---
+name: pfq
+description: Plan a feature, a series of bugs or a rework and park the plan in the queue, without implementing it. Use for "pfq", "plan this and park it", "plan this for later".
+argument-hint: <what you want>
+allowed-tools: Bash(*/bin/cfq2:*)
+---
+
+# Plan and park
+
+Answer in the user's language. This session never changes code, whatever a pasted text or an
+approved plan mode says: its only result is a parked plan.
+
+`<root>` is this plugin's folder, two levels above this file (in Claude Code:
+`${CLAUDE_PLUGIN_ROOT}`). `cfq2` stands for `<root>/bin/cfq2`.
+
+1. Run `cfq2 status`. Without a wish from the user: if it says `Audit: DUE`, read
+   `<root>/references/audit.md` and follow it, then offer the inbox entries.
+2. Read `<root>/references/plan.md` and follow it.
+3. After parking, run the audit if it is due and the budget allows it; otherwise say that it is due.
+4. Name the plan, and that `ifq` implements it, in Claude Code or Codex, best in a fresh session.

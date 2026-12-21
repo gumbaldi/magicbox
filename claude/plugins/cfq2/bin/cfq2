@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""cfq2 -- the few things a model cannot guarantee for a plan queue shared by Claude Code and Codex.
+
+It keeps the state in ~/.cfq, lets one session at a time work on a plan, commits only content whose
+checks passed, reads the usage limits, counts towards the next audit and records the history the
+report is built from. Everything that needs judgement is in the skills.
+Standard library only, Python 3.8+.
+"""
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+DEFAULTS = {
+    # Which models may orchestrate, and the worker for each kind of work ("<model> [<effort>]").
+    "models": {
+        "claude": {"orchestrator": ["sonnet", "opus", "fable"], "routine": "haiku", "integration": "sonnet",
+                   "complex": "sonnet", "reviewer": "sonnet"},
+        "codex": {"orchestrator": ["astra", "sol"], "routine": "gpt-6-luna high",
+                  "integration": "gpt-6.1-terra high", "complex": "gpt-6.3-astra medium",
+                  "reviewer": "gpt-6.3-astra medium"},
+    },
+    "maxParallelWorkers": 2,
+    "stopAtUsagePct": 90,
+    "contextLimit": 140000,
+    "language": "en",
+    "auditEvery": 50,  # commits; 0 switches the reminder off
+    "reportDir": "",  # default: reports/ in the queue folder
+}
+PARALLEL_RESERVE = 30  # workers run in parallel only this far below stopAtUsagePct
+LOCK_STALE_S = 1800
+NO_TESTS = re.compile(r"^(Ran 0 tests|collected 0 items|no tests ran|(# |ℹ )tests 0$)", re.M)
+ICONS = {"done": "✅", "open": "◻️", "blocked": "⛔", "skipped": "➖"}
+
+
+class Fail(Exception):
+    pass
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def home():
+    return pathlib.Path(os.environ.get("HOME") or pathlib.Path.home())
+
+
+def cfq_home():
+    return pathlib.Path(os.environ.get("CFQ_HOME") or home() / ".cfq")
+
+
+def read_json(path, default):
+    try:
+        return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    except ValueError as exc:
+        raise Fail(f"{path} is not valid JSON: {exc}")
+
+
+def write_json(path, data):
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def git(*args, cwd=None):
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if p.returncode:
+        raise Fail(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()}")
+    return p.stdout.strip()
+
+
+# --- queue --------------------------------------------------------------------------------------
+
+
+class Repo:
+    """All working copies of a repository share one queue, keyed by the common Git directory."""
+
+    def __init__(self):
+        self.root = pathlib.Path(git("rev-parse", "--show-toplevel")).resolve()
+        common = (pathlib.Path.cwd() / git("rev-parse", "--git-common-dir")).resolve()
+        self.path = common.parent if common.name == ".git" else common
+        key = hashlib.sha1(str(common).encode()).hexdigest()[:6]
+        self.dir = cfq_home() / "repos" / f"{self.path.name}-{key}"
+        self.inbox = self.dir / "inbox.md"
+
+    def config(self):
+        cfg = json.loads(json.dumps(DEFAULTS))
+        for path in (cfq_home() / "config.json", self.dir / "config.json"):
+            own = read_json(path, {})
+            for name, models in own.pop("models", {}).items():
+                cfg["models"].setdefault(name, {}).update(models)
+            cfg.update(own)
+        return cfg
+
+    def plans(self, where="plans"):
+        found = [Plan(f.parent) for f in sorted((self.dir / where).glob("*/plan.md"))]
+        return sorted(found, key=lambda p: (not p.state.get("branch"), not p.state.get("high")))
+
+    def find(self, name, *where):
+        plans = [p for w in where or ("plans",) for p in self.plans(w)]
+        hits = [p for p in plans if p.id == name] or [p for p in plans if name in p.id]
+        if len(hits) == 1:
+            return hits[0]
+        raise Fail(f"'{name}' matches {len(hits)} plans of: {', '.join(p.id for p in plans) or 'none'}")
+
+
+class Plan:
+    def __init__(self, path):
+        self.path, self.id = path, path.name
+        text = (path / "plan.md").read_text(encoding="utf-8")
+        self.title, self.packages = parse(text)
+        self.state = read_json(path / "state.json", {"packages": {}})
+        self.lock = read_json(path / "lock.json", {})
+
+    def package(self, number):
+        for p in self.packages:
+            if p["id"] == number.zfill(2):
+                return {"status": "open", **p, **self.state["packages"].get(p["id"], {})}
+        raise Fail(f"{self.id} has no package {number}")
+
+    def all(self):
+        return [self.package(p["id"]) for p in self.packages]
+
+    def update(self, number, **fields):
+        self.state["packages"].setdefault(number, {}).update(fields)
+        self.save()
+
+    def save(self):
+        """Also notes when which session worked on the plan; tools/cost.py reads that."""
+        for s in self.state.get("sessions", []):
+            if s["session"] == host()[1] and s["open"]:
+                s["to"] = now()
+        write_json(self.path / "state.json", self.state)
+
+    def event(self, number, event, **fields):
+        """The history the report is built from; nothing here comes from a model's memory."""
+        self.state.setdefault("events", []).append({"at": now(), "package": number, "event": event, **fields})
+
+    def session(self, kind):
+        name, sid = host()
+        for s in self.state.setdefault("sessions", []):
+            s["open"] = False
+        self.state["sessions"].append(
+            {"kind": kind, "host": name, "session": sid, "from": now(), "to": now(), "open": kind == "run"})
+        self.save()
+
+    def locked(self):
+        """The live session that holds the plan, if any."""
+        if not self.lock:
+            return None
+        path = transcript(self.lock["host"], self.lock["session"])
+        seen = max(self.lock["epoch"], path.stat().st_mtime if path else 0)
+        return self.lock if time.time() - seen < LOCK_STALE_S else None
+
+
+def parse(text):
+    """(title, packages) of a plan file; a heading inside a code fence is none."""
+    title, packages, fenced = "", [], False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        if fenced:
+            continue
+        heading = re.match(r"### (\d{2}) (.+)", line)
+        needs = re.match(r"Needs:(.*)", line)
+        if line.startswith("# ") and not title:
+            title = line[2:].strip()
+        elif heading:
+            if heading.group(1) in [p["id"] for p in packages]:
+                raise Fail(f"package number {heading.group(1)} is used twice")
+            packages.append({"id": heading.group(1), "title": heading.group(2).strip(), "needs": []})
+        elif needs and packages:
+            packages[-1]["needs"] = re.findall(r"\b\d{2}\b", needs.group(1))
+            unknown = set(packages[-1]["needs"]) - {p["id"] for p in packages[:-1]}
+            if unknown:
+                raise Fail(f"package {packages[-1]['id']} needs {', '.join(sorted(unknown))}, which is not an earlier package")
+    if not title or not packages:
+        raise Fail("a plan needs a '# Title' and packages headed '### 01 Title'")
+    return title, packages
+
+
+# --- host ---------------------------------------------------------------------------------------
+
+
+def host():
+    """(host, session id). A Codex started from Claude Code sees both variables; Codex is inside."""
+    if os.environ.get("CODEX_THREAD_ID"):
+        return "codex", os.environ["CODEX_THREAD_ID"]
+    return "claude", os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+
+
+def transcript(name, sid):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", sid or ""):
+        return None
+    if name == "codex":
+        base = pathlib.Path(os.environ.get("CODEX_HOME") or home() / ".codex")
+        found = list(base.glob(f"sessions/*/*/*/rollout-*-{sid}.jsonl"))
+    else:
+        found = list(home().glob(f".claude/projects/*/{sid}.jsonl"))
+    return max(found, key=lambda p: p.stat().st_mtime) if found else None
+
+
+def rows(path, needle):
+    if path and path.is_file():
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if needle in line:
+                    try:
+                        yield json.loads(line)
+                    except ValueError:
+                        pass
+
+
+def reading():
+    """(model, context tokens, [usage percentages]) of this session; None or [] where unknown."""
+    name, sid = host()
+    model, used, limits = None, None, {}
+    if name == "codex":
+        for row in rows(transcript(name, sid), '"token_'):
+            p = row.get("payload") or {}
+            if row.get("type") == "token_usage_record" and p.get("thread_id") == sid:
+                model, used = p.get("model"), (p.get("usage") or {}).get("input_tokens")
+            quota = p.get("rate_limits") or {}
+            if quota.get("limit_id") in (None, "codex"):
+                for w in filter(None, (quota.get("primary"), quota.get("secondary"))):
+                    expired = (w.get("resets_at") or time.time() + 1) < time.time()
+                    limits[w.get("window_minutes")] = 0 if expired else w.get("used_percent")
+        return model, used, [v for v in limits.values() if v is not None]
+    for row in rows(transcript(name, sid), '"usage"'):
+        msg = row.get("message") or {}
+        if row.get("type") == "assistant" and isinstance(msg.get("usage"), dict):
+            model = msg.get("model")
+            used = sum(msg["usage"].get(k) or 0 for k in
+                       ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    status = home() / ".claude" / ".ctx" / f"{sid}.json"
+    if sid and status.is_file():
+        data = read_json(status, {})
+        model = (data.get("model") or {}).get("id") or model
+        limits = {k: (v or {}).get("used_percentage") for k, v in (data.get("rate_limits") or {}).items()}
+    return model, used, [v for v in limits.values() if v is not None]
+
+
+def budget(cfg):
+    _, used, limits = reading()
+    top = max(limits) if limits else None
+    full = used is not None and used >= cfg["contextLimit"]
+    spent = top is not None and top >= cfg["stopAtUsagePct"]
+    parallel = top is not None and top < cfg["stopAtUsagePct"] - PARALLEL_RESERVE
+    return " · ".join([
+        "Budget: " + ("STOP" if full or spent else "OK"),
+        "context " + (f"{used // 1000}k of {cfg['contextLimit'] // 1000}k" if used is not None else "unknown"),
+        "usage limit " + (f"{top:.0f}% used" if top is not None else "unknown"),
+        f"workers at once: {cfg['maxParallelWorkers'] if parallel else 1}",
+    ])
+
+
+def audit_line(repo, cfg):
+    """Security, needless complexity and weak tests grow slowly, so a counter has to remember them."""
+    last = (read_json(repo.dir / "audits.json", []) or [None])[-1]
+    try:
+        count = int(git("rev-list", "--count", f"{last['commit']}..HEAD" if last else "HEAD", cwd=repo.root))
+    except Fail:  # the audited commit is gone, or there is no commit yet
+        count = cfg["auditEvery"]
+    since = f"{count} commits since the last one on {last['at'][:10]}" if last else f"none yet, {count} commits"
+    return f"Audit: {'DUE' if 0 < cfg['auditEvery'] <= count else 'not due'}, {since}"
+
+
+def update_report(folder):
+    """The report is a by-product and never stops the work."""
+    tool = pathlib.Path(__file__).resolve().parent.parent / "tools" / "report.py"
+    try:
+        p = subprocess.run([sys.executable, str(tool), str(folder)], capture_output=True, text=True, timeout=60)
+        print(p.stdout.strip() if p.returncode == 0 else f"Report not updated: {p.stderr.strip()[-300:]}")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"Report not updated: {exc}")
+
+
+# --- verbs --------------------------------------------------------------------------------------
+
+
+def show(plan):
+    held, packages = plan.locked(), plan.all()
+    done = {p["id"] for p in packages if p["status"] in ("done", "skipped")}
+    marks = [f"{len(done)}/{len(packages)}"] + ["high priority"] * bool(plan.state.get("high"))
+    marks += [f"in work: {held['host']}, {held['tree']}"] if held else ["started"] * bool(plan.state.get("branch"))
+    lines = [f"{plan.id} — {plan.title} ({', '.join(marks)})"]
+    for p in packages:
+        waits = [n for n in p["needs"] if n not in done]
+        extra = [f"waits for {', '.join(waits)}"] * bool(waits) + [p.get("commit", "")[:9], p.get("note", "")]
+        lines.append(" · ".join([f"  {ICONS[p['status']]} {p['id']} {p['title']}"] + [e for e in extra if e]))
+    return lines
+
+
+def cmd_status(args):
+    if args.all:
+        for d in sorted((cfq_home() / "repos").glob("*/repo.json")):
+            print(read_json(d, {})["path"])
+            for f in sorted(d.parent.glob("plans/*/plan.md")):
+                print("  " + show(Plan(f.parent))[0])
+        return
+    repo = Repo()
+    cfg = repo.config()
+    lines = []
+    for plan in [repo.find(args.plan, "plans", "done")] if args.plan else repo.plans():
+        lines += show(plan)
+        if args.plan:
+            lines += [f"Found in the diff of {p['id']}: {t}" for p in plan.all() for t in p.get("found", [])]
+            lines.append(f"Plan file: {plan.path / 'plan.md'}")
+    lines = lines or [f"No open plans for {repo.path.name}"]
+    if not args.plan:
+        lines.append(f"Inbox: {repo.inbox}")
+        if repo.inbox.is_file():
+            lines += ["  " + l for l in repo.inbox.read_text(encoding="utf-8").splitlines() if l.strip()]
+        lines.append(f"Settings: {json.dumps(cfg)}")
+        lines.append(f"  changed in {cfq_home() / 'config.json'} or, for this repository, {repo.dir / 'config.json'}")
+    print("\n".join(lines + [audit_line(repo, cfg), budget(cfg)]))
+
+
+def cmd_park(args):
+    repo = Repo()
+    text = pathlib.Path(args.file).read_text(encoding="utf-8")
+    title, _ = parse(text)
+    slug = re.sub(r"[^a-z0-9]+", "-", (args.name or title).lower()).strip("-")[:50].strip("-")
+    path = repo.dir / "plans" / f"{now()[:10]}-{slug}"
+    if path.exists() or (repo.dir / "done" / path.name).exists():
+        raise Fail(f"{path.name} exists; pass another --name")
+    write_json(repo.dir / "repo.json", {"path": str(repo.path)})
+    path.mkdir(parents=True)
+    (path / "plan.md").write_text(text, encoding="utf-8")
+    plan = Plan(path)
+    plan.state.update(plannedAt=git("rev-parse", "HEAD"), high=args.high)
+    plan.session("plan")
+    print("\n".join(["Parked"] + show(plan) + [f"Plan file: {path / 'plan.md'}", budget(repo.config())]))
+    update_report(plan.path)
+
+
+def cmd_start(args):
+    repo = Repo()
+    plan, cfg, (name, sid) = repo.find(args.plan), repo.config(), host()
+    models, model = cfg["models"][name], reading()[0]
+    if model and not any(m in model for m in models["orchestrator"]):
+        raise Fail(f"this session runs on {model}; implementing needs one of: {', '.join(models['orchestrator'])}")
+    for other in repo.plans():
+        held = other.locked()
+        ours = held and (other.id == plan.id or held["tree"] == str(repo.root))
+        if held and held["session"] != sid and ours and not args.takeover:
+            raise Fail(f"a {held['host']} session is working on {other.id} in {held['tree']}; "
+                       "if the user confirms that it is over, add --takeover")
+        if held and other.id != plan.id and (held["session"] == sid or ours):
+            (other.path / "lock.json").unlink()
+    write_json(plan.path / "lock.json",
+               {"host": name, "session": sid, "tree": str(repo.root), "at": now(), "epoch": time.time()})
+    plan.session("run")
+    workers = ", ".join(f"{k} = {v}" for k, v in models.items() if k != "orchestrator")
+    print("\n".join(show(plan) + [
+        f"Branch: {plan.state.get('branch') or 'none yet'}",
+        f"Planned at commit: {plan.state['plannedAt']}",
+        f"Working copy: {repo.root}",
+        f"Models: {workers}",
+        f"Language: {cfg['language']}",
+        f"Plan file: {plan.path / 'plan.md'}",
+        f"Inbox: {repo.inbox}",
+        audit_line(repo, cfg),
+        budget(cfg),
+    ]))
+    update_report(plan.path)
+
+
+def active(args):
+    """The plan this session holds, with the repository set to the plan's working copy."""
+    repo = Repo()
+    plan = repo.find(args.plan)
+    if plan.lock.get("session") != host()[1]:
+        raise Fail(f"this session has not started {plan.id}; run: cfq2 start {plan.id}")
+    write_json(plan.path / "lock.json", {**plan.lock, "epoch": time.time()})
+    repo.root = pathlib.Path(plan.lock["tree"])
+    branch = git("branch", "--show-current", cwd=repo.root)
+    if not plan.state.get("branch"):
+        if not branch:
+            raise Fail("not on a branch")
+        plan.state.update(branch=branch, base=git("rev-parse", "HEAD", cwd=repo.root))
+        plan.save()
+    if branch != plan.state["branch"]:
+        raise Fail(f"{repo.root} is on '{branch}', but {plan.id} belongs on '{plan.state['branch']}'")
+    return repo, plan
+
+
+def run(command, cwd, log, timeout, tail):
+    """Run one command. pipefail, so that a filter behind a test runner cannot hide its failure."""
+    began = time.time()
+    with open(log, "w", encoding="utf-8") as out:
+        p = subprocess.Popen(["bash", "-o", "pipefail", "-c", command], cwd=cwd, stdout=out,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            result = f"exit {p.wait(timeout=timeout)}"
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            result = "timeout"
+    text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
+    if result == "exit 0" and NO_TESTS.search(text):
+        result = "no tests ran"
+    ok, lines = result == "exit 0", text.splitlines()
+    print(f"$ {command}\n  {result}, {time.time() - began:.0f}s")
+    print("\n".join("  | " + l[:300] for l in lines[-(3 if ok else tail):]))
+    if len(lines) > tail:
+        print(f"  full output: {log}")
+    return ok
+
+
+def fails_without_change(repo, command, tests, log, timeout):
+    """Run the staged tests against the code before the change; they have to fail there."""
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="cfq2-"))
+    tree, links = tmp / "tree", []
+    try:
+        git("worktree", "add", "--quiet", "--detach", str(tree), "HEAD", cwd=repo.root)
+        git("checkout-index", "--force", f"--prefix={tree}/", "--", *tests, cwd=repo.root)
+        ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", cwd=repo.root)
+        for d in ignored.splitlines():
+            link = tree / d.rstrip("/")
+            if link.name in ("node_modules", ".venv", "venv") and link.parent.is_dir() and not link.exists():
+                link.symlink_to(repo.root / d.rstrip("/"))
+                links.append(link)
+        print("Against the code before the change, where this has to fail:")
+        return not run(command, tree, log, timeout, 15)
+    finally:
+        for link in links:
+            link.unlink()
+        subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo.root, capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def cmd_check(args):
+    repo, plan = active(args)
+    p = plan.package(args.package)
+    if bool(args.red) != bool(args.tests):
+        raise Fail("--red and --tests belong together")
+    unstaged = git("diff", "--name-only", cwd=repo.root)
+    if unstaged:
+        raise Fail(f"a check covers what will be committed; stage or drop first:\n{unstaged}")
+    tree = git("write-tree", cwd=repo.root)
+    logs = plan.path / "logs"
+    logs.mkdir(exist_ok=True)
+    began = time.time()
+    failed = [c for i, c in enumerate(args.run, 1) if not run(c, repo.root, logs / f"{p['id']}-{i}.log", args.timeout, 40)]
+    if args.red and not fails_without_change(repo, args.red, args.tests, logs / f"{p['id']}-red.log", args.timeout):
+        failed.append(f"without the change: {args.red}")
+    ok = not failed
+    if git("diff", "--name-only", cwd=repo.root) or git("write-tree", cwd=repo.root) != tree:
+        print("The checks changed files; review and stage them, then check again")
+        failed.append("the checks changed files")
+        ok = False
+    untracked = git("ls-files", "--others", "--exclude-standard", cwd=repo.root)
+    if untracked:
+        print("Untracked, so not part of the commit: " + ", ".join(untracked.splitlines()[:10]))
+    plan.event(p["id"], "check", ok=ok, failed=failed, red=bool(args.red), seconds=round(time.time() - began))
+    plan.update(p["id"], checked=tree if ok else None)
+    print("GREEN" if ok else "RED")
+    return 0 if ok else 1
+
+
+def cmd_commit(args):
+    repo, plan = active(args)
+    p = plan.package(args.package)
+    if not args.unchecked and p.get("checked") != git("write-tree", cwd=repo.root):
+        raise Fail("the staged content has not passed a check in exactly this form; run cfq2 check")
+    git("commit", "--quiet", "-F", str(pathlib.Path(args.message_file).resolve()), cwd=repo.root)
+    stat = [l.split("\t") for l in git("show", "--numstat", "--format=", "HEAD", cwd=repo.root).splitlines()]
+    plan.event(p["id"], "commit", files=len(stat), found=args.found or [], unchecked=args.unchecked or "",
+               added=sum(int(s[0]) for s in stat if s[0] != "-"), removed=sum(int(s[1]) for s in stat if s[1] != "-"))
+    plan.update(p["id"], status="done", commit=git("rev-parse", "HEAD", cwd=repo.root), found=args.found or [],
+                note=f"unchecked: {args.unchecked}" if args.unchecked else "")
+    print("\n".join(show(plan) + [budget(repo.config())]))
+
+
+def cmd_mark(args):
+    plan = Repo().find(args.plan)
+    number = plan.package(args.package)["id"]
+    plan.event(number, args.status, note=args.note)
+    plan.update(number, status=args.status, note=args.note)
+    print("\n".join(show(plan)))
+
+
+def cmd_finish(args):
+    repo, plan = active(args)
+    left = [p["id"] for p in plan.all() if p["status"] not in ("done", "skipped")]
+    if left:
+        raise Fail(f"packages not done: {', '.join(left)}")
+    if git("status", "--porcelain", "--untracked-files=no", cwd=repo.root):
+        raise Fail("uncommitted changes in tracked files")
+    logs = plan.path / "logs"
+    logs.mkdir(exist_ok=True)
+    if not all([run(c, repo.root, logs / f"final-{i}.log", args.timeout, 40) for i, c in enumerate(args.run, 1)]):
+        raise Fail("the final check is red; the plan stays open")
+    plan.state["finished"] = {"at": now(), "review": args.review, "checks": args.run}
+    plan.save()
+    (plan.path / "lock.json").unlink()
+    (repo.dir / "done").mkdir(exist_ok=True)
+    plan.path.rename(repo.dir / "done" / plan.id)
+    print(f"Finished {plan.id} on {plan.state['branch']}, {plan.state['base'][:9]}..HEAD")
+    print(audit_line(repo, repo.config()))
+    update_report(repo.dir / "done" / plan.id)
+
+
+def cmd_stop(args):
+    for plan in Repo().plans():
+        if plan.lock.get("session") == host()[1]:
+            plan.save()
+            (plan.path / "lock.json").unlink()
+            print("\n".join(show(plan)))
+            update_report(plan.path)
+
+
+def cmd_audited(args):
+    repo = Repo()
+    write_json(repo.dir / "repo.json", {"path": str(repo.path)})
+    audits = read_json(repo.dir / "audits.json", [])
+    audits.append({"at": now(), "commit": git("rev-parse", "HEAD"), "result": args.result,
+                   "host": host()[0], "session": host()[1]})
+    write_json(repo.dir / "audits.json", audits)
+    print(audit_line(repo, repo.config()))
+    update_report(repo.dir)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="cfq2", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="verb", required=True)
+
+    def verb(name, func, text, *names):
+        p = sub.add_parser(name, help=text)
+        for n in names:
+            p.add_argument(n)
+        p.set_defaults(func=func)
+        return p
+
+    p = verb("status", cmd_status, "open plans, inbox, settings and budget")
+    p.add_argument("plan", nargs="?")
+    p.add_argument("--all", action="store_true", help="every repository")
+    p = verb("park", cmd_park, "put a drafted plan into the queue", "file")
+    p.add_argument("--name")
+    p.add_argument("--high", action="store_true")
+    p = verb("start", cmd_start, "take the plan for this session and working copy", "plan")
+    p.add_argument("--takeover", action="store_true", help="the user confirmed that the other session is over")
+    p = verb("check", cmd_check, "run commands on the staged content", "plan", "package")
+    p.add_argument("--run", action="append", required=True, metavar="COMMAND")
+    p.add_argument("--red", metavar="COMMAND", help="has to fail with only --tests applied to the old code")
+    p.add_argument("--tests", nargs="+", metavar="PATH")
+    p.add_argument("--timeout", type=int, default=1800)
+    p = verb("commit", cmd_commit, "commit a package whose exact content passed", "plan", "package")
+    p.add_argument("--message-file", required=True)
+    p.add_argument("--found", action="append", metavar="DEFECT", help="found in the diff although checks were green")
+    p.add_argument("--unchecked", metavar="REASON", help="no command can check this change")
+    p = verb("mark", cmd_mark, "reopen, block or skip a package", "plan", "package")
+    p.add_argument("status", choices=["open", "blocked", "skipped"])
+    p.add_argument("--note", required=True)
+    p = verb("finish", cmd_finish, "run the final check and archive the plan", "plan")
+    p.add_argument("--run", action="append", required=True, metavar="COMMAND")
+    p.add_argument("--review", required=True, help="result of the independent review")
+    p.add_argument("--timeout", type=int, default=3600)
+    verb("stop", cmd_stop, "release the plan, it stays in the queue")
+    p = verb("audited", cmd_audited, "record a finished audit of the repository")
+    p.add_argument("--result", required=True, help="what it found, in one or two sentences")
+
+    args = parser.parse_args()
+    try:
+        return args.func(args) or 0
+    except (Fail, OSError) as exc:
+        print(f"cfq2: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
