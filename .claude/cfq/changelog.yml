@@ -1,3 +1,9 @@
+- batchNumber: 84
+  batch: 084-2026-12-20-lean-planning-opus-orchestrator
+  branch: cfq/084-2026-12-20-lean-planning-opus-orchestrator
+  base: cfq/083-2026-12-19-dependency-aware-base-branch-fallback
+  started: 2026-12-21
+  status: in-progress
 - batchNumber: 83
   batch: 083-2026-12-19-dependency-aware-base-branch-fallback
   branch: cfq/083-2026-12-19-dependency-aware-base-branch-fallback
