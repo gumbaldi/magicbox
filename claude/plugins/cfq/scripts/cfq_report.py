@@ -6,6 +6,7 @@
 #        cfq_report.py summary <batch-dir>
 #        cfq_report.py check-times <repo-root>
 #        cfq_report.py gates <repo-root> [--last N] [--json]
+#        cfq_report.py compare <batch-dir-a> <batch-dir-b> [--json]
 """Implementation reports per batch. The report lives in the batch directory and travels with it.
 
 Ported from cfq-report.sh -- a port, not a redesign: the CLI contract (verbs, argument order,
@@ -596,6 +597,126 @@ def cmd_gates(args):
     print("\n".join(lines) if lines else "no finished batches")
 
 
+# ---- compare: two batches side by side -------------------------------------------------------
+
+_COST_KEYS = ("turns", "output", "billable_in", "cache_read")
+
+
+def _cost_of(records, layer_names):
+    """`{turns, output, billable_in, cache_read, byModel}` summed over `layer_names` of every
+    telemetry record in `records`; a figure no record carries is `None`, never `0`, and `byModel`
+    is `{model: {the four figures}}` from each layer's own `by_model`."""
+    figures = {k: [] for k in _COST_KEYS}
+    by_model = {}
+    for rec in records:
+        for name in layer_names:
+            layer = phase_layer_sums(rec)[name]
+            for k in _COST_KEYS:
+                figures[k].append(_num(layer.get(k)))
+            models = layer.get("by_model")
+            for model, t in (models.items() if isinstance(models, dict) else ()):
+                if isinstance(t, dict):
+                    slot = by_model.setdefault(model, dict.fromkeys(_COST_KEYS))
+                    for k in _COST_KEYS:
+                        v = _num(t.get(k))
+                        if v is not None:
+                            slot[k] = (slot[k] or 0) + v
+    cost = {k: _sum_or_none(figures[k]) for k in _COST_KEYS}
+    cost["byModel"] = {m: by_model[m] for m in sorted(by_model)}
+    return cost
+
+
+def _compare_side(dir_):
+    """The compare figures of one batch directory (open or under `impl/done/`); exits 1 with a
+    message naming the directory when its report.json is missing or unreadable."""
+    f = os.path.join(dir_, "report.json")
+    try:
+        data = json.loads(pathlib.Path(f).read_text())
+    except (OSError, ValueError):
+        errors.die(f"no readable report.json in {dir_}")
+    if not isinstance(data, dict):
+        errors.die(f"no readable report.json in {dir_}")
+    entries = [p for p in data.get("phases", []) if isinstance(p, dict) and not is_skip_entry(p)] \
+        if isinstance(data.get("phases"), list) else []
+    planning = data.get("planning") if isinstance(data.get("planning"), dict) else None
+    tels = [p["telemetry"] for p in entries if isinstance(p.get("telemetry"), dict)]
+    finish = data.get("finish") if isinstance(data.get("finish"), dict) else {}
+    goal = finish.get("goalCheck")
+
+    testers = [p["tester"] for p in entries if isinstance(p.get("tester"), dict)]
+    plan_errors = [len(t["planErrors"]) for t in testers if isinstance(t.get("planErrors"), list)]
+    deviations = [len(p["deviations"]) for p in entries if isinstance(p.get("deviations"), list)]
+    active = [_num(t.get("active_s")) for t in tels]
+    rework = {
+        "redAttempts": sum(1 for p in entries if p.get("status") == "red") if entries else None,
+        "fixRounds": _sum_or_none(_num(t.get("fixRounds")) for t in testers),
+        "escalations": sum(len(p["escalations"]) for p in entries
+                           if isinstance(p.get("escalations"), list)) if entries else None,
+        "planErrors": _sum_or_none(plan_errors),
+        "accepted": sum(1 for t in testers if isinstance(t.get("accepted"), dict)) if testers else None,
+        "deviations": _sum_or_none(deviations),
+    }
+    return {
+        "batch": render.jq_alt(data.get("batch"), os.path.basename(os.path.normpath(dir_))),
+        "planStyle": queue.read_plan_style(pathlib.Path(dir_)),
+        "phases": {
+            "green": sum(1 for p in entries if p.get("status") == "green"),
+            "red": sum(1 for p in entries if p.get("status") == "red"),
+            "skipped": skipped_count(dir_),
+        },
+        "goalCheck": goal if goal in ("pass", "fail") else None,
+        "cost": {
+            "planning": _cost_of([planning] if planning is not None else [], LAYER_NAMES),
+            "implementation": _cost_of(tels, _IMPL_LAYER_NAMES),
+        },
+        "rework": rework,
+        "activeSeconds": {
+            "planning": _num(planning.get("active_s")) if planning is not None else None,
+            "implementation": _sum_or_none(active),
+        },
+    }
+
+
+def _compare_rows(a, b):
+    """`[metric, a, b]` rows of the text table; a missing figure is `-`."""
+    def row(label, get):
+        return [label, _cell(get(a)), _cell(get(b))]
+
+    rows = [row("plan style", lambda s: s["planStyle"]),
+            row("phases green", lambda s: s["phases"]["green"]),
+            row("phases red", lambda s: s["phases"]["red"]),
+            row("phases skipped", lambda s: s["phases"]["skipped"]),
+            row("goal check", lambda s: s["goalCheck"])]
+    for part in ("planning", "implementation"):
+        for k in _COST_KEYS:
+            rows.append(row(f"{part} {k}", lambda s, part=part, k=k: s["cost"][part][k]))
+        models = sorted(set(a["cost"][part]["byModel"]) | set(b["cost"][part]["byModel"]))
+        for m in models:
+            def fig(s, part=part, m=m):
+                t = s["cost"][part]["byModel"].get(m)
+                return None if t is None else "/".join(_cell(t[k]) for k in _COST_KEYS[:3])
+            rows.append(row(f"{part} {m} (turns/output/in)", fig))
+    for k in ("redAttempts", "fixRounds", "escalations", "planErrors", "accepted", "deviations"):
+        rows.append(row(f"rework {k}", lambda s, k=k: s["rework"][k]))
+    for part in ("planning", "implementation"):
+        rows.append(row(f"active seconds {part}", lambda s, part=part: s["activeSeconds"][part]))
+    return rows
+
+
+def cmd_compare(args):
+    """Print two batches side by side, as JSON (`--json`: `{"a": {...}, "b": {...}}`) or one
+    aligned table with a metric column and one column per batch: planning style, phase counts,
+    the goal check, planning and implementation cost (per model too), rework and active time.
+    A missing figure is `null` / `-`, never `0`."""
+    a, b = _compare_side(args.a), _compare_side(args.b)
+    if args.json:
+        print(render.dump_json({"a": a, "b": b}))
+        return
+    lines = text.table(_compare_rows(a, b), headers=["metric", f"a: {a['batch']}", f"b: {b['batch']}"],
+                       aligns=["l", "r", "r"])
+    print("\n".join(lines))
+
+
 # ---- argument parsing ------------------------------------------------------------------------
 
 def build_parser():
@@ -636,6 +757,12 @@ def build_parser():
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_gates)
 
+    p = sub.add_parser("compare")
+    p.add_argument("a")
+    p.add_argument("b")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_compare)
+
     return parser
 
 
@@ -651,7 +778,8 @@ def main(argv):
             f"last-failure <batch-dir> <phase-slug> | "
             f"summary <batch-dir> | "
             f"check-times <repo-root> | "
-            f"gates <repo-root> [--last N] [--json]"
+            f"gates <repo-root> [--last N] [--json] | "
+            f"compare <batch-dir-a> <batch-dir-b> [--json]"
         )
     func(args)
 

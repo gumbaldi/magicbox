@@ -73,6 +73,33 @@ of the phase. At the end of the batch it runs the goal check from `.batch-contex
 asks whether to add a fix phase, finish with the failure recorded, or stop; the result is stored as
 `goalCheck` in the batch's `report.json`.
 
+### Comparing lean and detailed planning
+
+To find out whether lean planning is cheaper at the same quality, run one real feature twice from the
+same starting point, once per style. The queue's overlap check would make a second batch in the same
+checkout wait for the first, so the second run uses its own git worktree.
+
+1. Pick one real feature and note the start commit (`git rev-parse HEAD`).
+2. Create a second worktree of the repository at that commit: `git worktree add ../<repo>-lean <commit>`.
+   `.claude/cfq/` is git-ignored, so the worktree starts with an empty queue of its own, and `bin/cfq`
+   registers the worktree path as a separate repository.
+3. Set the style for that worktree only: `bin/cfq settings set planStyle lean --repo <worktree>`. The
+   original checkout stays on `detailed`.
+4. Plan the feature in both with the same briefing text and the same interview depth, so the planners
+   see equal input.
+5. Write one acceptance test for the feature outside both worktrees, before either run starts, and
+   run it on both results. It is the only quality measure that neither plan style has shaped.
+6. Implement the detailed batch under a model from `orchestratorModels`, the lean one under a model
+   from `leanOrchestratorModels`.
+7. Compare the finished batches: `bin/cfq report compare <detailed-batch-dir> <lean-batch-dir>`
+   prints one table with planning style, phase counts, the goal check, planning and implementation
+   cost (also per model), rework and active time; `--json` prints the same figures for a script. Both
+   directories may be open or under `impl/done/`, in different repositories.
+
+One run is an anecdote, not a result. Note differences between the runs that the table cannot show:
+which models were available, and how warm the cache was. Merge at most one of the two branches, and
+remove the extra worktree afterwards with `git worktree remove <worktree>`.
+
 ### The preflight and the inbox
 
 `/pfq` fetches its read-only preflight when the command loads (`preflightInjection`, default on), so

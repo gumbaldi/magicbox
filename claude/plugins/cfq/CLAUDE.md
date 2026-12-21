@@ -274,7 +274,8 @@ split, and `bin/cfq telemetry show --session`'s `layers` object. The split parti
 `attributionAgent`, so `subagent_explore` holds every non-worker sub-agent, tester and proof-reader
 turns included; only `layers` shows those two apart. A planning record also carries
 `critique_corrections` and `dry_run_hits`; `bin/cfq report gates <repo-root>` prints them next to
-each check's cost for the last finished batches.
+each check's cost for the last finished batches. `bin/cfq report compare <batch-dir-a> <batch-dir-b>` puts two batches side by side
+(planning style, cost per model for planning and implementation, rework, goal check, active time).
 
 A record also carries `active_s`, the active working time: the responses of the session and of
 every attributed sub-agent are sorted by timestamp and the gaps of at most `ACTIVE_GAP_S` (300)

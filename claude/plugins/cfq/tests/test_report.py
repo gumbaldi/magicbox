@@ -682,6 +682,91 @@ class TestReport(CfqTestCase):
         self.assertIn("-", out.splitlines()[-1])
         self.assertNotIn("None", out)
 
+    # ---- compare report ---------------------------------------------------------------------
+
+    def _compare_layers(self, main_models, worker_models=None):
+        gl = self._gl
+        layer = lambda turns, out, bin_, models: {  # noqa: E731
+            "turns": turns, "output": out, "billable_in": bin_, "cache_read": 7,
+            "by_model": {m: {"turns": turns, "output": out, "billable_in": bin_, "cache_read": 7}
+                         for m in models}}
+        return {"main": layer(10, 100, 1000, main_models),
+                "main_explore": {}, "worker": layer(20, 200, 2000, worker_models or ["sonnet"]),
+                "worker_explore": {}, "tester": gl(2, 50), "proofread": {}}
+
+    def _compare_batch(self, name, style, goal_check, with_rework):
+        batch = self._batch(name)
+        if style == "lean":
+            (batch / ".planStyle").write_text("lean")
+        planning = {"layers": self._compare_layers(["opus"]), "active_s": 600}
+        red = {"phase": "01-a", "status": "red", "telemetry": {"layers": self._compare_layers(["sonnet"]), "active_s": 50}}
+        green = {"phase": "01-a", "status": "green", "deviations": ["d1", "d2"],
+                 "telemetry": {"layers": self._compare_layers(["sonnet"]), "active_s": 100},
+                 "tester": {"fixRounds": 1, "planErrors": [{"item": "x"}]} if with_rework else
+                 {"fixRounds": 0, "planErrors": []}}
+        phases = [red, green] if with_rework else [green]
+        data = {"batch": name, "planning": planning, "phases": phases}
+        if goal_check:
+            data["finish"] = {"goalCheck": goal_check}
+        (batch / "report.json").write_text(json.dumps(data))
+        return batch
+
+    def _compare(self, a, b, *extra):
+        return self.run_cfq("report", "compare", str(a), str(b), *extra)
+
+    def test_compare_json_puts_both_batches_side_by_side(self):
+        lean = self._compare_batch("001-lean", "lean", "pass", True)
+        detailed = self._compare_batch("002-detailed", "detailed", None, False)
+        out = json.loads(self._compare(detailed, lean, "--json").stdout)
+        self.assertEqual(set(out), {"a", "b"})
+        a, b = out["a"], out["b"]
+        self.assertEqual((a["batch"], a["planStyle"], a["goalCheck"]), ("002-detailed", "detailed", None))
+        self.assertEqual((b["batch"], b["planStyle"], b["goalCheck"]), ("001-lean", "lean", "pass"))
+        self.assertEqual(a["phases"], {"green": 1, "red": 0, "skipped": 0})
+        self.assertEqual(b["phases"], {"green": 1, "red": 1, "skipped": 0})
+        self.assertEqual(a["cost"]["planning"], {
+            "turns": 32, "output": 300, "billable_in": 3050, "cache_read": 14,
+            "byModel": {"opus": {"turns": 10, "output": 100, "billable_in": 1000, "cache_read": 7},
+                        "sonnet": {"turns": 20, "output": 200, "billable_in": 2000, "cache_read": 7}}})
+        impl_b = b["cost"]["implementation"]
+        self.assertEqual((impl_b["turns"], impl_b["output"]), (64, 600))
+        self.assertEqual(sorted(impl_b["byModel"]), ["sonnet"])
+        self.assertEqual(b["rework"], {"redAttempts": 1, "fixRounds": 1, "escalations": 0,
+                                       "planErrors": 1, "accepted": 0, "deviations": 2})
+        self.assertEqual(a["rework"]["redAttempts"], 0)
+        self.assertEqual(a["rework"]["fixRounds"], 0)
+        self.assertEqual(a["activeSeconds"], {"planning": 600, "implementation": 100})
+        self.assertEqual(b["activeSeconds"], {"planning": 600, "implementation": 150})
+
+    def test_compare_shows_null_for_a_missing_figure(self):
+        batch = self._batch("003-bare")
+        (batch / "report.json").write_text(json.dumps({"batch": "003-bare", "phases": []}))
+        side = json.loads(self._compare(batch, batch, "--json").stdout)["a"]
+        self.assertIsNone(side["cost"]["planning"]["turns"])
+        self.assertIsNone(side["cost"]["implementation"]["output"])
+        self.assertIsNone(side["activeSeconds"]["planning"])
+        self.assertIsNone(side["rework"]["redAttempts"])
+        self.assertIsNone(side["goalCheck"])
+
+    def test_compare_text_prints_one_aligned_table(self):
+        lean = self._compare_batch("001-lean", "lean", "pass", True)
+        detailed = self._compare_batch("002-detailed", "detailed", None, False)
+        out = self._compare(detailed, lean).stdout
+        lines = out.splitlines()
+        self.assertIn("metric", lines[0])
+        self.assertIn("a: 002-detailed", lines[0])
+        self.assertIn("b: 001-lean", lines[0])
+        goal = [ln for ln in lines if "goal check" in ln][0]
+        self.assertTrue(goal.split()[-1] == "pass" and "-" in goal)
+        self.assertNotIn("None", out)
+
+    def test_compare_exits_1_when_a_report_is_missing(self):
+        good = self._compare_batch("001-lean", "lean", "pass", False)
+        empty = self._batch("004-empty")
+        proc = self._compare(good, empty)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(str(empty), proc.stderr)
+
 # ---- phase 01: derivation helpers cfq_report.py's summary and the portal funnel through --
 # pure functions over a phase dict, no batch directory, no subprocess.
 
