@@ -231,7 +231,7 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
             "planBlockedPlugins", "grillMode", "useMattpocockGrilling", "usePonytailAudit",
             "codeLanguage", "docLanguages", "docLevel", "conversationLevel",
             "workerModels", "exploreEffort", "exploreEffortComplex", "planProofRead",
-            "dialogLines",
+            "dialogLines", "planStyle", "leanOrchestratorModels",
         ]:
             self.assertTrue(
                 k in out["planningPolicy"] or k in out["language"],
@@ -289,6 +289,8 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         self.assertEqual(policy["exploreEffortComplex"], "high", msg=f"{out}")
         self.assertIs(policy["planProofRead"], True, msg=f"{out}")
         self.assertEqual(policy["dialogLines"], 15, msg=f"{out}")
+        self.assertEqual(policy["planStyle"], "detailed", msg=f"{out}")
+        self.assertEqual(policy["leanOrchestratorModels"], ["opus", "fable"], msg=f"{out}")
 
         # an empty workerModels falls back to orchestratorModels (default ["sonnet"])
         (reg / ".claude" / "cfq" / "settings.json").write_text(
@@ -296,6 +298,13 @@ sys.exit(subprocess.run([sys.executable, str(d / "cfq_settings_real.py"), *sys.a
         )
         out = self.json_out(self._run_pf(str(reg)))
         self.assertEqual(out["planningPolicy"]["workerModels"], ["sonnet"], msg=f"{out}")
+
+        # an empty leanOrchestratorModels falls back to orchestratorModels
+        (reg / ".claude" / "cfq" / "settings.json").write_text(
+            json.dumps({"leanOrchestratorModels": []})
+        )
+        out = self.json_out(self._run_pf(str(reg)))
+        self.assertEqual(out["planningPolicy"]["leanOrchestratorModels"], ["sonnet"], msg=f"{out}")
 
     # ---- statusLines (batch 035 phase 08) -----------------------------------------------------
 

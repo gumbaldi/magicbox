@@ -137,6 +137,13 @@ def cmd_park(args):
     else:
         priority_file.unlink(missing_ok=True)
 
+    # .planStyle exists only for a lean batch; no flag leaves whatever a first park wrote.
+    plan_style_file = d / ".planStyle"
+    if args.plan_style == "lean":
+        plan_style_file.write_text("lean\n")
+    elif args.plan_style == "detailed":
+        plan_style_file.unlink(missing_ok=True)
+
     depends_file = d / ".dependsOn"
     if args.depends:
         depends_file.write_text("\n".join(args.depends) + "\n")
@@ -166,6 +173,7 @@ def build_parser():
     parser.add_argument("priority")
     parser.add_argument("depends", nargs="*")
     parser.add_argument("--from-plan", dest="from_plan", action="append", default=None)
+    parser.add_argument("--plan-style", dest="plan_style", choices=["detailed", "lean"], default=None)
     parser.set_defaults(func=cmd_park)
     return parser
 

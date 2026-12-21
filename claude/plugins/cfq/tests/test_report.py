@@ -320,8 +320,9 @@ class TestReport(CfqTestCase):
             }],
         })
         out = self._summary(batch)
-        self.assertEqual(list(out), ["batch", "finished", "phases", "totals", "layers", "models",
+        self.assertEqual(list(out), ["batch", "planStyle", "finished", "phases", "totals", "layers", "models",
                                      "efforts", "deviations", "checks"])
+        self.assertEqual(out["planStyle"], "detailed")
         self.assertEqual(list(out["layers"]),
                          ["planning", "orchestrator", "worker", "tester", "explorer", "worker_explorer"])
         self.assertEqual(out["layers"], {
@@ -337,6 +338,11 @@ class TestReport(CfqTestCase):
         self.assertEqual(out["models"], ["opus", "sonnet"])
         self.assertEqual(out["efforts"], ["high", "medium"])
         self.assertEqual(out["finished"], "2026-01-11T11:00:00+01:00")
+
+    def test_summary_carries_plan_style_of_a_lean_batch(self):
+        batch = self._write_report("2026-01-13-lean", {"phases": []})
+        (batch / ".planStyle").write_text("lean\n")
+        self.assertEqual(self._summary(batch)["planStyle"], "lean")
 
     def test_summary_classic_batch_has_no_worker_layers(self):
         batch = self._write_report("2026-01-12-classic", {

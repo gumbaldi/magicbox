@@ -111,7 +111,8 @@ Behaviour lives in the SKILL.md prose — the scripts only supply numbers and st
 path/layout helpers: `cfq_lib/paths.py` — pure path functions, no I/O — and `cfq_layout.py`, which
 owns directory creation and the Git-state policy below):
 `impl/` holds the phase-plan batches (`<YYYY-MM-DD>-<topic>/NN-slug.md`, `.priority`
-(optional, present only when the batch is flagged and then contains exactly `high`), `.dependsOn`
+(optional, present only when the batch is flagged and then contains exactly `high`), `.planStyle`
+(optional, present only for a lean batch and then contains exactly `lean`; written by `park --plan-style`, read through `cfq_lib/queue.py`'s `read_plan_style`), `.dependsOn`
 (optional, one batch directory name per line — blocks this batch
 until every named one is in `impl/done/`; an unresolvable name is reported, never blocking),
 `report.json` (per-phase implementation report plus telemetry — a phase entry also carries

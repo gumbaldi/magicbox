@@ -454,6 +454,14 @@ def check_priority(d, batch_name, findings):
             findings.append(f"{batch_name}: priority: .priority is '{p}', want high or no file")
 
 
+def check_plan_style(d, batch_name, findings):
+    style_file = d / ".planStyle"
+    if style_file.is_file():
+        p = style_file.read_text().strip()
+        if p != "lean":
+            findings.append(f"{batch_name}: plan-style: .planStyle is '{p}', want lean or no file")
+
+
 def check_batch_context(d, batch_name, findings, warn_findings, all_files):
     ctx_file = d / ".batch-context.md"
     if not ctx_file.is_file():
@@ -554,6 +562,7 @@ def cmd_lint(args):
 
     check_numbering(all_files, batch_name, findings)
     check_priority(d, batch_name, findings)
+    check_plan_style(d, batch_name, findings)
     check_batch_context(d, batch_name, findings, warn_findings, all_files)
     check_depends(d, batch_name, warn_findings)
 

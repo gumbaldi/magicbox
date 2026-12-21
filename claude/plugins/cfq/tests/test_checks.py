@@ -262,6 +262,37 @@ x
             f"clean batch missing depends warning: {out}",
         )
 
+    def test_plan_style_marker_lint(self):
+        qdir = self._repos_dir / "stylerepo" / ".claude" / "cfq"
+        qdir.mkdir(parents=True)
+        target = self._repos_dir / "style-target"
+        target.touch()
+        batch = qdir / "2026-01-02-style"
+        batch.mkdir()
+        (batch / ".batch-context.md").write_text("# Batch Context\n\n## Goal\nDoes a thing.\n")
+        self._write(batch / "01-a.md", f"""# Phase A
+## Size
+M
+## Context
+x
+## Affected Files
+- `{target}` (ändern)
+## Changes
+x
+## Verification
+`bash tests/foo.sh` must exit 0
+""")
+        proc = self.run_cfq("lint", str(batch))
+        self.assertEqual(_rule_count(proc.stdout + proc.stderr, "plan-style"), 0, "no file is clean")
+        (batch / ".planStyle").write_text("lean\n")
+        proc = self.run_cfq("lint", str(batch))
+        self.assertEqual(_rule_count(proc.stdout + proc.stderr, "plan-style"), 0, "lean is clean")
+        (batch / ".planStyle").write_text("fancy\n")
+        proc = self.run_cfq("lint", str(batch))
+        out = proc.stdout + proc.stderr
+        self.assertEqual(_rule_count(out, "plan-style"), 1, out)
+        self.assertIn("2026-01-02-style: plan-style: .planStyle is 'fancy', want lean or no file", out)
+
     def _changes_steps_batch(self, repo, changes, with_changes_heading=True):
         qdir = self._repos_dir / repo / ".claude" / "cfq"
         qdir.mkdir(parents=True)

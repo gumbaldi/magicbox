@@ -218,7 +218,7 @@ class TelemetryTest(CfqTestCase):
             "cc_version", "from", "until", "wallclock_s", "active_s", "turns", "input", "output",
             "cache_read", "cache_creation", "billable_in", "Bash",
             "subagent_worker", "subagent_explore", "count", "since", "settled", "rev",
-            "critique_corrections", "dry_run_hits",
+            "critique_corrections", "dry_run_hits", "plan_style",
         }
         leaves = set(_leaf_keys(rec1))
         extra = leaves - allowed
@@ -947,6 +947,18 @@ class TelemetryTest(CfqTestCase):
                     json.loads((self.batch / "report.json").read_text())["planning"]):
             self.assertEqual((rec["critique_corrections"], rec["dry_run_hits"]), (2, 1))
             self.assertIsInstance(rec["critique_corrections"], int)
+
+    def test_records_carry_plan_style(self):
+        self._record(str(self.batch), "planning")
+        self.assertEqual(self._last_record()["plan_style"], "detailed")
+        self._record(str(self.batch), "phase", "01-foo")
+        self.assertEqual(self._last_record()["plan_style"], "detailed")
+        (self.batch / ".planStyle").write_text("lean\n")
+        self._record(str(self.batch), "planning")
+        self.assertEqual(self._last_record()["plan_style"], "lean")
+        self.assertEqual(json.loads((self.batch / "report.json").read_text())["planning"]["plan_style"], "lean")
+        self._record(str(self.batch), "phase", "01-foo")
+        self.assertEqual(self._last_record()["plan_style"], "lean")
 
     def test_planning_record_without_depth(self):
         self._record(str(self.batch), "planning")

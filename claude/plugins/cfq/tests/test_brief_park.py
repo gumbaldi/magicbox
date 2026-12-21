@@ -702,6 +702,25 @@ class ParkTest(CfqTestCase):
             after.count("# BEGIN cfq-managed"), 1, "exclude block not exactly once",
         )
 
+    def test_park_plan_style_marker(self):
+        batchdir = self.parkrepo / ".claude/cfq/impl/2026-01-04-style"
+        marker = batchdir / ".planStyle"
+        self._park("2026-01-04-style", "normal")
+        self.assertFalse(marker.exists(), "no flag on a new batch writes no .planStyle")
+        self.run_cfq("park", str(self.parkrepo), "2026-01-04-style", "normal", "--plan-style", "lean",
+                     home=self.park_home, check=True)
+        self.assertEqual(marker.read_text().strip(), "lean")
+        self._park("2026-01-04-style", "normal")
+        self.assertEqual(marker.read_text().strip(), "lean", "a park without the flag leaves .planStyle")
+        self.run_cfq("park", str(self.parkrepo), "2026-01-04-style", "normal", "--plan-style", "detailed",
+                     home=self.park_home, check=True)
+        self.assertFalse(marker.exists(), "--plan-style detailed removes .planStyle")
+
+    def test_park_invalid_plan_style_rejected(self):
+        proc = self.run_cfq("park", str(self.parkrepo), "2026-01-04-bad", "normal", "--plan-style", "fancy",
+                            home=self.park_home)
+        self.assertNotEqual(proc.returncode, 0)
+
     def test_park_invalid_priority_rejected(self):
         proc = self.run_cfq(
             "park", str(self.parkrepo), "2026-01-03-bad", "nope", home=self.park_home,

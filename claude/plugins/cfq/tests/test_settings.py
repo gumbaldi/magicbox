@@ -453,6 +453,22 @@ class SettingsTest(CfqTestCase):
         self.assertEqual(listed["exploreEffortComplex"], "high")
         self.assertIs(listed["planProofRead"], True)
 
+    # 5l. planStyle / leanOrchestratorModels
+    def test_05l_plan_style_and_lean_orchestrator_models(self):
+        listed = self.json_out(self.run_cfq("settings", "list", home=self.home))
+        self.assertEqual(listed["planStyle"], "detailed")
+        self.assertEqual(listed["leanOrchestratorModels"], ["opus", "fable"])
+        for key, env in (("planStyle", "CFQ_PLAN_STYLE"),
+                         ("leanOrchestratorModels", "CFQ_LEAN_ORCHESTRATOR_MODELS")):
+            with self.subTest(key=key):
+                desc = self.json_out(self.run_cfq("settings", "describe", key, home=self.home))
+                self.assertEqual(desc["scope"], ["global", "repo"])
+                self.assertEqual(desc["env"], env)
+        self.run_cfq("settings", "set", "planStyle", "lean", home=self.home, check=True)
+        self.assertEqual(self.run_cfq("settings", "get", "planStyle", home=self.home).stdout.strip(), "lean")
+        proc = self.run_cfq("settings", "set", "planStyle", "fancy", home=self.home)
+        self.assertNotEqual(proc.returncode, 0, msg="set planStyle fancy should fail")
+
         efforts = ["low", "medium", "high", "xhigh", "max"]
         for key in ("workerEffort", "testerEffort", "exploreEffort", "exploreEffortComplex"):
             with self.subTest(key=key):
@@ -1330,9 +1346,9 @@ class SettingsTest(CfqTestCase):
                 "planExploreModel", "planExploreModelComplex", "implExploreModel",
                 "implExploreModelComplex", "planSessionEffort", "implSessionEffort",
                 "workerModels", "workerEffort", "testerModel", "testerEffort",
-                "exploreEffort", "exploreEffortComplex",
+                "exploreEffort", "exploreEffortComplex", "leanOrchestratorModels",
             },
-            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead", "dialogLines"},
+            "planning": {"grillMode", "useMattpocockGrilling", "planBlockedPlugins", "auditBarrier", "preflightInjection", "planProofRead", "dialogLines", "planStyle"},
             "implementation": {
                 "orchestratorMode", "strictWorkerReport", "testerStrictReport", "testerCommitGate", "onePhasePerSession", "branchPerBatch", "baseBranchStrategy",
                 "implBlockedPlugins",

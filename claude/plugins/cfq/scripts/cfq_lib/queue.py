@@ -2,7 +2,7 @@
 second-caller module for cfq_scan.py and cfq_queue_overlap.py (both enumerate batch directories
 and apply the same batch-name predicate). Directory enumeration, the batch-name predicate and
 marker-file reading only -- no formatting, no ranking, no report logic; those stay in the callers.
-Marker files read here: `.priority`, `.dependsOn`, `.batch-context.md`.
+Marker files read here: `.priority`, `.planStyle`, `.dependsOn`, `.batch-context.md`.
 """
 
 import re
@@ -31,6 +31,15 @@ def read_priority(batch_dir):
     if not f.is_file():
         return ""
     return "high" if f.read_text().strip() == "high" else ""
+
+
+def read_plan_style(batch_dir):
+    """"lean" if .planStyle contains exactly that (after trimming), "detailed" otherwise --
+    a missing file, or any other content."""
+    f = batch_dir / ".planStyle"
+    if f.is_file() and f.read_text().strip() == "lean":
+        return "lean"
+    return "detailed"
 
 
 def read_section_full(batch_dir, heading, sep=" "):

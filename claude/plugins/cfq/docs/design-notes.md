@@ -1233,3 +1233,9 @@ The broader idea of running every verification line while planning stays an open
 ## pfq and ifq: why the closing output is compact
 
 The end of a `/pfq` session does not repeat the portal link, the edit hint or the security result, and it does not list token numbers nobody reads. The details live in the portal, so the result block keeps the batch name, the phases one per line, a one-line cost and the next steps. The three clean planning-close lines and the three clean batch-end check lines merge into `Closed` and `Checks` only when everything is clean, so a warning always keeps its own line. `Review` is not printed while `batchReview` is `off`. No setting exists for this, because the change affects only printed text and Git reverts it. The risk accepted is that a reader who wants the absolute batch path or the cache numbers has to open the portal.
+
+## Lean planning style: why it is stored per batch and carried on records
+
+`planStyle` decides how `/pfq` plans a new batch, but the batch keeps the style it was planned in, in its `.planStyle` marker (present only for a lean batch, then exactly `lean`). A lean batch holds phase files without steps, and a detailed worker or tester cannot run them, so a batch must run in the style it was planned in. Because the marker lives in the batch directory, the setting can be switched back to `detailed` at any time without breaking lean batches that are already parked; the switch is the rollback.
+
+Planning and phase telemetry records carry the style as `plan_style`, and `report summary` prints it as `planStyle`. Whether lean planning is cheaper at the same quality is unproven, so the two styles have to be comparable afterwards from the records alone, without reading marker files of batches that may already be archived.

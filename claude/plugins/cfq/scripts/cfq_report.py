@@ -271,7 +271,8 @@ def cmd_summary(args):
     counts, whole-batch totals, the five disjoint cost layers (`planning`, `orchestrator`,
     `worker`, `explorer`, `worker_explorer` -- they add up to `totals`, nothing is subtracted),
     the models and efforts used, the deviations de-duplicated with a count, and `checks`
-    (`{total, skipped}`, the planned checks of all phase entries). Exits 1 with no output when the
+    (`{total, skipped}`, the planned checks of all phase entries), and `planStyle` (`lean` or
+    `detailed`, from the batch's `.planStyle` marker). Exits 1 with no output when the
     batch has no report.json."""
     dir_ = args.dir
     f = os.path.join(dir_, "report.json")
@@ -339,6 +340,7 @@ def cmd_summary(args):
     totals = {k: sum(layer[k] for layer in layers.values()) for k in _SUMMARY_KEYS}
     print(render.dump_json({
         "batch": render.jq_alt(data.get("batch"), ""),
+        "planStyle": queue.read_plan_style(pathlib.Path(dir_)),
         "finished": batch_finished(data),
         "phases": {
             "total": sum(1 for p in phases if not is_skip_entry(p)),

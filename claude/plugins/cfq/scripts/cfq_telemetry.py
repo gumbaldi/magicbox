@@ -35,6 +35,7 @@ from cfq_lib import errors  # noqa: E402
 from cfq_lib import paths as cfq_lib_paths  # noqa: E402
 from cfq_lib import render  # noqa: E402
 from cfq_lib import check_timings  # noqa: E402
+from cfq_lib import queue as cfq_queue  # noqa: E402
 from cfq_lib.proc import cfq_run, settings_get  # noqa: E402
 from cfq_lib.proc import git as proc_git  # noqa: E402
 from cfq_tester import verifications  # noqa: E402
@@ -568,6 +569,7 @@ def cmd_record_phase_or_planning(dir_, kind, phase, depth="", preflight="", crit
 
     batch = pathlib.Path(dir_).name
     rec = build_record(tf, since, kind, phase, batch, repo, subagents_dir=subagent_dir())
+    rec["plan_style"] = cfq_queue.read_plan_style(pathlib.Path(dir_))
     if kind == "planning":
         rec["interview_depth"] = depth
         rec["phase_count"] = _phase_count(dir_)

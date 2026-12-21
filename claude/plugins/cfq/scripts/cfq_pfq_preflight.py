@@ -148,6 +148,8 @@ def build_result(repo, injected=False):
             "useMattpocockGrilling": settings["useMattpocockGrilling"],
             "usePonytailAudit": settings["usePonytailAudit"],
             "planProofRead": settings["planProofRead"],
+            "planStyle": settings["planStyle"],
+            "leanOrchestratorModels": settings["leanOrchestratorModels"] or settings["orchestratorModels"] or settings["implModels"],
             "dialogLines": settings["dialogLines"],
         },
         "language": {

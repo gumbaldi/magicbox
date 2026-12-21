@@ -126,6 +126,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | `planModels` | `CFQ_PLAN_MODELS` | `opus,fable` | global, repo | models allowed to plan; a mismatch only warns |
 | `implModels` | `CFQ_IMPL_MODELS` | `sonnet,haiku` | global, repo | models allowed to implement; a mismatch aborts `ifq`. It is also the last fallback of an empty `workerModels`. The default `orchestratorModels` already keeps the `/ifq` session itself on Sonnet |
 | `orchestratorModels` | `CFQ_ORCHESTRATOR_MODELS` | `sonnet` | global, repo | models the orchestrator session itself is allowed to run under; an explicitly empty list falls back to `implModels` |
+| `leanOrchestratorModels` | `CFQ_LEAN_ORCHESTRATOR_MODELS` | `opus,fable` | global, repo | models the `/ifq` session may run under for a lean batch; an explicitly empty list falls back to `orchestratorModels`, then `implModels` |
 | `allowAnyModel` | `CFQ_ALLOW_ANY_MODEL` | `false` | global, repo | lifts both model checks above |
 | `planExploreModel` | `CFQ_PLAN_EXPLORE_MODEL` | `haiku` | global, repo | model pfq's research subagents run on |
 | `planExploreModelComplex` | `CFQ_PLAN_EXPLORE_MODEL_COMPLEX` | `sonnet` | global, repo | model for pfq's Explore agents whose task is to judge rather than to locate |
@@ -140,6 +141,7 @@ Grouped exactly as `settings menu` groups them — same eight ids, same fixed or
 | `exploreEffort` | `CFQ_EXPLORE_EFFORT` | `medium` | global, repo | effort of `/pfq` and `/ifq` Explore agents that locate |
 | `exploreEffortComplex` | `CFQ_EXPLORE_EFFORT_COMPLEX` | `high` | global, repo | effort of `/pfq` and `/ifq` Explore agents that judge |
 | `planProofRead` | `CFQ_PLAN_PROOF_READ` | `true` | global, repo | `/pfq`'s post-write audit also runs a proof-reading agent over every phase planned for a model below the default worker; `false` skips it |
+| `planStyle` | `CFQ_PLAN_STYLE` | `detailed` | global, repo | how `/pfq` plans a new batch: `detailed` (step lists and checks for a cheaper worker) or `lean` (goal, acceptance and risk per phase; a lean orchestrator writes the steps just before each phase). Each batch keeps the style it was planned in, in its `.planStyle` marker |
 
 ### Planning
 
@@ -297,7 +299,7 @@ restate a field list inline — read the field here, then read it back from the 
 - **`bin/cfq preflight-plan <repo-root> [--injected]`** — `{status, repo: {root, known}, planningPolicy:
   {planModels, workerModels, allowAnyModel, planExploreModel, planExploreModelComplex,
   exploreEffort, exploreEffortComplex, planBlockedPlugins, grillMode, useMattpocockGrilling,
-  usePonytailAudit, planProofRead, dialogLines}, language: {codeLanguage, docLanguages,
+  usePonytailAudit, planProofRead, planStyle, leanOrchestratorModels, dialogLines}, language: {codeLanguage, docLanguages,
   docLevel, conversationLevel}, queue: {openBatches: [{name, priority, open, dependsOn}]}, maintenance: {status, n},
   security: {available}, reporting: {reportDir, htmlReport}}`. `status`: `OK` or `NO_REPO` (only
   `repo.root`/`.known` set then). With `--injected` (the call `commands/pfq.md` runs when the command
