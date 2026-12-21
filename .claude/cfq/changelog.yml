@@ -3,7 +3,15 @@
   branch: cfq/083-2026-12-19-dependency-aware-base-branch-fallback
   base: cfq/082-2026-12-18-compact-pfq-ifq-closing-output
   started: 2026-12-21
-  status: in-progress
+  status: done
+  finished: 2026-12-21
+  phases:
+    - phase: "01-dependency-aware-fallback"
+      status: "green"
+      summary: "The chainTip fallback now ranks batch branches by how many unmerged dependency branches they lack and recommends dependencyTip or fewestMissing; tests added and adjusted."
+    - phase: "02-document-rule-and-bump-version"
+      status: "green"
+      summary: "Documented the dependency-aware base-branch fallback (two new baseSource values, question wording, design rationale, settings row) and raised the plugin version to 0.63.0."
 - batchNumber: 82
   batch: 082-2026-12-18-compact-pfq-ifq-closing-output
   branch: cfq/082-2026-12-18-compact-pfq-ifq-closing-output
