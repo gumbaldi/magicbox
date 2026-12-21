@@ -54,6 +54,16 @@ phase may not be planned. A phase without the heading runs on the default model,
 `workerModels`. An empty `workerModels` falls back to `orchestratorModels`, then to `implModels`.
 `bin/cfq lint` checks the name against that list.
 
+### Lean planning
+
+With the setting `planStyle` at `lean`, `/pfq` still runs the interview and the check of the phase cut,
+but writes per phase only the goal, the acceptance criteria and the main risk, plus one goal check for
+the whole batch in `.batch-context.md`. It writes no step lists, file lists or check commands, and it
+skips the post-write audit and the proofreading agent. The hand-off names the first entry of
+`leanOrchestratorModels` for `/ifq`, because a stronger model writes the details just before each phase
+starts. The setting only affects batches planned after the change; a parked batch keeps the style it was
+planned in. To switch back, run `bin/cfq settings set planStyle detailed`.
+
 ### The preflight and the inbox
 
 `/pfq` fetches its read-only preflight when the command loads (`preflightInjection`, default on), so

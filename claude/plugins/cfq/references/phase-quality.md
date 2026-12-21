@@ -1,6 +1,8 @@
 # Phase Quality: Test-First, Risk Flags, Bundled Verification
 
-Read unconditionally in **Language and Cut Phases**, before any phase's Changes and Verification
+A lean batch reads `<plugin-root>/references/plan-lean.md` instead of this file; that reference names
+the rules of this file that apply to it. For a detailed batch this file is read unconditionally in
+**Language and Cut Phases**, before any phase's Changes and Verification
 text is written — not only for a phase that moves, extracts, or reuses existing logic verbatim, or
 introduces non-trivial logic of its own (a branch, a loop, a parser, a multi-step resolution chain,
 an adapter). Rules 1-4 name their own trigger condition inline, so a phase outside that condition

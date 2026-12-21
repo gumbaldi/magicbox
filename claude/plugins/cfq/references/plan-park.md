@@ -26,6 +26,9 @@ the plugin's `README.md`.
 `bin/cfq park` writes `status.json` (every phase `open`); after renaming, adding or removing a phase
 file, re-run `bin/cfq park` so a `status:` lint finding clears.
 
+A lean batch (`planningPolicy.planStyle` is `lean`) passes `--plan-style lean` to `bin/cfq park`; the
+phase files then follow `<plugin-root>/references/plan-lean.md`.
+
 `bin/cfq park` writes `.priority`/`.dependsOn` (**Queue Check**'s dependencies, if any; `.priority`
 only when **Start Block**'s flag answer was high), ensures the git-exclude entry, registers the
 repo — idempotent. `--from-plan` may repeat, once per chosen inbox entry (**Inbox**) and once per entry the
@@ -55,7 +58,8 @@ this order:
 - `Security`: the detail of the `Security` line printed at **Park**; only when it names findings. A
   result of "no findings" or an unavailable check prints no line here.
 - `Cost`: `<interview depth> · <n> turns · <m> out`, for example `thorough grilling · 76 turns · 98k out`.
-- `Handoff`: `/clear` → `/model <first implModels>` → `/ifq`.
+- `Handoff`: `/clear` → `/model <first implModels>` → `/ifq`; for a lean batch
+  `/model <first leanOrchestratorModels>` instead.
 
 There is no `Portal` or `Edit` line: `planning close` already printed the portal link, and
 `docs/usage.md` ("Editing the plan") says the plan files are plain Markdown that the user may edit by

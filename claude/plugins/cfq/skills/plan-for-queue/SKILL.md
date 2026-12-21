@@ -157,7 +157,7 @@ list + S/M/L sizes); no dedicated confirmation question gates the write, that ga
 phase-file skeleton), always, before writing any phase's Changes and Verification text. For each phase, estimate **Size** `S`/`M`/`L` and write the `## Size` heading
 per `phase-quality.md` rule 5. Per phase, decide the
 optional `## Model` heading per that file's rule 8, from `planningPolicy.workerModels`. Print `Phases` once
-written — no phase file is written to disk yet, that's **Park**, after **Self-Critique of the
+written. `planningPolicy.planStyle` is `lean` → read `${CLAUDE_PLUGIN_ROOT}/references/plan-lean.md` in place of `phase-quality.md` and `phase-template.md` and follow it through **Close and Report**. No phase file is written to disk yet, that's **Park**, after **Self-Critique of the
 Phase Cut**.
 
 ## Step 9 — Self-Critique of the Phase Cut
@@ -185,14 +185,14 @@ Write `NN-<slug>.md` per phase into `batchDir` — all phase files in one respon
 `Write` tool; everything else here goes through `bin/cfq`. Write `<batch-dir>/.batch-context.md` —
 follow `batch-context.md` (read in Group B). Then `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" park
 "<repo-root>" "<batch-dir-name>" "<high|normal>" [<dependsOn-entry>...] [--from-plan
-<entry-path>]...` — argument detail in the same section; `--from-plan` is passed once per chosen
+<entry-path>]... [--plan-style lean]` — argument detail in the same section; `--plan-style lean` is passed for a lean batch; `--from-plan` is passed once per chosen
 (**Inbox**) or covered, non-struck (**Closing Question**) entry, naming its path so it moves into
 `plan/done/`. Print four status lines (wording in **Park Mechanics**): `Park`,
 `Batch Context`, `Git Exclude`, `Registry`.
 
 ## Step 11 — Post-Write Audit
 
-Follow **The Post-Write Audit** of the self-critique reference. Print `Phase Audit`: `✅` with the count and `no findings`, or `⚠️` per correction as a `   └ ` sub-line, then `Proof-Read` the same way (`➖` when it did not run).
+A lean batch follows `plan-lean.md` instead. Otherwise follow **The Post-Write Audit** of the self-critique reference. Print `Phase Audit`: `✅` with the count and `no findings`, or `⚠️` per correction as a `   └ ` sub-line, then `Proof-Read` the same way (`➖` when it did not run).
 
 ## Step 12 — Maintenance
 

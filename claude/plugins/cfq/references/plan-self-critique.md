@@ -116,7 +116,8 @@ never sees: a phase whose `Verification` depends on a file only a later phase cr
 `Dependencies` section pointing forward or at nothing. This section is that check against reality.
 
 - **When.** After **Park** has written every phase file and `.batch-context.md`, before
-  `bin/cfq planning close`. Runs unconditionally, every session, including a single-phase batch — a one-phase batch
+  `bin/cfq planning close`. Runs for every detailed batch, including a single-phase batch; a lean batch skips it per
+  `<plugin-root>/references/plan-lean.md`, and the Self-Critique of the Phase Cut stays unconditional. A one-phase batch
   still gets its `Dependencies` and `Verification` checked against reality. The audit is a barrier
   and runs as an ordered procedure:
   1. `bin/cfq batch audit "<batch-dir>" start`.
