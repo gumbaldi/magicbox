@@ -262,12 +262,35 @@ def _qualifies(creator, prefix):
     return not creator["own"] or creator["slug"][:2] < prefix
 
 
+def check_acceptance(name, text, findings):
+    """A lean phase needs at least one `- start -> action -> result` bullet in `## Acceptance`."""
+    section = extract_section(text, "Acceptance") if has_heading(text, "Acceptance") else ""
+    if not any(line.startswith("- ") and ("→" in line or "->" in line)
+               for line in section.split("\n")):
+        findings.append(
+            f"{name}: acceptance: ## Acceptance needs at least one "
+            "'- start → action → result' bullet"
+        )
+
+
+def check_placeholder(name, text, warn_findings):
+    in_fence = False
+    for i, line in enumerate(text.split("\n"), 1):
+        if line.startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and PLACEHOLDER_RE.search(line):
+            warn_findings.append(f"warn: {name}: placeholder: line {i}: {line.strip()[:60]}")
+            break
+
+
 def lint_open_file(f, findings, warn_findings, impl_models=None, creators=None,
-                   relaxed=False, next_pending=None):
+                   relaxed=False, next_pending=None, lean=False):
     """`impl_models` is the repo's `workerModels` list, or None when it could not be read (the
     caller has warned once already, so `## Model` goes unchecked). `creators` is
     collect_creators()'s map; `relaxed` is true for a batch without `.planning` and
-    `next_pending` the slug of its next pending phase (stale-new is warn-only for that one)."""
+    `next_pending` the slug of its next pending phase (stale-new is warn-only for that one).
+    `lean` is true for a lean batch: a phase without `## Changes` there is not filled in yet and
+    is checked only for what the planner writes."""
     creators = creators or {}
     name = f.name
     text = f.read_text()
@@ -276,6 +299,18 @@ def lint_open_file(f, findings, warn_findings, impl_models=None, creators=None,
 
     if not any(line.startswith("# ") for line in text.split("\n")):
         findings.append(f"{name}: title: missing # heading")
+
+    if lean and not has_heading(text, "Changes"):
+        for heading in ("Goal", "Acceptance", "Risk", "Size"):
+            if not has_heading(text, heading):
+                findings.append(f"{name}: sections: missing {heading} heading")
+        check_acceptance(name, text, findings)
+        if not has_heading(text, "Summary"):
+            warn_findings.append(f"warn: {name}: summary-missing: no ## Summary section")
+        check_placeholder(name, text, warn_findings)
+        if not has_heading(text, "Out of Scope"):
+            warn_findings.append(f"warn: {name}: out-of-scope-missing: no ## Out of Scope section")
+        return
 
     for heading in ("Context", "Affected Files", "Changes", "Verification", "Size"):
         if not has_heading(text, heading):
@@ -375,16 +410,13 @@ def lint_open_file(f, findings, warn_findings, impl_models=None, creators=None,
                 f"(guideline {HAIKU_MAX_STEPS} steps, {HAIKU_MAX_FILES} files)"
             )
 
-    in_fence = False
-    for i, line in enumerate(text.split("\n"), 1):
-        if line.startswith("```"):
-            in_fence = not in_fence
-        elif not in_fence and PLACEHOLDER_RE.search(line):
-            warn_findings.append(f"warn: {name}: placeholder: line {i}: {line.strip()[:60]}")
-            break
+    check_placeholder(name, text, warn_findings)
 
     if not has_heading(text, "Out of Scope"):
         warn_findings.append(f"warn: {name}: out-of-scope-missing: no ## Out of Scope section")
+
+    if lean:
+        check_acceptance(name, text, findings)
 
 
 def check_numbering(all_files, batch_name, findings):
@@ -475,6 +507,17 @@ def check_batch_context(d, batch_name, findings, warn_findings, all_files):
         findings.append(f"{batch_name}: batch-context: ## Goal section is empty")
         return
 
+    if cfq_queue.read_plan_style(d) == "lean":
+        goal_check = extract_section(ctx_text, "Goal Check") if has_heading(ctx_text, "Goal Check") else ""
+        has_cmd = any(
+            line.startswith("```") or re.search(r"`[^`]+`", line) for line in goal_check.split("\n")
+        )
+        if not (has_cmd and re.search(r"expect|PASS|exit 0|prints|must", goal_check, re.IGNORECASE)):
+            findings.append(
+                f"{batch_name}: goal-check: lean batch needs a ## Goal Check with a command "
+                "and an expected result"
+            )
+
     bodies = {
         name: extract_section(ctx_text, name) if has_heading(ctx_text, name) else ""
         for name in ("Background", "Approach")
@@ -547,8 +590,10 @@ def cmd_lint(args):
         next_pending = phase_state.next_pending(d)
     except phase_state.PhaseStateError:
         next_pending = None
+    lean = cfq_queue.read_plan_style(d) == "lean"
     for f in files:
-        lint_open_file(f, findings, warn_findings, impl_models, creators, relaxed, next_pending)
+        lint_open_file(f, findings, warn_findings, impl_models, creators, relaxed, next_pending,
+                       lean)
 
     if not relaxed:
         try:

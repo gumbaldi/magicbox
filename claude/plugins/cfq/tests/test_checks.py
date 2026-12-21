@@ -1226,6 +1226,150 @@ x
         self.assertIn(": batch-context: .batch-context.md missing ## Goal heading", out)
 
 
+class LeanPhaseLintTest(PhaseDirsStatus, CfqTestCase):
+    """A lean batch's unfilled phase is checked only for what the planner writes; a filled one
+    against the full rules; a lean batch also needs a goal check."""
+
+    CONTEXT = (
+        "# Batch Context\n\n## Goal\nDoes a thing.\n\n## Goal Check\n```bash\ntrue\n```\n"
+        "Expected: exit 0.\n"
+    )
+    UNFILLED = """# Phase
+## Summary
+A thing.
+## Size
+S
+## Goal
+Do it.
+## Acceptance
+- empty queue → run lint → OK
+- Failure case: broken file → run lint → finding
+## Risk
+Low.
+## Out of Scope
+Nothing.
+## Dependencies
+None.
+"""
+
+    def _lint(self, phase, lean=True, context=None):
+        batch = self._repos_dir / "leanrepo" / ".claude" / "cfq" / "2026-01-10-lean"
+        batch.mkdir(parents=True)
+        if lean:
+            (batch / ".planStyle").write_text("lean\n")
+        (batch / "01-a.md").write_text(phase)
+        (batch / ".batch-context.md").write_text(self.CONTEXT if context is None else context)
+        proc = self.run_cfq("lint", str(batch))
+        return batch.name, proc.returncode, proc.stdout + proc.stderr
+
+    def _filled(self, extra=""):
+        target = self._repos_dir / "lean-target"
+        target.touch()
+        return self.UNFILLED + f"""## Context
+x
+## Affected Files
+- `{target}` (ändern)
+## Changes
+1. x
+## Verification
+`bash tests/foo.sh` must exit 0
+""" + extra
+
+    def test_unfilled_phase_is_clean(self):
+        _, code, out = self._lint(self.UNFILLED)
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK 1 phases", out)
+
+    def test_unfilled_without_acceptance_heading(self):
+        _, code, out = self._lint(self.UNFILLED.replace("## Acceptance", "## Other"))
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("acceptance:", out)
+
+    def test_unfilled_acceptance_without_arrow(self):
+        text = self.UNFILLED.replace("- empty queue → run lint → OK\n", "- plain bullet\n")
+        text = text.replace("- Failure case: broken file → run lint → finding", "- Failure case: x")
+        _, code, out = self._lint(text)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("acceptance:", out)
+
+    def test_ascii_arrow_counts(self):
+        text = self.UNFILLED.replace("→", "->")
+        _, code, out = self._lint(text)
+        self.assertEqual(code, 0, out)
+
+    def test_unfilled_without_goal_or_risk(self):
+        for heading in ("Goal", "Risk"):
+            with self.subTest(heading=heading):
+                batch = self._repos_dir / f"leanrepo-{heading}" / ".claude" / "cfq" / "2026-01-10-lean"
+                batch.mkdir(parents=True)
+                (batch / ".planStyle").write_text("lean\n")
+                (batch / "01-a.md").write_text(self.UNFILLED.replace(f"## {heading}\n", "## Other\n"))
+                (batch / ".batch-context.md").write_text(self.CONTEXT)
+                proc = self.run_cfq("lint", str(batch))
+                out = proc.stdout + proc.stderr
+                self.assertNotEqual(proc.returncode, 0, out)
+                self.assertIn(f"sections: missing {heading} heading", out)
+
+    def test_filled_without_verification(self):
+        text = self._filled().split("## Verification")[0]
+        _, code, out = self._lint(text)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("sections: missing Verification heading", out)
+
+    def test_filled_without_acceptance(self):
+        _, code, out = self._lint(self._filled().replace("## Acceptance", "## Other"))
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("acceptance:", out)
+
+    def test_filled_is_clean(self):
+        _, code, out = self._lint(self._filled())
+        self.assertEqual(code, 0, out)
+
+    def test_detailed_batch_without_changes_keeps_sections_finding(self):
+        _, code, out = self._lint(self.UNFILLED, lean=False)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("sections: missing Changes heading", out)
+        self.assertNotIn("acceptance:", out)
+
+    def test_lean_batch_without_goal_check(self):
+        _, code, out = self._lint(self.UNFILLED, context="# Batch Context\n\n## Goal\nx.\n")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("goal-check:", out)
+
+    def test_goal_check_without_command_or_expectation(self):
+        base = "# Batch Context\n\n## Goal\nx.\n\n## Goal Check\n"
+        for body in ("Expected: exit 0.\n", "```bash\ntrue\n```\n"):
+            with self.subTest(body=body):
+                batch = self._repos_dir / f"gc{len(body)}" / ".claude" / "cfq" / "2026-01-10-lean"
+                batch.mkdir(parents=True)
+                (batch / ".planStyle").write_text("lean\n")
+                (batch / "01-a.md").write_text(self.UNFILLED)
+                (batch / ".batch-context.md").write_text(base + body)
+                proc = self.run_cfq("lint", str(batch))
+                out = proc.stdout + proc.stderr
+                self.assertNotEqual(proc.returncode, 0, out)
+                self.assertIn("goal-check:", out)
+
+    def test_detailed_batch_needs_no_goal_check(self):
+        target = self._repos_dir / "lean-target"
+        target.touch()
+        text = f"""# Phase
+## Size
+S
+## Context
+x
+## Affected Files
+- `{target}` (ändern)
+## Changes
+1. x
+## Verification
+`bash tests/foo.sh` must exit 0
+"""
+        _, code, out = self._lint(text, lean=False, context="# Batch Context\n\n## Goal\nx.\n")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("goal-check", out)
+
+
 class TestPhaseTemplate(PhaseDirsStatus, CfqTestCase):
     """`references/phase-template.md` stays in the form `bin/cfq lint` and `bin/cfq brief` read."""
     TITLE = "<Imperative one-sentence title, no phase number>"
