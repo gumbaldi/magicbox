@@ -63,6 +63,38 @@ NO_PATH_PHASE = LEFT_OUT_PHASE.replace(
 
 GREP_COMMAND = "grep -c needle CLAUDE.md"
 
+LEAN_PHASE = """# Phase L
+
+## Summary
+
+Lean phase, filled in.
+
+## Goal
+
+Feature exists.
+
+## Acceptance
+
+- An empty tree -> write feature.txt -> the file holds one line
+- A staged tree -> run the check -> it prints 1
+
+## Changes
+
+1. Write `feature.txt`.
+2. Stage the file.
+3. Run the check.
+
+## Verification
+
+```bash
+python3 -c "print(1)"
+```
+
+Expected: prints 1.
+"""
+
+RED_COMMAND = "red-at-HEAD: python3 -m unittest tests.test_x"
+
 
 class TesterTest(CfqTestCase):
     """`tester brief|report|verdict`: what the checker gets, how its result is stored and what
@@ -417,6 +449,105 @@ class TesterTest(CfqTestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(self.report_file.exists())
         self.assertEqual(self._rejected(), 0)
+
+    # ---- red at HEAD and acceptance --------------------------------------------------------
+
+    def _stage_test_file(self):
+        path = self.repo / "tests" / "test_x.py"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("pass\n")
+        self._git("add", "tests/test_x.py")
+        self.commit_file.write_text(json.dumps(
+            {"phase": "01-a", "message": "Build\n", "tree": self._tree()}))
+
+    def _red_check(self, ok=True, observed="1 failed at HEAD"):
+        return {"command": RED_COMMAND, "expected": "a test fails at HEAD",
+                "observed": observed, "ok": ok}
+
+    def _plain_check(self):
+        return {"command": COMMAND, "expected": "prints 1.", "observed": "1", "ok": True}
+
+    def test_brief_names_a_staged_test_file_and_requires_red_at_head(self):
+        self._stage_test_file()
+        brief = self._brief_json()
+        self.assertEqual(brief["redAtHead"], {
+            "testFiles": ["tests/test_x.py"], "exempt": None, "required": True})
+
+    def test_brief_exempts_a_phase_without_behaviour_change(self):
+        self._stage_test_file()
+        self.phase_file.write_text(
+            PHASE.replace("Expected: prints 1.", "Expected: prints 1.\n\nNo behaviour change: docs only"))
+        brief = self._brief_json()
+        self.assertEqual(brief["redAtHead"]["exempt"], "docs only")
+        self.assertFalse(brief["redAtHead"]["required"])
+        self.assertEqual(brief["redAtHead"]["testFiles"], ["tests/test_x.py"])
+
+    def test_brief_without_a_staged_test_file_requires_nothing(self):
+        brief = self._brief_json()
+        self.assertEqual(brief["redAtHead"], {"testFiles": [], "exempt": None, "required": False})
+
+    def test_brief_recognises_test_file_name_patterns(self):
+        for name in ("test_a.py", "a_test.go", "a.test.js", "a.spec.ts", "tests/a.txt",
+                     "src/__tests__/a.js", "spec/a.rb"):
+            with self.subTest(name=name):
+                path = self.repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x\n")
+                self._git("add", name)
+                self.assertIn(name, self._brief_json()["redAtHead"]["testFiles"])
+                self._git("reset", "-q", "--", name)
+        self.assertEqual(self._brief_json()["redAtHead"]["testFiles"], [])
+
+    def test_required_red_at_head_check_is_demanded_under_strict_report(self):
+        self._stage_test_file()
+        self._brief()
+        error = self._assert_error(self._report(), "MALFORMED_REPORT")
+        self.assertIn("red-at-HEAD", error["detail"])
+        self.assertEqual(self._rejected(), 1)
+        proc = self._report(checks=[self._plain_check(), self._red_check()])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.report_file.exists())
+
+    def test_unavailable_red_at_head_is_an_ordinary_passing_check(self):
+        self._stage_test_file()
+        self._brief()
+        check = self._red_check(observed="unavailable: HEAD has no test runner")
+        proc = self._report(checks=[self._plain_check(), check])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._verdict()["verdict"], "COMMIT")
+
+    def test_exempt_phase_needs_no_red_at_head_check(self):
+        self._stage_test_file()
+        self.phase_file.write_text(
+            PHASE.replace("Expected: prints 1.", "Expected: prints 1.\n\nNo behaviour change: docs only"))
+        self._brief()
+        proc = self._report()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_failed_red_at_head_check_is_a_finding(self):
+        self._stage_test_file()
+        self._brief()
+        proc = self._report(
+            "fail", checks=[self._plain_check(), self._red_check(False, "all tests pass at HEAD")])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = self._verdict()
+        self.assertEqual(result["verdict"], "FIX")
+        self.assertEqual(result["findings"], [
+            f"check failed: {RED_COMMAND} — expected a test fails at HEAD, observed all tests pass at HEAD"])
+
+    def test_lean_acceptance_bullets_become_steps_after_the_changes_steps(self):
+        self.phase_file.write_text(LEAN_PHASE)
+        steps = self._brief_json()["steps"]
+        self.assertEqual([s["step"] for s in steps], [1, 2, 3, 4, 5])
+        self.assertFalse(any(s["lead"].startswith("Acceptance: ") for s in steps[:3]))
+        self.assertEqual(
+            [s["lead"] for s in steps[3:]],
+            ["Acceptance: An empty tree -> write feature.txt -> the file holds one line",
+             "Acceptance: A staged tree -> run the check -> it prints 1"])
+
+    def test_detailed_phase_has_no_acceptance_steps(self):
+        steps = self._brief_json()["steps"]
+        self.assertEqual([s["step"] for s in steps], [1, 2])
 
     # ---- verdict ---------------------------------------------------------------------------
 

@@ -77,7 +77,9 @@ written in every `language.docLanguages` entry before it goes green, per
 Never delegate implementation, test writing or documentation themselves — only research and
 green-run filtering, per `<plugin-root>/references/ifq-phase.md`'s **Research and Verification
 Delegation**. Tests the phase adds or changes follow `<plugin-root>/references/ifq-phase.md`'s
-**Test Isolation and Timing**.
+**Test Isolation and Timing**. A test the phase adds or changes must fail without the phase's
+change: the tester runs it against the code before the phase and reports a finding when every test
+passes there.
 
 Before finalizing the report, run the same mandatory file-scope comparison `<plugin-root>/references/ifq-classic.md` runs before
 closing every green phase — `<plugin-root>/references/ifq-phase.md`'s **File-Scope Deviation** —

@@ -45,14 +45,28 @@ one JSON object. Then read the phase file at `phaseFile`.
     path the plan marks `(new)`, or `git show HEAD:<path>` shows that the text the step replaces is
     already the new text) and the staged tree already meets the step's goal; quote that diff line in
     `evidence`.
+- Red at `HEAD`: when `redAtHead.required` is true, prove that a test the phase adds or changes
+  fails without the phase's change. Use the temporary `HEAD` worktree of the plan-error proof (one
+  worktree per round, shared with it). Write the staged version of each `redAtHead.testFiles` path
+  into it (`git show :<path>`, redirected into the same path in the worktree), then run every
+  verification command that names one of those files, or every verification command when none does,
+  from the worktree root. Report one check whose `command` is `red-at-HEAD: <the command>`:
+  `ok: true` when at least one test fails there, `observed` naming it; `ok: false` when every test
+  passes there, `observed` saying so (the tests prove nothing about the change); `ok: true` with
+  `observed` starting `unavailable:` and the reason when the command cannot run in the worktree
+  (missing dependencies, an unreadable `HEAD`). Remove the worktree before reporting. When
+  `redAtHead.required` is false, report no such check.
+- For a step whose `lead` starts `Acceptance: `, `found` means a passing check demonstrates that
+  criterion, and `evidence` names that check (its command or the test it runs); with no such check
+  the step is `found: false`.
 - Entries in `exempt` and `exemptChecks` are left out on purpose: they are a planned `CLAUDE.md`
   edit the worker was not allowed to make, and the orchestrator asks the user about it after your
   check. Do not look for them, run them or report them, and do not count their absence as a finding.
 
 ## Rules
 
-- Never edit, stage, unstage, commit or reset. The only thing you create is the temporary worktree
-  of **Checks**.
+- Never edit, stage, unstage, commit or reset. The only things you create are the temporary
+  worktree of **Checks** and the test files written into it for the red-at-`HEAD` run.
 - Never stop a process by pattern (`pkill`, `killall`, `pkill -f`): a pattern can match processes of other sessions on the machine. Wait for a long command in the foreground with a timeout (`timeout 600 <command>`). A background command you started yourself is ended with `kill <pid>`, the pid taken from `$!` right after the start.
 - Give no opinion on code quality or style.
 - Filter large output (`tail`, `grep`).
@@ -83,6 +97,7 @@ standard input:
 `plan-error` only when every failed check and every missing step carries a `planError`; otherwise it
 is `fail`, with the proven items still marked. `verdict` is `pass` only when every check is `ok` and
 every step is `found`. The report lists every
-number of `steps` in the briefing and at least one check per `verifications` entry; a `fail` names the
+number of `steps` in the briefing, at least one check per `verifications` entry and, when
+`redAtHead.required` is true, one `red-at-HEAD:` check; a `fail` names the
 failed check or the missing step. A rejected report names what is wrong: correct it and store it
 again. Then reply with one line.

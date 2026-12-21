@@ -63,7 +63,8 @@ lint read an ordinary phase file.
 2. With the `Edit` tool, add `## Context`, `## Affected Files`, `## Changes` (numbered steps),
    `## Verification` and `## Model` to the phase file, following rules 4, 6, 7, 10 and 13 of
    `<plugin-root>/references/phase-quality.md`. Every `## Acceptance` bullet, the failure case
-   included, is covered by at least one check. `## Model` names the cheapest entry of
+   included, is covered by at least one check; a phase that changes no behaviour writes
+   `No behaviour change: <reason>` on its own line in `## Verification`. `## Model` names the cheapest entry of
    `policy.workerModels` the session trusts with the phase, with `Effort:` and `Reason:`.
 3. Never edit `## Summary`, `## Goal`, `## Acceptance`, `## Risk` or `## Out of Scope`, and never edit
    code or tests.

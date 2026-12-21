@@ -269,6 +269,11 @@ isolation (state, directories, ports) and any real timing or ordering requiremen
 in one runner invocation. A check that runs a whole suite activates the runner's own duration listing
 where it has one, so the slowest cases show in the output.
 
+A test a phase adds or changes must fail without the phase's change; the tester runs it against
+the code before the phase and treats a test that passes there as a finding. A phase with no
+behaviour change (a refactor, documentation) writes `No behaviour change: <reason>` on its own line
+in its `## Verification`, which exempts it from that run.
+
 A phase that changes how tests run (parallel workers, fixtures, case selection) writes the case
 counts that must hold into its `Expected:` line: passed, failed and skipped, with the reason for every
 intended difference. The worker reports the counts before and after in its `verification`.

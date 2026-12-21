@@ -10,8 +10,10 @@ staged, i.e. while `<batch-dir>/.worker-commit.json` exists.
 Otherwise it reads `.worker-brief.json` and `.worker-commit.json` (`NO_HANDOVER` when either cannot
 be read), writes `<batch-dir>/.tester-brief.json` -- the staged `tree`, `diffCommand`, the `round`,
 one `{command, expected}` per fenced block of the phase's `## Verification` (`expected` from the
-`Expected:` line after the block, else `""`), one `{step, lead}` per step of `## Changes` and the
-`testerReport` command -- removes an earlier `.tester-report.json` and prints `status`,
+`Expected:` line after the block, else `""`), one `{step, lead}` per step of `## Changes` (a lean phase's `## Acceptance` bullets follow as further
+steps whose `lead` starts `Acceptance: `), `redAtHead` (`{testFiles, exempt, required}`: the staged
+added or modified test files, the reason of a `No behaviour change: <reason>` line in `## Verification`,
+and whether a test must be proven to fail at `HEAD`) and the `testerReport` command -- removes an earlier `.tester-report.json` and prints `status`,
 `briefFile`, `prompt`, `model`, `effort` and `round`.
 
 A planned `CLAUDE.md` edit the worker left out (a `CLAUDE.md edit left out:` deviation of the stored
@@ -36,7 +38,8 @@ the `ESCALATE` result) and `fixRounds` (the number of failing reports so far, ne
 or a found step, a `plan-error` without a failed item or with a failed item lacking `planError`, and
 a `pass` holding a failed check or a missing step. While `testerStrictReport` is on it also refuses,
 and counts in `rejectedReports`, a report whose step numbers are not exactly the briefing's `steps`,
-one with fewer `checks` than the briefing's `verifications`, and a `fail` that names no failed check
+one with fewer `checks` than the briefing's `verifications`, one without a check whose `command` starts
+`red-at-HEAD:` while `redAtHead.required` is true, and a `fail` that names no failed check
 or missing step without `planError`.
 
 `verdict` reads and removes the stored report (`NO_HANDOVER` without a briefing and state) and
@@ -50,6 +53,7 @@ entry, or why it could not be written, in a sub line, and the verdict stays as i
 """
 
 import argparse
+import fnmatch
 import json
 import pathlib
 import re
@@ -120,6 +124,46 @@ def verifications(phase_text):
             awaiting["expected"] = line.strip()[len("Expected:"):].strip()
             awaiting = None
     return out
+
+
+TEST_NAME_PATTERNS = ("test_*", "*_test.*", "*.test.*", "*.spec.*")
+TEST_DIRS = ("tests", "test", "__tests__", "spec")
+NO_BEHAVIOUR_CHANGE = "No behaviour change:"
+RED_CHECK_PREFIX = "red-at-HEAD:"
+ACCEPTANCE_LEAD = "Acceptance: "
+BULLET_RE = re.compile(r"^[-*] +")
+
+
+def is_test_path(path):
+    """True when `path` looks like a test file: a test-style basename or a test directory."""
+    parts = path.split("/")
+    return any(fnmatch.fnmatchcase(parts[-1], pattern) for pattern in TEST_NAME_PATTERNS) or any(
+        part in TEST_DIRS for part in parts[:-1]
+    )
+
+
+def red_at_head(repo_root, phase_text):
+    """`{"testFiles", "exempt", "required"}`: the staged added or modified test files, the reason
+    from a `No behaviour change: <reason>` line of `## Verification` (or None), and whether the
+    tester must prove a test fails at `HEAD`."""
+    proc = proc_git(repo_root, "diff", "--cached", "--name-only", "--diff-filter=AM")
+    names = proc.stdout.split("\n") if proc.returncode == 0 else []
+    test_files = sorted(n.strip() for n in names if n.strip() and is_test_path(n.strip()))
+    exempt = None
+    for line in _section_lines(phase_text, "Verification"):
+        if line.strip().startswith(NO_BEHAVIOUR_CHANGE):
+            exempt = line.strip()[len(NO_BEHAVIOUR_CHANGE):].strip() or None
+            break
+    return {"testFiles": test_files, "exempt": exempt, "required": bool(test_files) and exempt is None}
+
+
+def acceptance_bullets(phase_text):
+    """The top-level bullets of `## Acceptance` (lean phase files), one string each."""
+    return [
+        line[m.end():].strip()
+        for line in _section_lines(phase_text, "Acceptance")
+        for m in [BULLET_RE.match(line)] if m
+    ]
 
 
 def left_out_state(batch_dir):
@@ -209,6 +253,8 @@ def cmd_brief(args):
             steps.append(entry)
         else:
             exempt.append({**entry, "path": hit["path"]})
+    for bullet in acceptance_bullets(phase_text):
+        steps.append({"step": len(steps) + len(exempt) + 1, "lead": ACCEPTANCE_LEAD + bullet})
     checks, exempt_checks = [], []
     for v in verifications(phase_text):
         command = v["command"].strip()
@@ -230,6 +276,7 @@ def cmd_brief(args):
         "steps": steps,
         "exempt": exempt,
         "exemptChecks": exempt_checks,
+        "redAtHead": red_at_head(repo_root, phase_text),
         "leftOut": [{"path": e["path"], "where": e["where"]} for e in edits],
         "commands": {
             "testerReport": f"{PLUGIN_ROOT}/bin/cfq tester report {batch_dir} <report-json-file>",
@@ -302,6 +349,10 @@ def coverage_error(report, brief):
     need = len(brief.get("verifications", []))
     if len(report["checks"]) < need:
         return f"checks must hold at least {need} entries (one per briefed verification), got {len(report['checks'])}"
+    if brief.get("redAtHead", {}).get("required") and not any(
+        c["command"].startswith(RED_CHECK_PREFIX) for c in report["checks"]
+    ):
+        return f"checks must hold one entry whose command starts with {RED_CHECK_PREFIX!r} (the briefed redAtHead is required)"
     if report["verdict"] == "fail" and not findings_of(report):
         return "a fail must name an unproven failed check or missing step"
     return None
