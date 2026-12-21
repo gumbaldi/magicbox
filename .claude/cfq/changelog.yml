@@ -3,7 +3,27 @@
   branch: cfq/084-2026-12-20-lean-planning-opus-orchestrator
   base: cfq/083-2026-12-19-dependency-aware-base-branch-fallback
   started: 2026-12-21
-  status: in-progress
+  status: done
+  finished: 2026-12-21
+  phases:
+    - phase: "01-plan-style-setting-and-batch-marker"
+      status: "green"
+      summary: "Added the planStyle and leanOrchestratorModels settings, the .planStyle batch marker with park flag, reader and lint check, plan_style on telemetry records, planStyle in the batch summary, and the docs."
+    - phase: "02-lint-profile-for-lean-phases"
+      status: "green"
+      summary: "Lean profile in the plan check: unfilled lean phases are checked for Goal, Acceptance, Risk, Size and placeholders only; filled ones get the full rules plus the acceptance check; lean batches need a Goal Check."
+    - phase: "03-pfq-lean-planning-path"
+      status: "green"
+      summary: "Added the lean planning reference and the branch points in the /pfq skill and its references, plus usage and design-note text."
+    - phase: "04-ifq-orchestrator-fills-lean-phases"
+      status: "green"
+      summary: "The ifq preflight now reports planStyle and the lean model gate, the orchestrator reference describes the lean fill-in and the goal check, and finish stores --goal-check."
+    - phase: "05-tester-red-at-head-and-acceptance"
+      status: "green"
+      summary: "Tester briefing gets redAtHead and Acceptance steps, strict coverage demands a red-at-HEAD: check, and the tester, worker, quality, orchestrator, CLAUDE.md and design-notes text describe it."
+    - phase: "06-report-compare-and-experiment-guide"
+      status: "green"
+      summary: "Added `report compare` (JSON and aligned table) with four tests, a comparison guide in usage.md, rationale in design-notes.md, a CLAUDE.md sentence and plugin version 0.64.0."
 - batchNumber: 83
   batch: 083-2026-12-19-dependency-aware-base-branch-fallback
   branch: cfq/083-2026-12-19-dependency-aware-base-branch-fallback
