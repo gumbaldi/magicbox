@@ -2,7 +2,7 @@
 
 import unittest
 
-from cfq_testlib import CfqTestCase, write_changelog_block
+from cfq_testlib import CfqTestCase, write_changelog_block, write_status
 
 
 class BranchTest(CfqTestCase):
@@ -496,6 +496,8 @@ def day(n):
 
 A = "cfq/001-2026-01-01-a"
 B = "cfq/002-2026-01-02-b"
+C3 = "cfq/003-2026-01-03-c"
+S = "cfq/004-2026-01-04-s"
 
 
 class BranchPlanBaseOptionsTest(CfqTestCase):
@@ -839,16 +841,19 @@ class BranchPlanBaseOptionsTest(CfqTestCase):
         self.assertEqual(out["baseSource"], "chainTip", msg=f"baseSource -> {out}")
         self.assertEqual(out["uncontained"], [], msg=f"uncontained -> {out}")
 
-    def test_dependson_missing_from_base_flagged_as_dependency(self):
+    def test_dependson_newer_branch_without_the_dependency_is_not_recommended(self):
         self._branch(A, day(1))
         z = "cfq/999-2026-01-09-newer-unrelated"
         self._branch(z, day(9))
         self._depends_on("2026-02-10-topic", "001-2026-01-01-a")
         out = self.json_out(self._plan("2026-02-10-topic"))
-        self.assertEqual(out["base"], z, msg=f"base -> {out}")
-        self.assertEqual(out["baseSource"], "highestBatch", msg=f"baseSource -> {out}")
-        self.assertEqual(self._names(out["uncontained"]), [A], msg=f"uncontained -> {out}")
-        self.assertTrue(out["uncontained"][0]["dependency"], msg=f"dependency -> {out}")
+        self.assertEqual(out["base"], A, msg=f"base -> {out}")
+        self.assertEqual(out["baseSource"], "dependencyTip", msg=f"baseSource -> {out}")
+        self.assertTrue(out["diverged"], msg=f"diverged -> {out}")
+        pairs = [(o["name"], o["role"]) for o in out["options"]]
+        self.assertEqual(pairs, [(A, "recommended"), (z, "newestCommit")], msg=f"options -> {out}")
+        self.assertEqual(self._names(out["uncontained"]), [z], msg=f"uncontained -> {out}")
+        self.assertFalse(out["uncontained"][0]["dependency"], msg=f"dependency -> {out}")
 
     def test_dependson_chain_dependency_contained_in_base(self):
         self._branch(A, day(1))
@@ -882,6 +887,7 @@ class BranchPlanBaseOptionsTest(CfqTestCase):
         self._depends_on("2026-02-13-topic", "001-2026-01-01-a", "002-2026-01-02-b")
         out = self.json_out(self._plan("2026-02-13-topic"))
         self.assertEqual(out["base"], B, msg=f"base -> {out}")
+        self.assertEqual(out["baseSource"], "fewestMissing", msg=f"baseSource -> {out}")
         self.assertEqual(self._names(out["uncontained"]), [A], msg=f"uncontained -> {out}")
         self.assertTrue(out["uncontained"][0]["dependency"], msg=f"dependency -> {out}")
 
@@ -900,6 +906,7 @@ class BranchPlanBaseOptionsTest(CfqTestCase):
         self.assertNotIn("newer", entry, msg=f"newer key -> {out}")
 
     def test_dependson_dependencies_listed_first(self):
+        self._strategy_newest()
         self._branch(A, day(1))
         self._branch(B, day(2))
         c = "cfq/003-2026-01-03-c"
@@ -909,6 +916,80 @@ class BranchPlanBaseOptionsTest(CfqTestCase):
         self.assertEqual(self._names(out["uncontained"]), [A, B], msg=f"uncontained -> {out}")
         self.assertTrue(out["uncontained"][0]["dependency"], msg=f"dependency -> {out}")
         self.assertFalse(out["uncontained"][1]["dependency"], msg=f"dependency -> {out}")
+
+    def _newer_lower_numbered_chain(self):
+        self._branch(A, day(1))
+        self._branch(C3, day(3), start=A)
+        self._branch(B, day(5), start=C3)
+
+    def test_dependson_newer_lower_numbered_branch_containing_all_is_the_chain_tip(self):
+        self._newer_lower_numbered_chain()
+        self._depends_on("2026-02-20-topic", "001-2026-01-01-a", "003-2026-01-03-c")
+        out = self.json_out(self._plan("2026-02-20-topic"))
+        self.assertEqual(out["base"], B, msg=f"base -> {out}")
+        self.assertEqual(out["baseSource"], "chainTip", msg=f"baseSource -> {out}")
+        self.assertFalse(out["diverged"], msg=f"diverged -> {out}")
+        self.assertEqual(out["uncontained"], [], msg=f"uncontained -> {out}")
+
+    def test_dependson_stray_branch_does_not_beat_the_branch_with_all_dependencies(self):
+        self._newer_lower_numbered_chain()
+        self._branch(S, day(4))
+        self._depends_on("2026-02-20-topic", "001-2026-01-01-a", "003-2026-01-03-c")
+        out = self.json_out(self._plan("2026-02-20-topic"))
+        self.assertEqual(out["base"], B, msg=f"base -> {out}")
+        self.assertEqual(out["baseSource"], "dependencyTip", msg=f"baseSource -> {out}")
+        self.assertTrue(out["diverged"], msg=f"diverged -> {out}")
+        self.assertEqual(self._names(out["options"]), [B], msg=f"options -> {out}")
+        self.assertEqual(self._names(out["uncontained"]), [S], msg=f"uncontained -> {out}")
+        self.assertFalse(out["uncontained"][0]["dependency"], msg=f"dependency -> {out}")
+
+    def test_dependson_newest_complete_candidate_wins_over_a_higher_number(self):
+        self._branch(A, day(1))
+        x = "cfq/005-2026-01-05-x"
+        y = "cfq/004-2026-01-04-y"
+        self._branch(x, day(2), start=A)
+        self._branch(y, day(6), start=A)
+        self._depends_on("2026-02-20-topic", "001-2026-01-01-a")
+        out = self.json_out(self._plan("2026-02-20-topic"))
+        self.assertEqual(out["base"], y, msg=f"base -> {out}")
+        self.assertEqual(out["baseSource"], "dependencyTip", msg=f"baseSource -> {out}")
+        self.assertTrue(out["diverged"], msg=f"diverged -> {out}")
+        self.assertEqual(self._names(out["uncontained"]), [x], msg=f"uncontained -> {out}")
+
+    def test_dependson_no_complete_candidate_recommends_the_fewest_missing(self):
+        self._branch(A, day(1))
+        self._branch(B, day(2))
+        self._branch(C3, day(3))
+        self._depends_on("2026-02-20-topic", "001-2026-01-01-a", "002-2026-01-02-b")
+        out = self.json_out(self._plan("2026-02-20-topic"))
+        self.assertEqual(out["base"], B, msg=f"base -> {out}")
+        self.assertEqual(out["baseSource"], "fewestMissing", msg=f"baseSource -> {out}")
+        self.assertTrue(out["diverged"], msg=f"diverged -> {out}")
+        self.assertEqual(
+            [o["role"] for o in out["options"]], ["recommended", "newestCommit"],
+            msg=f"roles -> {out}",
+        )
+        self.assertEqual(self._names(out["options"]), [B, C3], msg=f"options -> {out}")
+        self.assertEqual(self._names(out["uncontained"]), [A, C3], msg=f"uncontained -> {out}")
+        self.assertTrue(out["uncontained"][0]["dependency"], msg=f"dependency -> {out}")
+        self.assertFalse(out["uncontained"][1]["dependency"], msg=f"dependency -> {out}")
+
+    def test_resume_embeds_the_same_base_as_branch_plan(self):
+        self._newer_lower_numbered_chain()
+        self._branch(S, day(4))
+        self._depends_on("2026-02-20-topic", "001-2026-01-01-a", "003-2026-01-03-c")
+        batch_dir = self.repo / ".claude/cfq/impl/2026-02-20-topic"
+        (batch_dir / "01-a.md").write_text("# T\n\n## Size\n\nM\n")
+        write_status(batch_dir)
+        plan = self.json_out(self._plan("2026-02-20-topic"))
+        resumed = self.json_out(
+            self.run_cfq("resume", str(self.repo), str(batch_dir), check=True)
+        )
+        self.assertEqual(resumed["branch"]["base"], B, msg=f"resume base -> {resumed}")
+        self.assertEqual(plan["base"], B, msg=f"plan base -> {plan}")
+        self.assertEqual(
+            resumed["branch"]["baseSource"], plan["baseSource"], msg=f"baseSource -> {resumed}"
+        )
 
     def test_dependson_missing_branch_ignored(self):
         self._depends_on("2026-02-14-topic", "999-2026-01-01-ghost")

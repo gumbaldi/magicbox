@@ -13,17 +13,22 @@ dispatcher entry of its own since `branch` is already the noun.
 appended when it is not among them, as one aligned `listText` for the "pick from list" answer --
 also read-only.
 
-On `new`, `base`/`baseRef` are the recommendation (`_recommend()`) -- `.dependsOn` never picks the
-base. It only gates *when* a batch is selectable (a batch whose dependency is not in `impl/done/` is
-already never offered by `ifq`). The setting `baseBranchStrategy` picks the rule.
+On `new`, `base`/`baseRef` are the recommendation (`_recommend()`) -- `.dependsOn` still never makes
+a dependency branch the base by itself. It gates *when* a batch is selectable (a batch whose
+dependency is not in `impl/done/` is already never offered by `ifq`) and ranks the batch branches
+in the `chainTip` fallback below. The setting `baseBranchStrategy` picks the rule.
 `chainTip` (default): with at least one `cfq/<NNN>-...` batch branch, the recommendation is the
 batch branch whose ref contains every other batch ref, found by ancestry (candidates newest first
 by commit date then number, one `for-each-ref --no-merged` call each) -- never a non-batch branch
 such as `main`; those stay reachable through the free-text answer (`baseSource: "chainTip"`,
 `diverged: false`). When no batch branch contains all the others, the highest batch number is
-recommended (`"highestBatch"`, top-level `diverged: true`) and `options` adds, as `"newestCommit"`,
-a batch branch with a newer commit that the recommendation does not contain; when git cannot decide, the highest
-number is recommended with `diverged: false`. With no batch branch the `newest` rule below applies.
+recommended (`"highestBatch"`, top-level `diverged: true`); when the batch has unmerged dependency
+branches, the newest batch branch that contains all of them is recommended instead
+(`"dependencyTip"`), else the one missing the fewest (`"fewestMissing"`), both with top-level
+`diverged: true`; `.dependsOn` still never makes a dependency branch the base by itself. `options`
+adds, as `"newestCommit"`, a batch branch with a newer commit that the recommendation does not
+contain; when git cannot decide, the highest number is recommended with
+`diverged: false`. With no batch branch the `newest` rule below applies.
 `newest`: "newest" among batch branches is decided by the batch number, never the commit date: `H`
 is the batch branch with the highest number (merged or not). `N` is the non-batch branch with the
 newest tip commit (ties: the default branch, then name). `N` is recommended only when its commit is
@@ -316,7 +321,24 @@ def _chain_tip(repo, batch):
     return None, True
 
 
-def _recommend(repo, branches, default_name=None, strategy="chainTip"):
+def _dependency_pick(repo, batch, dependency_branches):
+    """`(branch, missing)`: the batch branch that lacks the fewest of `dependency_branches`
+    (`(name, ref)` pairs); ties go to the newest tip commit, then the higher batch number, then
+    the name. `(None, 0)` when git cannot judge any candidate."""
+    ranked = []
+    for b in batch:
+        not_merged = _not_merged_refs(repo, b["ref"])
+        if not_merged is None:
+            continue
+        missing = sum(1 for _, ref in dependency_branches if ref in not_merged)
+        ranked.append(((missing, -b["epoch"], -_batch_number(b["name"]), b["name"]), b))
+    if not ranked:
+        return None, 0
+    key, best = min(ranked, key=lambda r: r[0])
+    return best, key[0]
+
+
+def _recommend(repo, branches, default_name=None, strategy="chainTip", dependency_branches=()):
     """`([(branch, role), ...], baseSource, diverged)` -- the ordered option list, at most three
     entries (see the module docstring for the rule). Empty list when there is no branch at all."""
     if default_name is None:
@@ -329,15 +351,21 @@ def _recommend(repo, branches, default_name=None, strategy="chainTip"):
         tip, diverged = _chain_tip(repo, batch)
         if tip is not None:
             return [(tip, "recommended")], "chainTip", False
-        options = [(highest, "recommended")]
+        recommended, source = highest, "highestBatch"
+        if diverged and dependency_branches:
+            picked, missing = _dependency_pick(repo, batch, dependency_branches)
+            if picked is not None:
+                recommended = picked
+                source = "dependencyTip" if missing == 0 else "fewestMissing"
+        options = [(recommended, "recommended")]
         newer = [
             b for b in batch
-            if b is not highest and b["epoch"] > highest["epoch"]
-            and not is_ancestor(repo, b["ref"], highest["ref"])
+            if b is not recommended and b["epoch"] > recommended["epoch"]
+            and not is_ancestor(repo, b["ref"], recommended["ref"])
         ]
         if newer:
             options.append((max(newer, key=lambda b: (b["epoch"], b["name"])), "newestCommit"))
-        return options, "highestBatch", diverged
+        return options, source, diverged
 
     newest = min(
         other, key=lambda b: (-b["epoch"], b["name"] != default_name, b["name"])
@@ -574,9 +602,10 @@ def _emit_continue(repo, batch_name, number, existing, rchecked, dirty, changelo
 def _unmerged_dependency_branches(repo, batch_name, rchecked, default_ref):
     """Every `.dependsOn` entry whose branch exists (persisted `changelog branch-for`, else
     `cfq/<dep>`; origin first, local when offline) and is not already an ancestor of `default_ref` --
-    merged deps contribute nothing, same as no dep at all. Returns `(name, ref)` pairs. `.dependsOn`
-    no longer picks a base (see the module docstring) -- this is only the input to the safety net in
-    `_uncontained()` that flags an unmerged dependency branch missing from an option."""
+    merged deps contribute nothing, same as no dep at all. Returns `(name, ref)` pairs. They are the
+    input of the safety net in `_uncontained()`, which flags an unmerged dependency branch missing
+    from an option, and of the fallback in `_recommend()`, which ranks the batch branches by how
+    many of them each lacks (see the module docstring)."""
     batch_dir = pathlib.Path(paths.impl_dir(repo)) / batch_name
     deps = queue.read_depends(batch_dir)
 
@@ -610,12 +639,13 @@ def _emit_new(repo, batch_name, number, rchecked, dirty, changelog_dirty):
     default_name, default_ref = default_branch(repo, rchecked)
     branches = _collect_branches(repo, rchecked)
     unmerged = _unmerged_cfq(repo, branches, default_ref)
-    # `.dependsOn` never picks the base, but an unmerged dependency branch missing from an option
-    # is still worth flagging explicitly -- `_uncontained()` folds it in as `dependency: true`.
+    # The unmerged dependency branches rank the candidates when no batch branch contains all the
+    # others (`_recommend()`), and an unmerged dependency branch missing from an option is flagged
+    # explicitly -- `_uncontained()` folds it in as `dependency: true`.
     dependency_branches = _unmerged_dependency_branches(repo, batch_name, rchecked, default_ref)
 
     picked, base_source, diverged = _recommend(
-        repo, branches, default_name, _base_strategy(repo)
+        repo, branches, default_name, _base_strategy(repo), dependency_branches
     )
     if not picked:  # no branch at all (e.g. a repo without a first commit) -- the default branch
         picked = [({
