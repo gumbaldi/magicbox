@@ -5,5 +5,34 @@
   "author": {
     "name": "gumbaldi",
     "url": "https://github.com/gumbaldi"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/cfq2",
+            "args": [
+              "guard"
+            ]
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/cfq2",
+            "args": [
+              "guard"
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

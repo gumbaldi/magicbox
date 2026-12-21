@@ -34,6 +34,7 @@ DEFAULTS = {
     "stopAtUsagePct": 90,
     "contextLimit": 140000,
     "language": "en",
+    "planFirst": ["opus", "fable"],  # models that ask before they change code without a plan
     "auditEvery": 50,  # commits; 0 switches the reminder off
     "reportDir": "",  # default: reports/ in the queue folder
 }
@@ -536,6 +537,47 @@ def cmd_audited(args):
     update_report(repo.dir)
 
 
+def cmd_guard(args):
+    """Hook of Claude Code: an expensive model asks before it changes code without a plan.
+
+    Only Edit and Write can be stopped reliably, so the session also starts with the rule itself.
+    Any problem in here lets the call through; a broken guard must not stop all work.
+    """
+    try:
+        call = json.load(sys.stdin)
+        where = pathlib.Path((call.get("tool_input") or {}).get("file_path") or call.get("cwd") or ".")
+        while not where.is_dir():
+            where = where.parent
+        os.chdir(where)
+        in_git = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True).returncode == 0
+        models = (Repo().config() if in_git else {**DEFAULTS, **read_json(cfq_home() / "config.json", {})})["planFirst"]
+        sid, model = call.get("session_id") or "", call.get("model") or ""
+        ask = (f"Ask the user whether to plan this with /cfq2:cfq (recommended: cheaper models implement it, with "
+               f"checks and a review) or to change it directly. If they want it direct, or have already said so, run: "
+               f"{pathlib.Path(__file__).resolve()} direct {sid}")
+        if not models or call.get("agent_id"):
+            return
+        if call.get("hook_event_name") == "SessionStart":
+            if not model or any(m in model for m in models):
+                print(f"cfq2: While you run on {' or '.join(models)}, do not change code in a Git repository without a "
+                      f"started cfq2 plan, by no tool, the shell included. {ask}")
+            return
+        held = [read_json(f, {}).get("session") for f in (cfq_home() / "repos").glob("*/plans/*/lock.json")]
+        if in_git and any(m in model for m in models) and sid not in held + list(read_json(cfq_home() / "direct.json", {})):
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": f"This session runs on {model} and has no started cfq2 plan. {ask}"}}))
+    except Exception as exc:  # noqa: BLE001
+        print(f"cfq2 guard: {exc}", file=sys.stderr)
+
+
+def cmd_direct(args):
+    known = read_json(cfq_home() / "direct.json", {})
+    recent = sorted(known.items(), key=lambda i: i[1])[-50:]
+    write_json(cfq_home() / "direct.json", {**dict(recent), args.session: now()})
+    print("Direct changes are allowed in this session. Ask again when the user turns to a new task.")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="cfq2", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="verb", required=True)
@@ -572,6 +614,8 @@ def main():
     p.add_argument("--review", required=True, help="result of the independent review")
     p.add_argument("--timeout", type=int, default=3600)
     verb("stop", cmd_stop, "release the plan, it stays in the queue")
+    verb("guard", cmd_guard, "hook: ask before changing code without a plan")
+    verb("direct", cmd_direct, "the user wants this session to change code without a plan", "session")
     p = verb("audited", cmd_audited, "record a finished audit of the repository")
     p.add_argument("--result", required=True, help="what it found, in one or two sentences")
 

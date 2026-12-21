@@ -362,6 +362,47 @@ class AuditTest(Base):
         self.assertIn("Audit: not due", self.cli("status"))
 
 
+class GuardTest(Base):
+    def guard(self, path="app.py", model="claude-opus-5-6", event="PreToolUse", **more):
+        call = {"session_id": "s1", "model": model, "cwd": str(self.repo), "hook_event_name": event, **more}
+        if event == "PreToolUse":
+            call["tool_input"] = {"file_path": str(self.repo / path)}
+        p = subprocess.run([sys.executable, str(CLI), "guard"], input=json.dumps(call), cwd=self.tmp,
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        return p.stdout
+
+    def test_opus_asks_until_the_user_wants_it_direct(self):
+        out = json.loads(self.guard("new/folder/x.py"))["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("direct s1", out["permissionDecisionReason"])
+        self.assertTrue(self.guard(session_id="s2"))
+        self.cli("direct", "s1")
+        self.assertEqual(self.guard(), "")
+        self.assertTrue(self.guard(session_id="s2"))
+
+    def test_plan_worker_other_model_and_other_places_pass(self):
+        self.assertEqual(self.guard(model="claude-sonnet-5-6"), "")
+        self.assertEqual(self.guard(agent_id="a1"), "")
+        self.assertEqual(self.guard(self.home / "draft.md"), "")
+        self.started()
+        self.assertEqual(self.guard(), "")
+        self.cli("stop")
+        self.assertTrue(self.guard())
+
+    def test_session_starts_with_the_rule_and_it_can_be_switched_off(self):
+        self.assertIn("cfq2 direct s1", self.guard(event="SessionStart").replace(str(CLI), "cfq2"))
+        self.assertEqual(self.guard(event="SessionStart", model="claude-sonnet-5-6"), "")
+        (self.home / ".cfq").mkdir()
+        (self.home / ".cfq/config.json").write_text('{"planFirst": []}')
+        self.assertEqual(self.guard() + self.guard(event="SessionStart"), "")
+
+    def test_broken_input_lets_the_call_through(self):
+        p = subprocess.run([sys.executable, str(CLI), "guard"], input="no json", env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+
+
 class TextTest(unittest.TestCase):
     """The texts are the product: they stay short and name only what exists."""
 

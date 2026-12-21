@@ -9,9 +9,13 @@ is expensive to find again; leave out what the implementing session reads from t
   searches to cheap search agents; read what needs judgement yourself.
 - Verify what the user states about the code. If it is wrong, or a better way exists, object once
   with the reason and an alternative. Then the user's decision stands.
-- Ask only what changes the result: product decisions, scope, things that are hard to undo. Decide
-  the rest yourself and record it. Bundle questions, recommend an answer for each, and ask until
-  nothing that matters is open.
+- Ask only what changes the result: product decisions, scope, things that are hard to undo. Look up
+  facts yourself, decide the rest yourself and record it.
+- When decisions depend on each other, or the user wants to be grilled, interview them with the skill
+  `mattpocock-skills:grilling`. Without it: ask in rounds, each with all questions whose prerequisites
+  are settled, and let the answers open the next round, until nothing that matters is open.
+- Recommend an answer for every question. Put the background into the question itself: the user may see
+  only the dialog.
 
 ## Cut
 

@@ -24,6 +24,9 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
   `inbox.md`, `audits.json`, `config.json`. `plan.md`, inbox and settings are edited by hand, the rest by the script.
 - `check` and `finish` run any command they are given, and `commit` runs the repository's Git hooks. The
   skills never list them in `allowed-tools`, so the host's normal permission rules apply. A test guards this.
+- `guard` is the hook in `.claude-plugin/plugin.json`. It stops only the main session's `Edit` and
+  `Write`, never a worker, and lets the call through on any error. The hook is declared there and not in
+  `hooks/hooks.json`, so that Codex does not pick it up.
 - The report uses recorded facts only (`events`, `sessions` in `state.json`, `usage.json`, `audits.json`).
   A failure to build it never stops the work.
 - Keep the version in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` the same.

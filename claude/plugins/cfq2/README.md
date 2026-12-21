@@ -5,7 +5,7 @@ Codex share one queue: plan in one, implement in the other, or work on two plans
 
 | Claude Code | Codex | What it does |
 |---|---|---|
-| `/pfq <wish>` | `$pfq <wish>` | Clarifies the wish, cuts it into packages, parks the plan. Never changes code. |
+| `/pfq <wish>` | `$pfq <wish>` | Clarifies the wish, with the `grilling` skill if installed, cuts it into packages, parks the plan. Never changes code. |
 | `/ifq [plan] [number]` | `$ifq [plan] [number]` | Implements a parked plan, or only its next packages. |
 | `/cfq <wish>` | `$cfq <wish>` | Plans, parks, asks for your go, then implements. |
 | `/cfq` | `$cfq` | Shows the plans, the inbox and the settings. Also runs an audit or shows the report. |
@@ -15,6 +15,9 @@ acceptance criteria. Steps are worked out against the current code when a packag
 plan does not go stale. For each package the orchestrator briefs a
 worker, has the checks run, reads the diff itself and commits. Changes of a few lines it makes itself. A reviewer without any history looks at the whole result at the end.
 After every package the work is committed and pushed, so you can stop at any point.
+
+On Opus or Fable, Claude Code asks before it changes code without a plan: plan it with `/cfq`, or really
+do it directly? Your answer holds for the session. Sonnet and Haiku do not ask.
 
 The tool guarantees only what a model cannot:
 
@@ -74,6 +77,7 @@ only what differs from the default, or tell `cfq` what to change.
 | `stopAtUsagePct` | `90` | Usage limit at which no new package starts; workers run in parallel only 30 points below it |
 | `contextLimit` | `140000` | Tokens in the session at which no new package starts |
 | `language` | `en` | Language of plans, code and commits |
+| `planFirst` | `["opus", "fable"]` | Models that ask before they change code without a plan; `[]` switches it off. Claude Code only |
 | `auditEvery` | `50` | Commits after which an audit of the repository is due; `0` switches it off |
 | `reportDir` | `~/.cfq/reports` | Folder of the report, only in the global file; for example one that Windows can open |
 
