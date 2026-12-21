@@ -2,7 +2,7 @@
 name: pfq
 description: Plan a feature, a series of bugs or a rework and park the plan in the queue, without implementing it. Use for "pfq", "plan this and park it", "plan this for later".
 argument-hint: <what you want>
-allowed-tools: Bash(*/bin/cfq2:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 park:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 audited:*)
 ---
 
 # Plan and park

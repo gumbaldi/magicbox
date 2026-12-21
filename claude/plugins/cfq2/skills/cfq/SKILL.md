@@ -2,7 +2,7 @@
 name: cfq
 description: Plan something and implement it in the same session after the user's go; without a wish, show the parked plans, the inbox and the settings; also audits a repository and shows the report. Use for "cfq", "plan and implement this", "show my queue", "audit this repository", "cfq report", "cfq settings".
 argument-hint: <what you want>
-allowed-tools: Bash(*/bin/cfq2:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 park:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 start:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 stop:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 mark:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 audited:*)
 ---
 
 # Plan, then implement on the user's go

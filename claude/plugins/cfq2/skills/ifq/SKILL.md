@@ -2,7 +2,7 @@
 name: ifq
 description: Implement a parked plan from the queue, package by package, with workers. Use for "ifq", "work off the plan", "continue with the plan", "next package".
 argument-hint: <plan> <number of packages>
-allowed-tools: Bash(*/bin/cfq2:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 start:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 stop:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 mark:*)
 ---
 
 # Implement a parked plan

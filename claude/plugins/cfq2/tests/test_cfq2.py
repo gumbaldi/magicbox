@@ -377,6 +377,12 @@ class TextTest(unittest.TestCase):
             for name in re.findall(r"<root>/([\w./-]+\w)", text):
                 self.assertTrue((ROOT / name).is_file(), name)
 
+    def test_skills_do_not_approve_commands_that_run_other_commands(self):
+        for path in ROOT.glob("skills/*/SKILL.md"):
+            rules = re.search(r"^allowed-tools: (.+)$", path.read_text(encoding="utf-8"), re.M).group(1).split(", ")
+            for rule in rules:
+                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|park|start|stop|mark|audited):\*\)$")
+
     def test_both_manifests_agree(self):
         claude, codex = (json.loads((ROOT / d / "plugin.json").read_text()) for d in (".claude-plugin", ".codex-plugin"))
         self.assertEqual((claude["name"], claude["version"]), (codex["name"], codex["version"]))
