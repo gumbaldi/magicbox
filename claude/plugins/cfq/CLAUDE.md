@@ -105,6 +105,10 @@ hands off on the context gate — or, in orchestrator mode, drives one sub-agent
 on the rate-limit window instead; `code-for-queue` is the cross-repo dashboard plus settings.
 The `implement-for-queue` `SKILL.md` carries only what both modes share, and each mode's per-phase
 loop lives in its own reference file (`references/orchestrator.md`, `references/ifq-classic.md`).
+A lean batch (`.planStyle` `lean`) runs only in orchestrator mode under a `leanOrchestratorModels`
+model: the orchestrator fills each phase file with its steps and checks just before the worker
+starts (`references/orchestrator.md` section 1b) and runs the batch's goal check at the end, and
+`cfq finish --goal-check` records the result.
 Behaviour lives in the SKILL.md prose — the scripts only supply numbers and state.
 
 **The queue is the filesystem, split into three queues** under `<repo>/.claude/cfq/` (canonical

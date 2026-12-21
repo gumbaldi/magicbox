@@ -537,6 +537,8 @@ def cmd_finish(args):
                     "skipped": skipped_slugs,
                     "errors": list(errs),
                 }
+                if args.goal_check:
+                    data["finish"]["goalCheck"] = args.goal_check
                 render.write_json(str(report_path), data)
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 add_error("report", f"could not persist the finish result: {exc}")
@@ -580,6 +582,7 @@ def build_parser():
     parser.add_argument("repo_root")
     parser.add_argument("batch_dir")
     parser.add_argument("branch")
+    parser.add_argument("--goal-check", choices=["pass", "fail"], default=None)
     parser.set_defaults(func=cmd_finish)
     return parser
 

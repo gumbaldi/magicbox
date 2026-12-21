@@ -64,6 +64,15 @@ skips the post-write audit and the proofreading agent. The hand-off names the fi
 starts. The setting only affects batches planned after the change; a parked batch keeps the style it was
 planned in. To switch back, run `bin/cfq settings set planStyle detailed`.
 
+`/ifq` runs a lean batch only in orchestrator mode and under a model from `leanOrchestratorModels`
+(default `opus`, `fable`; `bin/cfq settings` changes it); with `orchestratorMode` off, `/ifq` stops and
+touches nothing. Right before each phase, that orchestrator reads the current code and fills the phase
+file with the context, affected files, steps, checks and the worker model it trusts with the phase, so
+worker, tester and plan check run as usual. It never edits code, tests or the goal, acceptance and risk
+of the phase. At the end of the batch it runs the goal check from `.batch-context.md`. A failing check
+asks whether to add a fix phase, finish with the failure recorded, or stop; the result is stored as
+`goalCheck` in the batch's `report.json`.
+
 ### The preflight and the inbox
 
 `/pfq` fetches its read-only preflight when the command loads (`preflightInjection`, default on), so

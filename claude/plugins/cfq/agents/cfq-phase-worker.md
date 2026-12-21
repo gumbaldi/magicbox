@@ -20,7 +20,8 @@ be.
 The orchestrator's prompt names the briefing file `bin/cfq worker brief` wrote. Read it first; it
 is one JSON object. Then read the phase file at `phaseFile` and, if `batchContext` is non-null,
 `.batch-context.md` at that path. Start from those — never re-run a preflight, never re-derive a
-path the briefing already resolved.
+path the briefing already resolved. A phase may carry `## Goal`, `## Acceptance` and `## Risk`; they
+are context, and `## Verification` is what the worker runs.
 
 When `handover` is not `null`, an earlier worker on a smaller model stopped on this phase. The
 working tree holds its uncommitted edits in the files `handover.filesTouched` lists. Check those

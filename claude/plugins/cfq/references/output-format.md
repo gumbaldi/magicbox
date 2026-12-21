@@ -31,7 +31,7 @@ padding). Printing one of these means printing its `text` verbatim, entry by ent
 order — no re-padding, no re-wording, no re-ordering, and never merging two entries into one. The
 one exception is the text of a `Check Skipped` line, see **Plain Messages**.
 
-Which lines this covers: `Model Gate`/`Plugin Boundaries`/`Commit Hook` (`cfq_ifq_preflight.py`),
+Which lines this covers: `Model Gate`/`Plugin Boundaries`/`Commit Hook`/`Plan Style` (`cfq_ifq_preflight.py`),
 `Model Gate`/`Inbox`/`Plugin Boundaries` (`cfq_pfq_preflight.py`), `Security` (`planning open`), `Closed`/`Lint`/`Release`/`Telemetry`/`Portal` (`planning close`), `Language`/`Maintenance`/
 `Security Diff`/`Changelog`/`Checks`/`Telemetry` (`cfq_finish.py`), `Commit` (`cfq_phase.py commit`), `Check Skipped` (`cfq_worker.py`), `Skip`/`Unskip` (`cfq_phase.py`), `Skipped` (`cfq_finish.py`).
 
@@ -47,7 +47,8 @@ its own sub-lines. `Portal` always keeps its own line, because it carries the li
 Everything else still has no script behind it and stays composed by the model, following the
 prose rules above: `Failed Attempt`, `Escalation`, `Size Gate`, `Language` on the `pfq` side,
 `Phases`, `Self-Critique`, `Park`, `Phase Audit`, `Proof-Read`, the Start Gate's own
-`Start Gate` line and the ifq code review's `Review` line.
+`Start Gate` line, the ifq code review's `Review` line and, for a lean batch, the orchestrator's
+`Fill-In` and `Goal Check` lines.
 
 ## Plain Messages
 

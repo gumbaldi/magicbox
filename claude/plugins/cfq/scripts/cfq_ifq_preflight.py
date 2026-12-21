@@ -41,7 +41,7 @@ GATE_LINE_RE = re.compile(
 
 EMPTY_SELECTION_TEMPLATE = {
     "batch": None, "nextPhase": None, "branch": None, "resume": None, "contextGate": None,
-    "startGate": None,
+    "startGate": None, "planStyle": None,
 }
 
 LINT_OK_RE = re.compile(r"^OK \d+ phases$")
@@ -99,17 +99,22 @@ def render_queue_text(selectable, blocked, planning, in_progress, chosen):
     return "\n".join(lines)
 
 
-def model_gate_line(policy, effort_warning=None):
+def model_gate_line(policy, effort_warning=None, plan_style="detailed"):
     """The `Model Gate` status line's deterministic half -- which list the running model will be
     checked against. The actual substring match against the running model's name (only known to
     the session itself, from its own system prompt -- see `references/ifq-batch-start.md`'s
     **Model Gate Stop**) stays with the skill; this line is printed either way, before that check
-    runs. `effort_warning`, when set, becomes the entry's one sub-line (see
-    `cfq_lib/effort.py`)."""
+    runs. `plan_style` `lean` (orchestrator mode only) names `leanOrchestratorModels`.
+    `effort_warning`, when set, becomes the entry's one sub-line (see `cfq_lib/effort.py`)."""
     sub = [effort_warning] if effort_warning else None
     if policy["allowAnyModel"]:
         return text.status_entry("Model Gate", "skip", "skipped · allowAnyModel", sub=sub)
-    list_name = "orchestratorModels" if policy["orchestratorMode"] else "implModels"
+    if not policy["orchestratorMode"]:
+        list_name = "implModels"
+    elif plan_style == "lean":
+        list_name = "leanOrchestratorModels"
+    else:
+        list_name = "orchestratorModels"
     return text.status_entry("Model Gate", "done", f"checked against {list_name}", sub=sub)
 
 
@@ -213,12 +218,15 @@ def cmd_preflight(args):
     policy = project(settings, [
         "implModels", "allowAnyModel", "implBlockedPlugins", "onePhasePerSession",
         "implExploreModel", "implExploreModelComplex", "orchestratorMode", "orchestratorModels",
+        "leanOrchestratorModels",
         "batchReview", "batchReviewFindings",
         "workerModels", "workerEffort", "testerModel", "testerEffort", "exploreEffort", "exploreEffortComplex",
         "dialogLines", "conversationLevel",
     ])
     if not policy["orchestratorModels"]:
         policy["orchestratorModels"] = policy["implModels"]
+    if not policy["leanOrchestratorModels"]:
+        policy["leanOrchestratorModels"] = policy["orchestratorModels"]
     if not policy["workerModels"]:
         policy["workerModels"] = policy["orchestratorModels"]
     reporting = project(settings, ["reportDir", "htmlReport"])
@@ -370,13 +378,17 @@ def cmd_preflight(args):
     start_gate = start_gate_result(
         intent, inprogress_name, next_phase["status"] if next_phase is not None else None,
     )
+    style = cfq_queue.read_plan_style(batch_dir)
+    plan_style = {"style": style, "runnable": not (style == "lean" and not policy["orchestratorMode"])}
     status_lines = [
-        model_gate_line(policy, effort_warning),
+        model_gate_line(policy, effort_warning, style),
         text.plugin_boundaries_line(policy["implBlockedPlugins"]),
         *([tools_line] if tools_line else []),
         *([hook_line] if hook_line else []),
         lint_line(lint_json),
     ]
+    if not plan_style["runnable"]:
+        status_lines.append(text.status_entry("Plan Style", "fail", "lean batch needs orchestratorMode"))
     if not start_gate["fire"]:
         status_lines.append(start_gate_line(start_gate, chosen))
 
@@ -400,6 +412,7 @@ def cmd_preflight(args):
             "skipped": cand.get("skipped", 0), "dependsOn": cand["dependsOn"],
             "consistency": cand.get("consistency"),
         },
+        "planStyle": plan_style,
         "lint": lint_json,
         "nextPhase": next_phase_json,
         "branch": branch_json,

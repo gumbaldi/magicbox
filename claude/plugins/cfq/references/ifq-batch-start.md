@@ -43,8 +43,10 @@ The running model's name is in your system prompt's environment block; `policy.a
 true` → skip this check, otherwise it must match one of `policy.implModels` (substring match:
 `sonnet` matches `claude-sonnet-5`) — or, when `policy.orchestratorMode` is `true`,
 `policy.orchestratorModels` instead (already carries the fallback to `implModels` when empty, no
-extra logic here). No match → **stop immediately**, touch nothing, report the allowed models, that
-`/model <x>` then `/ifq` is the way forward, and that `CFQ_IMPL_MODELS`/`cfq` changes the list.
+extra logic here); for a lean batch (`planStyle.style` is `lean`) it is `policy.leanOrchestratorModels`
+(it falls back to `orchestratorModels` when empty). `planStyle.runnable` `false` (a lean batch with
+`orchestratorMode` off) → print the preflight's `Plan Style` entry and stop the same way. No match → **stop immediately**, touch nothing, report the allowed models, that
+`/model <x>` then `/ifq` is the way forward, and that `CFQ_IMPL_MODELS`/`cfq` changes the list (`bin/cfq settings` changes `leanOrchestratorModels` for a lean batch).
 Print `Model Gate` — the preflight's own `statusLines` entry — either way, before this check runs:
 it already resolved which list applies (or that `allowAnyModel` skips the check entirely); the
 actual match needs the running model's name, which only the session itself knows.

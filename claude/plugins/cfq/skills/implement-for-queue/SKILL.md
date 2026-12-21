@@ -61,8 +61,9 @@ no batch ends up selectable. This one call already resolved the model gate, plug
 batch selection together — read its fields below, no further calls needed for those three steps.
 **Model Gate**: print as returned. `policy.allowAnyModel: true` → no check. Otherwise the running
 model's name (system prompt, environment block) must substring-match an entry of
-`policy.implModels` — of `policy.orchestratorModels` when `policy.orchestratorMode` is `true`. No
-match → stop immediately, touching nothing; a model-gate mismatch → read
+`policy.implModels` — of `policy.orchestratorModels` when `policy.orchestratorMode` is `true`, of
+`policy.leanOrchestratorModels` when `planStyle.style` is `lean`. `planStyle.runnable` `false` →
+print the `Plan Style` line and stop, touching nothing. No match → stop immediately, touching nothing; a model-gate mismatch → read
 `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-start.md`'s **Model Gate Stop** for the stop wording.
 
 **Plugin Boundaries.** `policy.implBlockedPlugins` — those plugins/skills aren't called for the
@@ -194,7 +195,9 @@ opens only on a `STOP`, a red phase, or a finished batch.
 
 The batch has no open phase left (`nextPhase: null`) → print the `POSTCHECKS` header (this closes
 `IMPLEMENTATION`). `policy.batchReview` is not `off` → read
-`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-review.md` and follow it; with `off` no `Review` line is printed. Then run
+`${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-review.md` and follow it; with `off` no `Review` line is printed. A lean batch
+then runs the goal check of `${CLAUDE_PLUGIN_ROOT}/references/orchestrator.md`'s section 5 and passes its result as
+`--goal-check` to the call below. Then run
 `"${CLAUDE_PLUGIN_ROOT}/bin/cfq" finish "<repo-root>" "<batch-dir>" "<branch>"` and read
 `${CLAUDE_PLUGIN_ROOT}/references/ifq-batch-end.md`'s **Batch-Done Report Fields**. End with
 **Closing Reports**.

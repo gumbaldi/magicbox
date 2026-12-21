@@ -227,6 +227,31 @@ class FinishTest(CfqTestCase):
         self.assertEqual(fin["errors"], out["errors"])
         self.assertNotIn("prose", fin["lang"])
 
+    def _goal_check_finish(self, tag, *flags):
+        home = self._repos_dir / f"home-{tag}"
+        home.mkdir()
+        repo = self._new_repo(f"repo-{tag}")
+        name = f"2026-01-01-{tag}"
+        batch = self._new_batch(repo, name)
+        self.run_cfq("lock", "acquire", str(repo), name, home=home, check=True)
+        self.run_cfq("finish", str(repo), str(batch), f"v0.1-{tag}", *flags, home=home, check=True)
+        report = json.loads(
+            (repo / ".claude/cfq/impl/done" / name / "report.json").read_text()
+        )
+        return report["finish"]
+
+    def test_goal_check_pass_is_stored(self):
+        fin = self._goal_check_finish("gc-pass", "--goal-check", "pass")
+        self.assertEqual(fin["goalCheck"], "pass", msg=f"finish = {fin}")
+
+    def test_goal_check_fail_is_stored(self):
+        fin = self._goal_check_finish("gc-fail", "--goal-check", "fail")
+        self.assertEqual(fin["goalCheck"], "fail", msg=f"finish = {fin}")
+
+    def test_no_goal_check_flag_stores_no_key(self):
+        fin = self._goal_check_finish("gc-none")
+        self.assertNotIn("goalCheck", fin, msg=f"finish = {fin}")
+
     def test_second_finish_replaces_the_finish_object(self):
         home = self._repos_dir / "home-twice"
         home.mkdir()

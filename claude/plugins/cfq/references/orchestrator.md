@@ -9,6 +9,7 @@ orchestrator's own loop around it.
 ## Contents
 
 - 1. Per phase, before spawning
+- 1b. Lean phase: fill it in
 - 2. Spawn
 - 3. On return
 - 3a. Tester
@@ -47,6 +48,29 @@ The Size Gate itself does not run for the worker, and `onePhasePerSession` has n
 loop at all: every worker starts on an empty context window, so neither applies to it. Both are
 about the *worker's* session specifically — the `bin/cfq ctx` call above is about the
 *orchestrator's own* session and is the only capacity check this loop has.
+
+## 1b. Lean phase: fill it in
+
+Applies when the preflight's `planStyle.style` is `lean` and the open phase file has no `## Changes`
+heading. A respawn or an escalation of the same phase finds `## Changes` present and does not fill
+again. The session fills the phase file in before section 2's `worker brief`, so worker, tester and
+lint read an ordinary phase file.
+
+1. Read the phase file and `.batch-context.md`, then the code the phase touches, and only as much of
+   it as the phase needs. Locate tasks go to Explore agents per
+   `<plugin-root>/references/explore-escalation.md`; a question that needs judgement is read by the
+   session itself.
+2. With the `Edit` tool, add `## Context`, `## Affected Files`, `## Changes` (numbered steps),
+   `## Verification` and `## Model` to the phase file, following rules 4, 6, 7, 10 and 13 of
+   `<plugin-root>/references/phase-quality.md`. Every `## Acceptance` bullet, the failure case
+   included, is covered by at least one check. `## Model` names the cheapest entry of
+   `policy.workerModels` the session trusts with the phase, with `Effort:` and `Reason:`.
+3. Never edit `## Summary`, `## Goal`, `## Acceptance`, `## Risk` or `## Out of Scope`, and never edit
+   code or tests.
+4. Run `bin/cfq lint "<batch-dir>"`. Findings → fix them once and run it again; findings still
+   there → handled like section 3's `STOP`, with the findings as `errors`.
+5. Print `✅ Fill-In  <NN> · <n> steps · <m> checks · <model>`, with the number of numbered steps,
+   the number of checks in `## Verification` and the model `## Model` names.
 
 ## 2. Spawn
 
@@ -225,6 +249,20 @@ while the session goes on to the next phase (**Closing Reports** in `implement-f
 lists the other forms). After the batch's last phase the only banner is the one of `bin/cfq finish`:
 batch end — `nextPhase: null` — follows `implement-for-queue/SKILL.md`'s **Batch Done** in full.
 
+**Lean batch: goal check.** For a lean batch, after the batch review (when it runs) and before
+**Batch Done**'s `bin/cfq finish`, run each command of `.batch-context.md`'s `## Goal Check` as
+written, with filtered output, and print `Goal Check` as `✅` or, for a failure, `❌` with the
+failing command on a `   └ ` sub-line.
+
+- All commands pass → `bin/cfq finish "<repo-root>" "<batch-dir>" "<branch>" --goal-check pass`.
+- A command fails → one `AskUserQuestion`, worded per **Plain Messages** in
+  `<plugin-root>/references/output-format.md`, with three options:
+  - **Add a fix phase** → write a lean phase file numbered after the last phase, whose
+    `## Acceptance` is the failing check, and run `bin/cfq park "<repo-root>" "<batch>" <high|normal>`
+    with the batch's own priority and no other arguments, which adopts it; continue at section 1.
+  - **Finish anyway** → `bin/cfq finish … --goal-check fail`.
+  - **Stop** → end on `bin/cfq brief "<batch-dir>" --banner`; the batch stays open.
+
 ## 6. Fallback to classic
 
 This section applies only while the phase is still open. A spawn that fails outright, a `worker
@@ -239,6 +277,8 @@ worker that failed to spawn, so it is not printed again here — the call is mad
 `ifq-classic.md`'s own **Implementation** step, never to show a second announcement for the same phase.
 This fallback exists to keep a batch moving on an occasional spawn failure — a *repeated* fallback
 within the same batch is worth investigating, not silently absorbing.
+
+A lean batch has no classic fallback: a failure of that kind is handled like section 3's `STOP`.
 
 ## Sub-agent type
 

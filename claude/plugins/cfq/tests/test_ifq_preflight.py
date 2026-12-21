@@ -1132,6 +1132,51 @@ sys.exit(subprocess.run([sys.executable, {str(real)!r}] + sys.argv[1:]).returnco
         self.assertEqual(gate["icon"], "skip", msg=f"gate = {gate}")
         self.assertEqual(gate["detail"], "skipped · allowAnyModel", msg=f"gate = {gate}")
 
+    def _plan_style_repo(self, name, lean):
+        repo = self._setup_repo(name)
+        batch = self._phase_batch(repo, "2026-01-01-solo", ["01-a"])
+        if lean:
+            (batch / ".planStyle").write_text("lean\n")
+        return repo
+
+    def test_plan_style_lean_batch_is_runnable_in_orchestrator_mode(self):
+        repo = self._plan_style_repo("plan-style-lean", lean=True)
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["status"], "OK", msg=f"status = {out}")
+        self.assertEqual(out["planStyle"], {"style": "lean", "runnable": True}, msg=f"out = {out}")
+        self.assertEqual(
+            out["policy"]["leanOrchestratorModels"], ["opus", "fable"], msg=f"policy = {out['policy']}"
+        )
+        gate = self._gate(out)
+        self.assertEqual(gate["detail"], "checked against leanOrchestratorModels", msg=f"gate = {gate}")
+        self.assertNotIn("Plan Style", [e["label"] for e in out["statusLines"]])
+
+    def test_plan_style_lean_batch_without_orchestrator_mode_is_not_runnable(self):
+        repo = self._plan_style_repo("plan-style-lean-off", lean=True)
+        out = self.json_out(self._run_pf(str(repo), env={"CFQ_ORCHESTRATOR_MODE": "0"}))
+        self.assertEqual(out["planStyle"], {"style": "lean", "runnable": False}, msg=f"out = {out}")
+        entry = next(e for e in out["statusLines"] if e["label"] == "Plan Style")
+        self.assertEqual(entry["icon"], "fail", msg=f"entry = {entry}")
+        self.assertIn("orchestratorMode", entry["detail"], msg=f"entry = {entry}")
+        self.assert_status_lines_shape(out["statusLines"])
+
+    def test_plan_style_detailed_batch_keeps_the_orchestrator_models_gate(self):
+        repo = self._plan_style_repo("plan-style-detailed", lean=False)
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(
+            out["planStyle"], {"style": "detailed", "runnable": True}, msg=f"out = {out}"
+        )
+        self.assertEqual(
+            self._gate(out)["detail"], "checked against orchestratorModels", msg=f"out = {out}"
+        )
+        self.assertNotIn("Plan Style", [e["label"] for e in out["statusLines"]])
+
+    def test_plan_style_is_null_without_a_resolved_batch(self):
+        repo = self._setup_repo("plan-style-none")
+        out = self.json_out(self._run_pf(str(repo)))
+        self.assertEqual(out["status"], "NO_BATCH", msg=f"out = {out}")
+        self.assertIsNone(out["planStyle"], msg=f"out = {out}")
+
     def _effort_batch_repo(self, name):
         repo = self._setup_repo(name)
         batch = repo / ".claude" / "cfq" / "impl" / "2026-01-01-solo"
