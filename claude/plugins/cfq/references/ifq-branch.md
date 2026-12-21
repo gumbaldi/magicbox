@@ -17,14 +17,21 @@ fetch fails offline/sandboxed, and everything falls back to local-only behavior 
 before deciding, so a stale local branch never gets silently proposed as a base. On the `new`
 path `origin/*` is the source of truth; a branch that exists only locally is still considered
 and marked `localOnly`. `base`/`baseRef` are the recommendation — the batch's own `.dependsOn`
-only gates *when* a batch is selectable (a blocked batch never reaches `/ifq` at all) and never
-picks the base — with the reason in `baseSource`:
+gates *when* a batch is selectable (a blocked batch never reaches `/ifq` at all) and, only when no
+batch branch contains all the others, ranks the candidates; it never makes a dependency branch the
+base by itself — with the reason in `baseSource`:
 
 - `"chainTip"` — the `cfq/<NNN>-…` branch that contains every other batch branch, found by
   ancestry, never by number or commit date; this is the `baseBranchStrategy` default `chainTip`;
+- `"dependencyTip"` — no batch branch contains all the others, and the batch branch with the
+  newest tip commit that contains every unmerged `.dependsOn` branch is recommended (top-level
+  `diverged` is `true`);
+- `"fewestMissing"` — no batch branch contains all the others and none contains every
+  dependency, so the one that lacks the fewest dependencies is recommended (ties: newest tip
+  commit, then higher batch number; top-level `diverged` is `true`);
 - `"highestBatch"` — the batch branch with the highest batch number, because no single batch
-  branch contains all the others (top-level `diverged` is `true`) or git could not decide
-  (`diverged` is `false`);
+  branch contains all the others and the batch has no unmerged `.dependsOn` branch (`diverged`
+  is `true`), or git could not decide (`diverged` is `false`);
 - `"newestBranch"` — no batch branch exists at all.
 
 With `baseBranchStrategy` set to `newest`, `"highestBatch"` also covers the case where no
@@ -87,8 +94,13 @@ on `mode` to read any of the three. `remoteState` and `pushable` describe the ch
   these, in this order — no branch is offered merely because it exists:
   - One option per `options` entry, in array order. The first is labelled `(Recommended)` and
     described by `baseSource`: `"chainTip"` → "the batch branch that contains all other batch
-    branches"; `"highestBatch"` → "the batch branch with the highest number"; `"newestBranch"`
+    branches"; `"dependencyTip"` → "the newest batch branch that contains every dependency of
+    this batch"; `"fewestMissing"` → "the batch branch that lacks the fewest dependencies of
+    this batch"; `"highestBatch"` → "the batch branch with the highest number"; `"newestBranch"`
     → "the newest branch — not a cfq batch branch", stated in the option's own description.
+    When `diverged` is `true`, the question text adds one sentence that the batch branches do
+    not form one chain and names the rule that picked the recommendation (`baseSource`: highest
+    number for `"highestBatch"`, dependencies for the two dependency values).
     `role: "highestBatch"` → "the newest cfq batch branch", plus "already contained in
     `<base>`" when `containedInBase` is true. `role: "newestCommit"` → "an older batch branch
     with a newer commit than `<base>`". Every description names `lastCommit`, adds `local

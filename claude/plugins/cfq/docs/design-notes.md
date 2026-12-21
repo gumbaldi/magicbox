@@ -105,6 +105,17 @@ the base-branch question, not a vote for a different base.
 The base-branch question itself was later cut down to a short menu; see "ifq: why the base-branch
 question offers at most three branches" below.
 
+The rule holds for the base itself. The one exception is the fallback when the batch branches form
+no chain: there the batch's unmerged dependency branches filter and rank the candidates (the newest
+tip commit among the branches that contain all of them, else the one that lacks the fewest), and
+`baseSource` names the reason (`"dependencyTip"`, `"fewestMissing"`). Reason: a single unrelated
+batch branch made the chain search fail, and the highest number won although a newer branch
+contained every dependency (reported from another repository, 100 commits missed). Rejected:
+ranking by commit time even without dependencies, because an old side branch with one fresh commit
+would win; and a new strategy value or setting that switches the rule back, because the base
+question before every checkout already lets the user overrule the recommendation and strategy
+`newest` stays the number-based way back.
+
 ## ifq: why the base-branch question offers at most three branches
 
 The previous question listed the base, two more candidates and `main` because they existed. The
