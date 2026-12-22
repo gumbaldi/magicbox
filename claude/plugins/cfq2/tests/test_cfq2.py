@@ -344,6 +344,16 @@ class HostTest(Base):
         config.write_text('{"profile": "cheap"}')
         self.assertIn("unknown profile cheap", self.cli("status", code=2))
 
+    def test_project_rules_are_named_and_missed(self):
+        self.assertNotIn("Project rules", self.cli("status"))
+        config, rules = self.home / ".cfq/config.json", self.home / "rules"
+        config.parent.mkdir()
+        config.write_text('{"projectRules": "~/rules"}')
+        self.assertIn("has no README.md. Tell the user", self.cli("status"))
+        rules.mkdir()
+        (rules / "README.md").write_text("# Rules")
+        self.assertIn(f"only for planning and audits: {rules / 'README.md'}", self.cli("status"))
+
     def test_no_default_worker_is_expensive(self):
         cfg = self.settings()
         for host in cfg["models"].values():

@@ -10,6 +10,10 @@ already decided.
   first, and match the patterns around it.
 - Implement the goal completely, everywhere it applies, with tests that fail without your change.
   Reproduce a bug before you fix it.
+- Correct the documentation your change makes wrong, and describe what is new where a reader looks for
+  it. Write so that a junior administrator who does not know the project can follow: simple words, short
+  sentences, abbreviations explained, an example that runs, the reason for an important choice. No
+  secrets, private data or paths of one machine in it.
 - Run the checks from the brief. When one fails, find the cause; never weaken a test or a check. A
   failure you believe existed before needs proof from the unchanged code.
 - Small decisions are yours; name them in the report. If the brief contradicts the code, or a decision

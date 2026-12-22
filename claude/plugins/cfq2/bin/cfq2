@@ -46,6 +46,7 @@ DEFAULTS = {
     "contextLimit": 140000,
     "language": "en",
     "expensive": ["opus", "fable", "astra"],  # models that ask before they change code or implement a plan
+    "projectRules": "",  # folder with rules that hold for every project, with a README.md as its entry page
     "auditEvery": 50,  # commits; 0 switches the reminder off
     "reportDir": "",  # default: reports/ in the queue folder
 }
@@ -291,6 +292,13 @@ def too_expensive(cfg, tool, model):
     return bool(model) and any(m in model for m in cfg["expensive"]) and cfg["models"][tool]["orchestrator"][0] not in model
 
 
+def rules_line(cfg):
+    folder = pathlib.Path(cfg["projectRules"]).expanduser()
+    if (folder / "README.md").is_file():
+        return f"Project rules, only for planning and audits: {folder / 'README.md'}"
+    return f"Project rules: {folder} has no README.md. Tell the user; do not plan without them unless the user agrees"
+
+
 def audit_line(repo, cfg):
     """Security, needless complexity and weak tests grow slowly, so a counter has to remember them."""
     last = (read_json(repo.dir / "audits.json", []) or [None])[-1]
@@ -356,6 +364,7 @@ def cmd_status(args):
         if too_expensive(cfg, tool, model):
             lines.append(f"Expensive: this session runs on {model}. Tell the user once that "
                          f"{cfg['models'][tool]['orchestrator'][0]} is enough here, for planning too")
+        lines += [rules_line(cfg)] if cfg["projectRules"] else []
         lines.append(f"Settings: {json.dumps(cfg)}")
         lines.append(f"  changed in {cfq_home() / 'config.json'} or, for this repository, {repo.dir / 'config.json'}")
     print("\n".join(lines + [audit_line(repo, cfg), budget(cfg)]))

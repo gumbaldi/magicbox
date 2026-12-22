@@ -11,6 +11,11 @@ is expensive to find again; leave out what the implementing session reads from t
   what did not hold, and the evidence.
 - If the wish looks like a bad idea or a better way exists, object once with the reason and an
   alternative. Then the user's decision stands; record the overruled concern under Decisions.
+- If `status` names project rules, read their entry page and index, and then only the chapters that apply
+  to this change. If the repository pins a version of them, use that one. What the repository says itself,
+  in `CLAUDE.md`, `AGENTS.md` or a conformance file, wins. Put what the rules demand of this change into
+  the plan under Rules, so that nobody has to read them again to implement it. Deviating from a rule
+  that is a must is the user's decision.
 - If a parked plan touches the same area, say so and record which one comes first.
 
 ## Interview
@@ -37,6 +42,9 @@ replace the list. Ask again until nothing comes.
 
 - Start from the final check that proves the whole goal, and cut backwards from it. Each package is
   one coherent step that can be checked and committed on its own, tests and documentation included.
+- Find the documentation that the change makes wrong or that a user of it will miss: README, setup,
+  configuration, examples, diagrams, translations. It belongs into the acceptance of the package that
+  changes the behaviour, not into a package at the end.
 - Put the riskiest assumption first, with the smallest check that settles it.
 - Split a package with several independent goals or very different risks. Merge packages that only
   make sense together.
@@ -62,6 +70,9 @@ follows the setting `language`.
 ## Findings
 - <what the code reading showed and would be costly to find again, with `path` and symbol name>
 
+## Rules
+- <rule ID>: <what it demands of this change>
+
 ## Final Check
 ```bash
 <one command per block that proves the goal on the finished state>
@@ -85,7 +96,7 @@ Needs: 01
 
 The title ends with the size, S, M or L, so that the user can fit packages to a budget. `Needs` names
 only what a package really builds on: packages without it may run in parallel. Leave out `Needs`,
-`Keep`, `Risk`, `Findings` and `Manual` when empty. Name symbols, not line numbers. No step lists and
+`Keep`, `Risk`, `Findings`, `Rules` and `Manual` when empty. Name symbols, not line numbers. No step lists and
 no list of files to change: they are worked out against the current code when the package starts.
 
 State as a finding only what you checked while planning. What you could not check is a `Risk`.

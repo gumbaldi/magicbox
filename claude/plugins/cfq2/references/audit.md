@@ -1,7 +1,7 @@
 # Audit
 
 Looks at the whole repository for what no single plan notices: it became insecure, needlessly complex,
-or its tests stopped proving anything. An audit changes no code.
+its tests stopped proving anything, or its documentation no longer fits. An audit changes no code.
 
 Start one reviewer per section, with the section, the repository and the date of the last audit. They
 only read and run checks. Look hardest at what changed since then.
@@ -26,6 +26,13 @@ only read and run checks. Look hardest at what changed since then.
 - Pick the five to ten behaviours that would hurt most if they broke. Break each on purpose in a
   separate worktree: does a test fail? A gap here counts more than a coverage number.
 - Tests that assert nothing, only their own mocks, or an implementation detail.
+
+## Documentation
+
+- Follow the README and the setup guide as someone who does not know the project: does it say what this
+  is, why it is useful and how to start? Do the commands run, do paths, settings and versions exist?
+- If `cfq2 status` names project rules, check the repository against the chapters that apply, at the
+  version it pins. Name the rule ID for each finding. A deviation the repository has recorded is none.
 
 ## Result
 

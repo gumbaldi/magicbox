@@ -1,31 +1,63 @@
 # cfq2
 
-Plan with goals, park the plan, and let an orchestrator hand the packages to cheaper workers. Claude Code and
-Codex share one queue: plan in one, implement in the other, or work on two plans at the same time.
+cfq2 ("code for queue") lets an AI coding tool plan a change with you first, and then implement it with models
+that are as cheap as possible. It is a plugin for Claude Code and for Codex. Both share one queue of plans:
+plan in one tool, implement in the other.
+
+## Why this exists
+
+Strong AI models are expensive, and a small monthly budget is used up quickly. Cheap models write good code when
+someone has decided beforehand what is to be built and how to tell that it is done. So cfq2 separates the two:
+
+- **Plan while you are there.** It asks you what the code cannot answer, and saves the result as a plan.
+- **Implement when there is budget.** Today, next week, or only the next step of the plan.
+- **Do not forget the rest.** Tests, security, documentation and needless complexity are checked every time.
+
+## Commands
 
 | Claude Code | Codex | What it does |
 |---|---|---|
-| `/pfq <wish>` | `$pfq <wish>` | Interviews you, quick or as a thorough grilling, cuts the wish into packages, has the plan checked, parks it. Never changes code. |
-| `/ifq [plan] [number]` | `$ifq [plan] [number]` | Implements a parked plan, or only its next packages. |
-| `/cfq <wish>` | `$cfq <wish>` | Plans, parks, asks for your go, then implements. |
-| `/cfq` | `$cfq` | Shows the plans, the inbox and the settings. Also runs an audit or shows the report. |
+| `/pfq <wish>` | `$pfq <wish>` | Plans: interviews you, splits the wish into packages, has the plan checked, saves it. Never changes code. |
+| `/ifq [plan] [number]` | `$ifq [plan] [number]` | Implements a saved plan, or only its next packages. |
+| `/cfq <wish>` | `$cfq <wish>` | Does both: plans, asks for your go, implements. |
+| `/cfq` | `$cfq` | Shows the plans, the inbox (findings to look at later) and the settings. Also runs an audit or shows the report. |
 
-Before planning, cfq2 asks how deep the interview should go. Grilling goes through every open decision,
-round by round with a recommendation for each, until nothing is assumed. Before anything is written, it
-shows you each decision it made on its own. A second agent that does not know the conversation then
-reads the plan for gaps.
+Example: `/pfq Users should be able to delete their own notes`, and later `/ifq`.
 
-A plan holds the goal, your decisions, what the code reading showed, a final check, and packages with
-acceptance criteria. Steps are worked out against the current code when a package starts, so a parked
-plan does not go stale. For each package the orchestrator briefs a
-worker, has the checks run, reads the diff itself and commits. Changes of a few lines it makes itself. A reviewer without any history looks at the whole result at the end.
-After every package the work is committed and pushed, so you can stop at any point.
+## How it works
 
-The tool guarantees only what a model cannot:
+```mermaid
+flowchart LR
+    W[Your wish] --> I[Interview]
+    I --> P[Plan with packages]
+    P --> C[Check by a second agent]
+    C --> Q[(Queue in ~/.cfq)]
+    Q --> O[Orchestrator briefs a worker]
+    O --> T[Tests and reading the diff]
+    T -->|defects| O
+    T -->|good| G[Commit and push]
+    G -->|next package| O
+    G -->|all done| R[Final review]
+```
+
+1. **Interview.** cfq2 asks how deep it should go: a few questions, or a *grilling* that goes through every open
+   decision, round by round, with a recommendation for each. Before it writes the plan, it shows you every
+   decision it made on its own.
+2. **Plan.** It holds the goal, your decisions, the rules that apply, and *packages*: steps that can be tested
+   and committed on their own. It says what must be true at the end, not which lines to edit, so it does not
+   go stale. A second agent that does not know the conversation looks for gaps.
+3. **Implementation.** The *orchestrator* is the session you started. For each package it instructs a *worker*,
+   a second agent on the cheapest model that can do it. It has the tests run, reads the whole change and
+   commits. Changes of a few lines it makes itself.
+4. **Final review.** An agent that knows nothing of the work looks at the complete result.
+
+You can stop after every package, because each one is committed and pushed.
+
+A model can forget or misjudge things. These points are therefore guaranteed by a script:
 
 - Only content that passed its checks in exactly this form is committed.
 - One session at a time works on a plan or in a folder, across both tools.
-- No new package starts when the context or a usage limit runs out.
+- No new package starts when the context (the working memory of the model) or a usage limit runs out.
 - Audits are not forgotten, and the report shows what happened, not what a model remembers.
 
 ## Budget or quality
@@ -103,12 +135,28 @@ only what differs from the default, or tell `cfq` what to change.
 | `contextLimit` | `140000` | Tokens in the session at which no new package starts |
 | `language` | `en` | Language of plans, code and commits |
 | `expensive` | `["opus", "fable", "astra"]` | Models that ask before they change code without a plan, or implement one although the profile recommends another; `[]` switches it off |
+| `projectRules` | none | Folder with rules for all projects, see below |
 | `auditEvery` | `50` | Commits after which an audit of the repository is due; `0` switches it off |
 | `reportDir` | `~/.cfq/reports` | Folder of the report, only in the global file; for example one that Windows can open |
 
 Usage limits come from the session file in Codex. In Claude Code they come from
 `~/.claude/.ctx/<session>.json`, a copy of the status line's input; without it they are unknown, which
 never stops a plan but keeps workers one after the other.
+
+## Documentation and your own rules
+
+A change is done only when the documentation it touches is right again. New text is written so that a
+junior administrator who does not know the project can follow it.
+
+If you have rules for all your projects, name their folder. It needs a `README.md` as entry page:
+
+```json
+{"projectRules": "~/rules"}
+```
+
+Planning reads the chapters that apply and writes what they demand into the plan. The audit checks the
+whole repository against them. If a repository pins a version of the rules, or has rules of its own in
+`CLAUDE.md`, `AGENTS.md` or a conformance file, those win.
 
 ## Audit
 

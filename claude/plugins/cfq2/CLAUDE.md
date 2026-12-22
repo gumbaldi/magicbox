@@ -26,6 +26,9 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
 - The interview is the part of planning that must not be slimmed further. Of 117 cfq plannings with a
   recorded depth, 62 used the thorough grilling, and 38 of 60 independent checks of a written plan
   found something. `grilling.md` stands on its own; it needs no other plugin and works in both tools.
+- `projectRules` points to a folder of rules for all projects. Only planning and the audit read it, and only
+  the chapters that apply; the plan carries what binds, so implementing costs nothing extra. Never copy
+  such rules into this public plugin.
 - The skill files are the same for both tools: no shell injection, no `$ARGUMENTS`. Differences between
   the tools belong into the table at the top of `run.md` and into the host section of the script.
 - State: `~/.cfq/repos/<name>-<hash>/{plans,done}/<date-slug>/{plan.md,state.json,usage.json,lock.json,logs/}`,

@@ -20,7 +20,7 @@ context is the largest cost: read what you need to judge, and no more.
    remote is the truth. Base it on the default branch, or on the unmerged `cfq/` branch that contains
    the work this plan builds on. Ask when the history does not answer it, or when a local branch is
    ahead of its remote. Never carry someone's uncommitted changes along.
-3. Read the plan. Compare its findings with what changed since the commit it was planned at, and
+3. Read the plan. Its Rules are all you need of the project rules. Compare its findings with what changed since the commit it was planned at, and
    correct small differences in the plan yourself. Ask when a decision of the user no longer holds.
 4. Show the user the goal and **all** packages with their state, and what comes next.
 
@@ -32,7 +32,7 @@ context is the largest cost: read what you need to judge, and no more.
    `complex` for coupled invariants or an unclear cause. The brief holds:
    - goal and acceptance, copied from the plan
    - the folder to work in, files and symbols, the pattern to follow, contracts to keep
-   - decisions already made, and what is out of scope
+   - decisions already made, the entries under Rules that bind this package, and what is out of scope
    - the commands and scenarios that prove it, and how to start what they need
 
    Say what must be true, not every edit. Do it yourself when briefing would cost more than the change,
@@ -52,6 +52,7 @@ context is the largest cost: read what you need to judge, and no more.
    What is there that the goal does not need?
    - Search all tests for the behaviour, texts and selectors the package changes, also the suites the
      checks do not run. A test that is now out of date belongs to this package.
+   - Documentation the change makes wrong belongs to this package too.
    - If it matters who may see something, follow the data down every path that delivers it: lists,
      search, exports, notifications, live updates, APIs.
 5. **Return defects** to the same worker, all at once and with the case that fails. After a second
