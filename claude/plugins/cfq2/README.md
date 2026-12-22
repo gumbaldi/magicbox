@@ -18,7 +18,7 @@ someone has decided beforehand what is to be built and how to tell that it is do
 | Claude Code | Codex | What it does |
 |---|---|---|
 | `/pfq <wish>` | `$pfq <wish>` | Plans: interviews you, splits the wish into packages, has the plan checked, saves it. Never changes code. |
-| `/ifq [plan] [number]` | `$ifq [plan] [number]` | Implements a saved plan, or only its next packages. |
+| `/ifq [plan] [packages]` | `$ifq [plan] [packages]` | Implements a saved plan, or only its next packages: `/ifq 12 2` does two packages of plan 12. |
 | `/cfq <wish>` | `$cfq <wish>` | Does both: plans, asks for your go, implements. |
 | `/cfq` | `$cfq` | Shows the plans, the inbox (findings to look at later) and the settings. Also runs an audit, shows the report, changes a setting or repairs the queue. |
 
