@@ -66,6 +66,7 @@ LEVELS = {
     "eli5": "someone without a technical background. Explain every technical word with something from everyday life; "
             "start with a picture of the situation, then the consequence",
 }
+NOTE = "- <date> <finding, with path>. Effect: <what happens if nobody acts> ({}/<NN>)"  # finish finds them by the plan
 TRAILER = "Cfq-Package"  # last line of every commit: <plan>/<package>
 PARALLEL_RESERVE = 30  # workers run in parallel only this far below both limits
 LOCK_STALE_S = 1800
@@ -598,6 +599,10 @@ def cmd_repair(args):
                 p and subprocess.run(["git", "cat-file", "-e", p], cwd=repo.root, capture_output=True).returncode == 0 for p in planned):
             notes.append(f"the queue {other.parent.name} belongs to {former}, which is gone, and its plans fit this repository. If it "
                          f"was moved, run: cfq2 repair --adopt {other.parent.name}")
+    former = former_notes(repo)
+    if former:
+        fixes.append((f"copy {len(former)} open notes of cfq into the inbox: {', '.join(f.name for f, _ in former)}",
+                      lambda: take_over(repo, former)))
     for text, fix in fixes:
         if args.apply:
             fix()
@@ -605,6 +610,26 @@ def cmd_repair(args):
     print("\n".join([f"Needs a decision: {n}" for n in notes] or ["Nothing else is wrong" if fixes else "The queue is in order"]))
     if fixes and not args.apply:
         print("Nothing was changed. To carry out the repairs, run: cfq2 repair --apply")
+
+
+def former_notes(repo):
+    """Open entries of cfq's own inbox, folders plan/ and todo/, that have no copy in notes/ yet: (file, copy)."""
+    found = [(f, repo.dir / "notes" / f"{w}-{f.name}") for w in ("plan", "todo") for f in sorted((repo.path / ".claude/cfq" / w).glob("*.md"))]
+    return [(f, copy) for f, copy in found if not copy.exists()]
+
+
+def take_over(repo, notes):
+    """The original stays as it is: cfq may still use it, and it may be under version control."""
+    lines = []
+    for file, copy in notes:
+        text = file.read_text(encoding="utf-8", errors="replace")
+        title = next((l.lstrip("# ").strip() for l in text.splitlines() if l.strip()), file.stem)
+        date = re.match(r"\d{4}-\d{2}-\d{2}", file.name)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(text, encoding="utf-8")
+        lines.append(f"- {date.group(0) + ' ' if date else ''}{title[:200]} (from cfq, details: notes/{copy.name} next to this file)\n")
+    before = repo.inbox.read_text(encoding="utf-8") if repo.inbox.is_file() else ""
+    repo.inbox.write_text(before + ("\n" if before and not before.endswith("\n") else "") + "".join(lines), encoding="utf-8")
 
 
 def adopt(repo, name):
@@ -615,7 +640,7 @@ def adopt(repo, name):
         raise Fail(f"no other queue {name}")
     if pathlib.Path(path).exists():
         raise Fail(f"{path} still exists, so the queue is in use")
-    for source in [f for w in ("plans", "done") for f in (former / w).glob("*/")] + [former / "audits.json", former / "config.json"]:
+    for source in [f for w in ("plans", "done") for f in (former / w).glob("*/")] + [*former.glob("notes/*"), former / "audits.json", former / "config.json"]:
         target = repo.dir / source.relative_to(former)
         if source.exists() and target.exists():
             print(f"Left in {source}: {target.name} exists here too")
@@ -671,6 +696,9 @@ def cmd_status(args):
         lines.append(f"Inbox: {repo.inbox}")
         if repo.inbox.is_file():
             lines += ["  " + l for l in repo.inbox.read_text(encoding="utf-8").splitlines() if l.strip()]
+        lines.append("  a new entry: " + NOTE.format("<plan, or audit>"))
+        if former_notes(repo):
+            lines.append(f"Notes of cfq that are not in the inbox: {len(former_notes(repo))}. Offer the user to copy them: cfq2 repair")
         (tool, _), model = host(), reading()[0]
         if not cfg["profile"]:
             lines.append("Profile: not chosen yet, budget until then. Ask the user once, before anything else: budget "
@@ -748,7 +776,7 @@ def cmd_start(args):
         language_line(cfg),
         level_line(cfg),
         f"Plan file: {plan.path / 'plan.md'}",
-        f"Inbox: {repo.inbox}",
+        f"Inbox: {repo.inbox}, one line each: {NOTE.format(plan.id)}",
         audit_line(repo, cfg),
         budget(cfg),
     ]))
@@ -925,7 +953,11 @@ def cmd_finish(args):
     plan.path.rename(repo.dir / "done" / plan.id)
     print(f"Finished {plan.id} on {plan.state['branch']}, {plan.state['base'][:9]}..HEAD")
     free = [p.id for p in repo.plans() if any(matching(n, [plan.id]) for n in p.after) and not p.waits]
-    print("\n".join([f"No longer waits for it: {i}" for i in free] + [audit_line(repo, cfg)]))
+    origin = re.compile(rf"\((?:{re.escape(plan.id)}|0*{int(plan.id.split('-')[0])})\b")
+    noted = [l for l in repo.inbox.read_text(encoding="utf-8").splitlines() if origin.search(l)] if repo.inbox.is_file() else []
+    print("\n".join([f"No longer waits for it: {i}" for i in free] + [audit_line(repo, cfg)]
+                    + [f"Noted for later: {len(noted) or 'nothing. If a worker or the reviewer reported something outside the plan, add it now'}"]
+                    + noted))
     update_report(repo.dir / "done" / plan.id)
 
 

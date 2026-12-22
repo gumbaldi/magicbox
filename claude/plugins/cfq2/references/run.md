@@ -75,7 +75,7 @@ context is the largest cost: read what you need to judge, and no more.
    can check. Never go around it with `git commit`, and never force-push. If the repository has CI,
    look at the result for this commit before you commit the next package; red CI comes first.
 7. **Adjust.** Tell the user in one or two sentences what now works. Correct the remaining packages
-   with what you learned. Findings outside the goal go into the inbox file.
+   with what you learned. Every finding outside the goal, also a worker's, goes into the inbox now.
 
 Then go on without asking. When something blocks a package, `cfq2 mark` it and take one that does not
 need it. Ask before anything that cannot be undone or that reaches other people.
@@ -109,4 +109,4 @@ or in the other tool; at a usage limit also which one it is and when it is reset
    the plan if the checks are green. If not, add a package that fixes it. Remove the worktrees the
    plan's workers left behind, once nothing in them is needed. Push the changelog it committed.
 3. Report briefly: what now works, how it was proven, what the user still has to check by hand, open
-   decisions, the branch, and whether an audit is due, which `pfq` or `cfq` starts. Do not merge.
+   decisions, what was noted for later (also when it is nothing), the branch, and whether an audit is due, which `pfq` or `cfq` starts. Do not merge.

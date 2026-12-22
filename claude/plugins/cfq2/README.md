@@ -182,6 +182,16 @@ one line per package. That is a commit of its own. The format is the one of cfq,
 Every commit of a package also ends with a line such as `Cfq-Package: 012-2026-12-22-delete-own-notes/01`.
 It shows later why a line of code exists, and the queue can be repaired from it.
 
+## Notes for later
+
+What comes up while planning, implementing or in an audit, but does not belong to the plan, is written into
+the inbox of the repository and not changed on the way. Every note says what was found where, what happens if
+nobody acts, and which plan it comes from. The report at the end of a plan lists them. `pfq` without a wish
+offers them for planning, checks first whether they still hold, and deletes what is done.
+
+When you come from cfq, `cfq2 repair` finds the open notes of its queue in the repository, and `--apply` copies
+them into the inbox. The originals stay unchanged.
+
 ## When the queue is broken
 
 A crash, a rewritten branch or a moved folder can leave the queue and Git with different stories. Ask `cfq`

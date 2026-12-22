@@ -39,6 +39,6 @@ only read and run checks. Look hardest at what changed since then.
 ## Result
 
 Judge the findings yourself and drop what nobody can prove. Append the rest to the inbox file, one
-line each, worst first, and leave the entries that are there. Then run `cfq2 audited --result "<numbers per section and the worst finding>"`, show
+line each in the form `status` shows, worst first, and leave the entries that are there. Then run `cfq2 audited --result "<numbers per section and the worst finding>"`, show
 the user the short list, and recommend what to plan with `pfq` now and what can wait. Ask at once when
 something is exploitable or a secret is exposed.

@@ -18,7 +18,7 @@ Run `cfq2 status` (`--all` for every repository).
 If an audit is due, offer it. Change settings with `cfq2 set <key> <value> [--repo]` when the user asks, for
 example `cfq2 set profile quality`; `<root>/README.md` explains them. Then end.
 
-**If the queue is broken** (`UNREADABLE`, a lost state, a rewritten branch, a moved repository): run `cfq2
+**If the queue is broken** (`UNREADABLE`, a lost state, a rewritten branch, a moved repository) or `status` names notes of cfq: run `cfq2
 repair`, explain what it found, and run it with `--apply` once the user agrees.
 
 **For an audit:** read `<root>/references/audit.md` and follow it.

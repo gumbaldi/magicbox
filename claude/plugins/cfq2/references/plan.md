@@ -20,6 +20,18 @@ is expensive to find again; leave out what the implementing session reads from t
 - If a parked plan touches the same area, say so and settle with the user which one comes first. The later
   one gets the line `After:`, and nobody can start it before the other is finished.
 
+- Ask for known vulnerabilities in dependencies, with the audit of the ecosystem (such as `npm audit
+  --audit-level=high`) and, on GitHub,
+
+  ```bash
+  gh api 'repos/{owner}/{repo}/dependabot/alerts?state=open&severity=critical,high&per_page=100' --jq '.[] | select(.security_vulnerability.first_patched_version) | "\(.security_advisory.severity) \(.dependency.package.name) \(.security_vulnerability.first_patched_version.identifier) \(.security_advisory.summary)"'
+  ```
+  Only critical and high ones that have a fix count, and only those no plan and no inbox entry holds yet:
+  tell the user, and settle whether they go into this plan or into the inbox. If a source is missing or
+  switched off, go on without it.
+- Before you plan or offer an inbox entry, check that it still holds. Delete it when it is done or no longer
+  true, and tell the user which ones.
+
 ## Interview
 
 Once you know the area, ask how deep to go, unless the user has said so already. Recommend one, with
@@ -120,5 +132,5 @@ cfq2 park <draft-file> [--name <short-name>] [--high]
 
 The plan gets the next number, and `cfq2` accepts it as a name everywhere. `--high` only when the user
 wants it first. Later corrections go straight into the parked `plan.md`.
-Delete inbox entries the plan covers. Findings outside its scope go into the inbox file as one line
-each: `- <date> <finding, with path>`.
+Delete inbox entries the plan covers. Findings outside its scope go into the inbox file, one line
+each, in the form `status` shows.

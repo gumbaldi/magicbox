@@ -321,6 +321,17 @@ class FinishTest(Base):
         self.assertIn("Changelog not written", self.finish("true"))
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def test_notes_for_later_are_listed_at_the_end(self):
+        self.ready()
+        inbox = self.plan_dir().parent.parent / "inbox.md"
+        plan = self.plan_dir().name
+        self.assertIn(f"nobody acts> ({plan}/<NN>)", self.cli("start", "greet"))
+        inbox.write_text(f"- 2026-12-01 a. Effect: b ({plan}/01)\n- 2026-12-01 short (1/02)\n- 2026-12-01 other (011-2026-12-01-x/01)\n- old (audit)\n")
+        out = self.finish("true")
+        self.assertIn("Noted for later: 2\n", out)
+        self.assertIn("short", out)
+        self.assertNotIn("other", out)
+
     def test_changelog_can_be_switched_off_and_stays_in_the_repository(self):
         self.ready()
         self.cli("set", "changelogFile", "../x.yml")
@@ -408,6 +419,26 @@ class RepairTest(Base):
         self.assertRegex(out, "commit .* of 01 is not on cfq/greet")
         self.assertIn("comes after 9, which does not exist", out)
         self.assertIn("waits for itself", out)
+
+    def test_notes_of_cfq_are_copied_once_and_stay_where_they_are(self):
+        self.write(".claude/cfq/plan/2026-12-01-csv.md", "# CSV loses commas\n\n## Finding\nlong\n")
+        self.write(".claude/cfq/todo/merge.md", "\nMerge the branch\n")
+        self.write(".claude/cfq/plan/done/2026-11-01-old.md", "# Old\n")
+        self.park()
+        inbox = self.plan_dir().parent.parent / "inbox.md"
+        inbox.write_text("- mine")
+        self.assertIn("Notes of cfq that are not in the inbox: 2.", self.cli("status"))
+        self.assertIn("copy 2 open notes", self.cli("repair"))
+        self.assertEqual(inbox.read_text(), "- mine")
+        self.cli("repair", "--apply")
+        self.assertEqual(inbox.read_text(), "- mine\n"
+                         "- 2026-12-01 CSV loses commas (from cfq, details: notes/plan-2026-12-01-csv.md next to this file)\n"
+                         "- Merge the branch (from cfq, details: notes/todo-merge.md next to this file)\n")
+        self.assertIn("long", (inbox.parent / "notes/plan-2026-12-01-csv.md").read_text())
+        self.assertTrue((self.repo / ".claude/cfq/todo/merge.md").is_file())
+        inbox.write_text("")  # done and deleted, so it must not come back
+        self.assertNotIn("Notes of cfq", self.cli("status"))
+        self.assertIn("The queue is in order", self.cli("repair"))
 
     def test_queue_of_a_moved_repository(self):
         self.started()

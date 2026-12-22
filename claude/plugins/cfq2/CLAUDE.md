@@ -32,8 +32,9 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
 - The skill files are the same for both tools: no shell injection, no `$ARGUMENTS`. Differences between
   the tools belong into the table at the top of `run.md` and into the host section of the script.
 - State: `~/.cfq/repos/<name>-<hash>/{plans,done}/<date-slug>/{plan.md,state.json,usage.json,lock.json,logs/}`,
-  `inbox.md`, `audits.json`, `config.json`, `git.json` (what the report learned from Git). `plan.md` and inbox are
-  edited by hand, the rest by the script. `<date-slug>` starts with the number of the plan.
+  `inbox.md`, `notes/` (copies of cfq's notes; a copy means "taken over"), `audits.json`, `config.json`,
+  `git.json` (what the report learned from Git). `plan.md` and inbox are edited by hand, the rest by the
+  script. `<date-slug>` starts with the number of the plan.
 - One unreadable plan must never block the others: `Repo.plans()` collects it in `broken`, and `repair` explains it.
   `repair` changes nothing without `--apply` and only names what a person has to decide. It relies on the trailer
   `Cfq-Package`, so a commit of a package never goes without it.

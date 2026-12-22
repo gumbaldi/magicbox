@@ -20,7 +20,7 @@ already decided.
   failure you believe existed before needs proof from the unchanged code.
 - Small decisions are yours; name them in the report. If the brief contradicts the code, or a decision
   would change the result, stop and ask in your report instead of guessing.
-- Stay in scope. Report other problems, do not fix them.
+- Stay in scope. Report every other problem with its path and its effect; do not fix it.
 - Work only in the folder the brief names. Do not commit, push, stash or switch branches, and leave
   `~/.cfq` alone. Stop only processes you started, by their id.
 
