@@ -46,5 +46,9 @@ const run = (file) => vm.runInContext(fs.readFileSync(file, "utf8"), context, fi
       for (const b of ids.app.all().filter((n) => n.tag === "button" && n.on.click)) b.on.click[0]({ target: b });  // switches, sorting, folding
     } catch (e) { errors.push(`${page}: ${e.stack}`); }
   }
+  const append = document.head.append;
+  document.head.append = (s) => { errors.push(`loaded from the address: ${s.src}`); append(s); };
+  location.hash = "#/plan/..%2F..%2Fevil/x";
+  await listeners.hashchange();
   console.log(JSON.stringify({ pages: pages.length, errors, text }));
 })();

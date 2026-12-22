@@ -464,7 +464,7 @@ function load(name) {
   if (window.CFQ_DATA[name]) return Promise.resolve(window.CFQ_DATA[name]);
   return new Promise((done) => {
     const s = h("script", { onload: () => done(window.CFQ_DATA[name]), onerror: () => done(null) });
-    s.src = `data/${name}.js`;
+    s.src = `data/${name.split("/").map(encodeURIComponent).join("/")}.js`;
     document.head.append(s);
   });
 }
@@ -478,7 +478,8 @@ async function render() {
   let page;
   if (!window.CFQ_DATA) page = [none("No data. Run tools/report.py of the plugin cfq2.")];
   else if (isPlan) {
-    const p = await load(`${parts[1]}/${parts[2]}`);
+    const known = INDEX.plans.find((x) => x.repo === parts[1] && x.id === parts[2]);  // never a path from the address
+    const p = known ? await load(`${known.repo}/${known.id}`) : null;
     if (hash !== location.hash) return;
     page = p ? planPage(p, parts[3], parts[4]) : [none("This plan does not exist (any more)."), h("a", { href: "#/" }, "Back to the overview")];
     document.title = p ? `${planName(p)} – cfq` : "cfq report";
