@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 A plugin for Claude Code and Codex: three thin skills (`skills/`), the guides they load
-(`references/`: plan, run, audit), two agents, and two standard-library scripts: `bin/cfq2` for the state
+(`references/`: plan, grilling, run, audit), two agents, and two standard-library scripts: `bin/cfq2` for the state
 and `tools/report.py`, which turns that state into the report.
 
 ```bash
@@ -18,6 +18,9 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
   from their step-by-step plan, so plans hold no steps or file lists. About a fifth of the follow-ups
   in the largest repository were outdated or failing tests, and about an eighth concerned access or
   visibility. At least 15 finished phases were reopened because CI failed after the commit.
+- The interview is the part of planning that must not be slimmed further. Of 117 cfq plannings with a
+  recorded depth, 62 used the thorough grilling, and 38 of 60 independent checks of a written plan
+  found something. `grilling.md` stands on its own; it needs no other plugin and works in both tools.
 - The skill files are the same for both tools: no shell injection, no `$ARGUMENTS`. Differences between
   the tools belong into the table at the top of `run.md` and into the host section of the script.
 - State: `~/.cfq/repos/<name>-<hash>/{plans,done}/<date-slug>/{plan.md,state.json,usage.json,lock.json,logs/}`,

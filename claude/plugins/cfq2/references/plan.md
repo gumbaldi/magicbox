@@ -7,15 +7,31 @@ is expensive to find again; leave out what the implementing session reads from t
 
 - Read the code before proposing anything, and find the root cause before a fix. Leave broad
   searches to cheap search agents; read what needs judgement yourself.
-- Verify what the user states about the code. If it is wrong, or a better way exists, object once
-  with the reason and an alternative. Then the user's decision stands.
-- Ask only what changes the result: product decisions, scope, things that are hard to undo. Look up
-  facts yourself, decide the rest yourself and record it.
-- When decisions depend on each other, or the user wants to be grilled, interview them with the skill
-  `mattpocock-skills:grilling`. Without it: ask in rounds, each with all questions whose prerequisites
-  are settled, and let the answers open the next round, until nothing that matters is open.
-- Recommend an answer for every question. Put the background into the question itself: the user may see
-  only the dialog.
+- Verify what the user states about the code, the tools or the outside world. Open the interview with
+  what did not hold, and the evidence.
+- If the wish looks like a bad idea or a better way exists, object once with the reason and an
+  alternative. Then the user's decision stands; record the overruled concern under Decisions.
+- If a parked plan touches the same area, say so and record which one comes first.
+
+## Interview
+
+Once you know the area, ask how deep to go, unless the user has said so already. Recommend one, with
+the reason in this case:
+
+- **Quick:** a handful of questions. Fits a manageable change with one obvious reading.
+- **Grilling:** round by round through every open decision until nothing is assumed. Fits reworks, new
+  features, and everything where a wrong assumption is expensive. Read `<root>/references/grilling.md`
+  and follow it.
+
+For both: ask what changes the result, such as product decisions, scope, and things that are hard to
+undo. Look up facts yourself. Recommend an answer for every question, and put the background into the
+question itself: the user may see only the dialog.
+
+**Closing question, always, before you write the plan.** List for yourself every decision you made
+alone where another reasonable reading would lead to a different result. Put each to the user as its
+own question: what you decided, why, and what the alternative would change. The last question outlines
+the plan in a few lines and asks what is missing or misunderstood. "Anything else?" alone does not
+replace the list. Ask again until nothing comes.
 
 ## Cut
 
@@ -23,7 +39,10 @@ is expensive to find again; leave out what the implementing session reads from t
   one coherent step that can be checked and committed on its own, tests and documentation included.
 - Put the riskiest assumption first, with the smallest check that settles it.
 - Split a package with several independent goals or very different risks. Merge packages that only
-  make sense together. Drop one that does not serve the goal.
+  make sense together.
+- Name for each package what in the goal it serves. One that is only there because the user picked it
+  from a list you wrote does not serve the goal by that alone. Ask before you drop a package or
+  something the user wanted by name; every other correction of the cut is yours, and you mention it.
 - A risky change of behaviour gets a way back and a way to compare, planned in from the start.
 
 ## Write
@@ -69,13 +88,17 @@ only what a package really builds on: packages without it may run in parallel. L
 `Keep`, `Risk`, `Findings` and `Manual` when empty. Name symbols, not line numbers. No step lists and
 no list of files to change: they are worked out against the current code when the package starts.
 
-Before parking, read the draft as the session that will implement it: could it decide for every
-package whether it is done? Which decision would it have to ask about again? Fix that.
+State as a finding only what you checked while planning. What you could not check is a `Risk`.
+
+## Check
+
+You read your own intent into the draft, so someone else reads it. With more than one package, start
+one reviewer (Claude Code: `Agent`, type `cfq2:reviewer`, with the reviewer model from the settings;
+Codex: `spawn_agent` with fresh context, told to read `<root>/agents/reviewer.md`). Give it the draft
+file and the repository, and nothing about the interview. Check a single package yourself with the
+questions under "A draft plan" in that file. Fix what holds up, and tell the user what you corrected.
 
 ## Park
-
-Show the user the goal, the decisions you made on your own and the packages, and ask whether anything
-is missing. Then:
 
 ```bash
 cfq2 park <draft-file> [--name <short-name>] [--high]

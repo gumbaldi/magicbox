@@ -5,10 +5,15 @@ Codex share one queue: plan in one, implement in the other, or work on two plans
 
 | Claude Code | Codex | What it does |
 |---|---|---|
-| `/pfq <wish>` | `$pfq <wish>` | Clarifies the wish, with the `grilling` skill if installed, cuts it into packages, parks the plan. Never changes code. |
+| `/pfq <wish>` | `$pfq <wish>` | Interviews you, quick or as a thorough grilling, cuts the wish into packages, has the plan checked, parks it. Never changes code. |
 | `/ifq [plan] [number]` | `$ifq [plan] [number]` | Implements a parked plan, or only its next packages. |
 | `/cfq <wish>` | `$cfq <wish>` | Plans, parks, asks for your go, then implements. |
 | `/cfq` | `$cfq` | Shows the plans, the inbox and the settings. Also runs an audit or shows the report. |
+
+Before planning, cfq2 asks how deep the interview should go. Grilling goes through every open decision,
+round by round with a recommendation for each, until nothing is assumed. Before anything is written, it
+shows you each decision it made on its own. A second agent that does not know the conversation then
+reads the plan for gaps.
 
 A plan holds the goal, your decisions, what the code reading showed, a final check, and packages with
 acceptance criteria. Steps are worked out against the current code when a package starts, so a parked
