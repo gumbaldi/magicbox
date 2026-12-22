@@ -75,7 +75,7 @@ class Base(unittest.TestCase):
 
     def started(self):
         self.park()
-        self.cli("start", "greet")
+        self.cli("start", "greet", "--expensive")
         self.git("switch", "-q", "-c", "cfq/greet")
 
     def stage(self, text="print('hello')\n"):
@@ -306,7 +306,49 @@ class HostTest(Base):
         self.claude(1, model="claude-haiku-5-5")
         self.assertIn("needs one of: sonnet, opus, fable", self.cli("start", "greet", code=2))
         self.codex(1, 1, model="gpt-6-luna")
-        self.assertIn("needs one of: astra, sol", self.cli("start", "greet", code=2, CODEX_THREAD_ID="c1"))
+        self.assertIn("needs one of: sol, astra", self.cli("start", "greet", code=2, CODEX_THREAD_ID="c1"))
+
+    def test_expensive_models_implement_only_with_consent(self):
+        self.park()
+        self.claude(1)
+        self.assertIn("fresh session on sonnet", self.cli("start", "greet", code=2))
+        self.codex(1, 1)
+        self.assertIn("fresh session on sol", self.cli("start", "greet", code=2, CODEX_THREAD_ID="c1"))
+        self.cli("start", "greet", "--expensive")
+        self.cli("start", "greet")  # the same session is not asked again
+        self.claude(1, model="claude-sonnet-5-6")
+        self.cli("start", "greet")
+
+    def settings(self):
+        return json.loads(re.search(r"^Settings: (.+)$", self.cli("status"), re.M).group(1))
+
+    def test_profiles_for_both_tools(self):
+        self.park()
+        self.assertIn("Ask the user once", self.cli("status"))
+        self.cli("profile", "quality")
+        self.assertNotIn("Ask the user once", self.cli("status"))
+        self.claude(1)
+        self.cli("start", "greet")  # opus and astra lead in this profile, so nobody asks
+        self.cli("stop")
+        self.codex(1, 1)
+        self.cli("start", "greet", CODEX_THREAD_ID="c1")
+        self.cli("stop", CODEX_THREAD_ID="c1")
+        self.claude(1, model="claude-fable-5-2")
+        self.assertIn("fresh session on opus", self.cli("start", "greet", code=2))
+        config = self.home / ".cfq/config.json"
+        config.write_text('{"profile": "quality", "models": {"claude": {"routine": "opus"}}}')
+        self.assertEqual(self.settings()["models"]["claude"]["routine"], "opus")
+        self.cli("profile", "budget", "--repo")  # the repository's profile replaces the global models
+        self.assertEqual(self.settings()["models"]["claude"]["routine"], "haiku")
+        self.assertIn("Expensive: this session runs on claude-fable-5-2", self.cli("status"))
+        config.write_text('{"profile": "cheap"}')
+        self.assertIn("unknown profile cheap", self.cli("status", code=2))
+
+    def test_no_default_worker_is_expensive(self):
+        cfg = self.settings()
+        for host in cfg["models"].values():
+            for model in [host["orchestrator"][0], *(v for k, v in host.items() if k != "orchestrator")]:
+                self.assertFalse([m for m in cfg["expensive"] if m in model], model)
 
 
 class ReportTest(Base):
@@ -366,7 +408,7 @@ class GuardTest(Base):
     def guard(self, path="app.py", model="claude-opus-5-6", event="PreToolUse", **more):
         call = {"session_id": "s1", "model": model, "cwd": str(self.repo), "hook_event_name": event, **more}
         if event == "PreToolUse":
-            call["tool_input"] = {"file_path": str(self.repo / path)}
+            call.setdefault("tool_input", {"file_path": str(self.repo / path)})
         p = subprocess.run([sys.executable, str(CLI), "guard"], input=json.dumps(call), cwd=self.tmp,
                            env=self.env, capture_output=True, text=True)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
@@ -381,6 +423,14 @@ class GuardTest(Base):
         self.assertEqual(self.guard(), "")
         self.assertTrue(self.guard(session_id="s2"))
 
+    def test_codex_patches(self):
+        def patch(*files):
+            text = "*** Begin Patch\n" + "".join(f"*** Update File: {f}\n@@\n-a\n+b\n" for f in files) + "*** End Patch"
+            return self.guard(model="gpt-6.3-astra", tool_name="apply_patch", tool_input={"command": text})
+        self.assertIn('"deny"', patch("app.py"))
+        self.assertIn('"deny"', patch(self.home / "draft.md", "app.py"))
+        self.assertEqual(patch(self.home / "draft.md"), "")
+
     def test_plan_worker_other_model_and_other_places_pass(self):
         self.assertEqual(self.guard(model="claude-sonnet-5-6"), "")
         self.assertEqual(self.guard(agent_id="a1"), "")
@@ -394,7 +444,7 @@ class GuardTest(Base):
         self.assertIn("cfq2 direct s1", self.guard(event="SessionStart").replace(str(CLI), "cfq2"))
         self.assertEqual(self.guard(event="SessionStart", model="claude-sonnet-5-6"), "")
         (self.home / ".cfq").mkdir()
-        (self.home / ".cfq/config.json").write_text('{"planFirst": []}')
+        (self.home / ".cfq/config.json").write_text('{"expensive": []}')
         self.assertEqual(self.guard() + self.guard(event="SessionStart"), "")
 
     def test_broken_input_lets_the_call_through(self):
@@ -422,7 +472,7 @@ class TextTest(unittest.TestCase):
         for path in ROOT.glob("skills/*/SKILL.md"):
             rules = re.search(r"^allowed-tools: (.+)$", path.read_text(encoding="utf-8"), re.M).group(1).split(", ")
             for rule in rules:
-                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|park|start|stop|mark|audited):\*\)$")
+                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|profile|park|start|stop|mark|audited):\*\)$")
 
     def test_both_manifests_agree(self):
         claude, codex = (json.loads((ROOT / d / "plugin.json").read_text()) for d in (".claude-plugin", ".codex-plugin"))

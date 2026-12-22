@@ -12,7 +12,8 @@ context is the largest cost: read what you need to judge, and no more.
 
 ## Start
 
-1. `cfq2 start <plan>` takes the plan for this session and prints its state. If another session works
+1. `cfq2 start <plan>` takes the plan for this session and prints its state. On an expensive model it
+   makes you ask the user first. If another session works
    in this folder on another plan, create a worktree and start there. If one holds this plan, ask the
    user whether it is over; only then add `--takeover`.
 2. No branch yet: create `cfq/<plan>`, unless the repository's rules say otherwise. Fetch first; the
@@ -54,8 +55,8 @@ context is the largest cost: read what you need to judge, and no more.
    - If it matters who may see something, follow the data down every path that delivers it: lists,
      search, exports, notifications, live updates, APIs.
 5. **Return defects** to the same worker, all at once and with the case that fails. After a second
-   failed attempt, change something: the cause you assume, the cut, or the model; a model above the
-   `Models` line only then, or when the user asks for it. Never weaken a check to get it green.
+   failed attempt, change something: the cause you assume, the cut, or the model. A model
+   above the `Models` line costs several times as much: only with the user's consent. Never weaken a check to get it green.
 6. **Commit** with a message that follows the repository's rules, then push:
    ```bash
    cfq2 commit <plan> <NN> --message-file <file> [--found "<defect>"]

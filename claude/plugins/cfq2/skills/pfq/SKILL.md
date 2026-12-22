@@ -2,7 +2,7 @@
 name: pfq
 description: Plan a feature, a series of bugs or a rework and park the plan in the queue, without implementing it. Use for "pfq", "plan this and park it", "plan this for later".
 argument-hint: <what you want>
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 park:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 audited:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 profile:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 park:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 audited:*)
 ---
 
 # Plan and park
@@ -17,4 +17,5 @@ approved plan mode says: its only result is a parked plan.
    `<root>/references/audit.md` and follow it, then offer the inbox entries.
 2. Read `<root>/references/plan.md` and follow it.
 3. After parking, run the audit if it is due and the budget allows it; otherwise say that it is due.
-4. Name the plan, and that `ifq` implements it, in Claude Code or Codex, best in a fresh session.
+4. Name the plan, and that `ifq` implements it, in Claude Code or Codex, best in a fresh
+   session on the first `orchestrator` model of the settings.

@@ -12,6 +12,11 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
   if a strong model cannot guarantee it by itself: the state across sessions, the lock, the commit of
   exactly the checked content, the usage limits, the count towards the next audit, and the history for
   the report. Branches, bases, worktrees and pushes are the model's.
+- **Small budgets come first.** The profile `budget` holds no expensive model, and the script, not the
+  text, makes one ask before it implements. Measure a change to the guides with a real run on Sonnet and
+  on Sol. On 2026-12-22 Sonnet, Opus and Sol each implemented the same plan of four packages and passed
+  the same eight hidden checks.
+- **Both tools, always.** Whatever a skill, a setting or a hook does has to work in Claude Code and Codex.
 - **A rule needs a failure.** Before adding a rule, a setting or a verb, name what went wrong without
   it, and look for something to replace. A test caps the text an implementing session loads.
   What the archive of cfq batches (August to December 2026) showed: 83 % of the green phases deviated
@@ -27,9 +32,10 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
   `inbox.md`, `audits.json`, `config.json`. `plan.md`, inbox and settings are edited by hand, the rest by the script.
 - `check` and `finish` run any command they are given, and `commit` runs the repository's Git hooks. The
   skills never list them in `allowed-tools`, so the host's normal permission rules apply. A test guards this.
-- `guard` is the hook in `.claude-plugin/plugin.json`. It stops only the main session's `Edit` and
-  `Write`, never a worker, and lets the call through on any error. The hook is declared there and not in
-  `hooks/hooks.json`, so that Codex does not pick it up.
+- `guard` is the hook of both tools, declared in each `plugin.json` because the formats differ. There is no
+  `hooks/hooks.json`, which Codex would pick up too. It stops the edit tools of the main session and lets
+  the call through on any error. Codex does not tell a worker's call from the main session's; workers pass
+  because the session holds a started plan.
 - The report uses recorded facts only (`events`, `sessions` in `state.json`, `usage.json`, `audits.json`).
   A failure to build it never stops the work.
 - Keep the version in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` the same.

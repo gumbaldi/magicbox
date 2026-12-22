@@ -19,10 +19,11 @@ loader = importlib.machinery.SourceFileLoader("cfq2_cli", str(CLI))
 cfq2 = importlib.util.module_from_spec(importlib.util.spec_from_loader("cfq2_cli", loader))
 loader.exec_module(cfq2)
 
-# USD per million tokens: input, cache write (5 min), cache read, output. Anthropic list prices,
-# 2026-12. Other models are counted in tokens only.
+# USD per million tokens: input, cache write (5 min), cache read, output. List prices of Anthropic and
+# OpenAI, 2026-12. Other models are counted in tokens only.
 PRICES = {"fable": (8, 10, 0.20, 40), "opus": (4, 5, 0.20, 20), "sonnet": (2, 2.5, 0.10, 10),
-          "haiku": (0.10, 0.125, 0.01, 0.50)}
+          "haiku": (0.10, 0.125, 0.01, 0.50),
+          "astra": (8, 8, 0.40, 40), "sol": (2, 2, 0.10, 10), "terra": (1, 1, 0.05, 5), "luna": (0.10, 0.10, 0.01, 0.50)}
 
 
 # --- usage --------------------------------------------------------------------------------------

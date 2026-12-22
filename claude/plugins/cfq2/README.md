@@ -21,15 +21,37 @@ plan does not go stale. For each package the orchestrator briefs a
 worker, has the checks run, reads the diff itself and commits. Changes of a few lines it makes itself. A reviewer without any history looks at the whole result at the end.
 After every package the work is committed and pushed, so you can stop at any point.
 
-On Opus or Fable, Claude Code asks before it changes code without a plan: plan it with `/cfq`, or really
-do it directly? Your answer holds for the session. Sonnet and Haiku do not ask.
-
 The tool guarantees only what a model cannot:
 
 - Only content that passed its checks in exactly this form is committed.
 - One session at a time works on a plan or in a folder, across both tools.
 - No new package starts when the context or a usage limit runs out.
 - Audits are not forgotten, and the report shows what happened, not what a model remembers.
+
+## Budget or quality
+
+Small budgets are what cfq2 is made for. On first use it asks which profile you want:
+
+| | `budget` | `quality` |
+|---|---|---|
+| Leads: plans, briefs, reads every diff | Sonnet / Sol | Opus / Astra |
+| Routine packages | Haiku / Luna | Sonnet / Terra |
+| Several components | Sonnet / Terra | Sonnet / Sol |
+| Hard packages | Sonnet / Sol | Opus / Astra |
+| Review of the plan and of the result | Sonnet / Sol | Opus / Astra |
+
+`cfq2 profile quality` switches everything, `cfq2 profile quality --repo` only this repository; or just tell
+`cfq`. Single models can be changed on top, see Settings. The checks, the commits and the review are the
+same in both.
+
+- A session on Opus, Fable or Astra asks before it implements a plan, unless the profile says that this
+  model leads. It recommends a fresh session on the cheaper model.
+- It also asks before it changes code without a plan: plan it with `cfq`, or really do it directly? Your
+  answer holds for the session. Sonnet, Sol and smaller models do not ask.
+- A model above the profile gets a package only with your consent, for example after two failed attempts.
+  The report shows what each role cost.
+- Every package is committed on its own. Park plans, implement one or two packages when there is budget,
+  and go on in the other tool.
 
 ## Install
 
@@ -50,6 +72,9 @@ codex plugin remove cfq@magicbox
 codex plugin add cfq2@magicbox
 ```
 
+Then approve its hook once with `/hooks` in Codex. Without it, Astra does not ask before it changes code
+without a plan; everything else works.
+
 The queue is in `~/.cfq` (or `$CFQ_HOME`), outside the repositories. In the Codex sandbox
 `workspace-write`, add the folder to `~/.codex/config.toml`. `.git` stays read-only there, so Codex
 asks before every check and commit; `auto_review` answers these questions without you. `codex exec`
@@ -64,12 +89,6 @@ writable_roots = ["/home/<you>/.cfq"]
 
 Claude Code asks before it edits files there, unless `~/.cfq` is in `permissions.additionalDirectories`.
 
-## Models and cost
-
-Plan with a strong model, implement with Sonnet: that is enough for almost everything, as orchestrator,
-worker and reviewer, and Haiku does the routine work. Opus as orchestrator is your choice per session; a
-worker gets it only after two failed attempts. The report shows what each role cost.
-
 ## Settings
 
 `~/.cfq/config.json` for everything, `~/.cfq/repos/<repository>/config.json` for one repository. Write
@@ -77,12 +96,13 @@ only what differs from the default, or tell `cfq` what to change.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `models` | see `cfq` | Per tool: who may orchestrate, and the model for routine, integration and complex work and for the review |
+| `profile` | asked on first use | `budget` or `quality`: the starting point for `models`. A repository that names one starts from it, without the `models` of the global file |
+| `models` | from the profile | Per tool: who may orchestrate, and the model for routine, integration and complex work and for the review |
 | `maxParallelWorkers` | `2` | Upper limit; `1` switches parallel work off |
 | `stopAtUsagePct` | `90` | Usage limit at which no new package starts; workers run in parallel only 30 points below it |
 | `contextLimit` | `140000` | Tokens in the session at which no new package starts |
 | `language` | `en` | Language of plans, code and commits |
-| `planFirst` | `["opus", "fable"]` | Models that ask before they change code without a plan; `[]` switches it off. Claude Code only |
+| `expensive` | `["opus", "fable", "astra"]` | Models that ask before they change code without a plan, or implement one although the profile recommends another; `[]` switches it off |
 | `auditEvery` | `50` | Commits after which an audit of the repository is due; `0` switches it off |
 | `reportDir` | `~/.cfq/reports` | Folder of the report, only in the global file; for example one that Windows can open |
 

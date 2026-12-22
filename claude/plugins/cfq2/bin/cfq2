@@ -21,26 +21,38 @@ import sys
 import tempfile
 import time
 
-DEFAULTS = {
-    # Which models may orchestrate, and the worker for each kind of work ("<model> [<effort>]").
-    "models": {
+# Per profile and tool: which models may orchestrate, the recommended one first, and the worker for each
+# kind of work ("<model> [<effort>]").
+PROFILES = {
+    "budget": {
         "claude": {"orchestrator": ["sonnet", "opus", "fable"], "routine": "haiku", "integration": "sonnet",
                    "complex": "sonnet", "reviewer": "sonnet"},
-        "codex": {"orchestrator": ["astra", "sol"], "routine": "gpt-6-luna high",
-                  "integration": "gpt-6.1-terra high", "complex": "gpt-6.3-astra medium",
+        "codex": {"orchestrator": ["sol", "astra"], "routine": "gpt-6-luna high",
+                  "integration": "gpt-6.1-terra high", "complex": "gpt-6.2-sol high",
+                  "reviewer": "gpt-6.2-sol medium"},
+    },
+    "quality": {
+        "claude": {"orchestrator": ["opus", "sonnet", "fable"], "routine": "sonnet", "integration": "sonnet",
+                   "complex": "opus", "reviewer": "opus"},
+        "codex": {"orchestrator": ["astra", "sol"], "routine": "gpt-6.1-terra high",
+                  "integration": "gpt-6.2-sol high", "complex": "gpt-6.3-astra medium",
                   "reviewer": "gpt-6.3-astra medium"},
     },
+}
+DEFAULTS = {
+    "profile": "",  # not chosen yet: works like budget, and status asks for the choice
     "maxParallelWorkers": 2,
     "stopAtUsagePct": 90,
     "contextLimit": 140000,
     "language": "en",
-    "planFirst": ["opus", "fable"],  # models that ask before they change code without a plan
+    "expensive": ["opus", "fable", "astra"],  # models that ask before they change code or implement a plan
     "auditEvery": 50,  # commits; 0 switches the reminder off
     "reportDir": "",  # default: reports/ in the queue folder
 }
 PARALLEL_RESERVE = 30  # workers run in parallel only this far below stopAtUsagePct
 LOCK_STALE_S = 1800
 NO_TESTS = re.compile(r"^(Ran 0 tests|collected 0 items|no tests ran|(# |ℹ )tests 0$)", re.M)
+PATCHED = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)  # Codex's apply_patch
 ICONS = {"done": "✅", "open": "◻️", "blocked": "⛔", "skipped": "➖"}
 
 
@@ -99,9 +111,14 @@ class Repo:
         self.inbox = self.dir / "inbox.md"
 
     def config(self):
-        cfg = json.loads(json.dumps(DEFAULTS))
+        """Defaults, then the global file, then the repository's. A file that names a profile starts from its models."""
+        cfg = json.loads(json.dumps({**DEFAULTS, "models": PROFILES["budget"]}))
         for path in (cfq_home() / "config.json", self.dir / "config.json"):
             own = read_json(path, {})
+            if own.get("profile"):
+                if own["profile"] not in PROFILES:
+                    raise Fail(f"unknown profile {own['profile']} in {path}; there are: {', '.join(PROFILES)}")
+                cfg["models"] = json.loads(json.dumps(PROFILES[own["profile"]]))
             for name, models in own.pop("models", {}).items():
                 cfg["models"].setdefault(name, {}).update(models)
             cfg.update(own)
@@ -269,6 +286,11 @@ def budget(cfg):
     ])
 
 
+def too_expensive(cfg, tool, model):
+    """An expensive model that the profile does not itself recommend for orchestrating."""
+    return bool(model) and any(m in model for m in cfg["expensive"]) and cfg["models"][tool]["orchestrator"][0] not in model
+
+
 def audit_line(repo, cfg):
     """Security, needless complexity and weak tests grow slowly, so a counter has to remember them."""
     last = (read_json(repo.dir / "audits.json", []) or [None])[-1]
@@ -326,6 +348,14 @@ def cmd_status(args):
         lines.append(f"Inbox: {repo.inbox}")
         if repo.inbox.is_file():
             lines += ["  " + l for l in repo.inbox.read_text(encoding="utf-8").splitlines() if l.strip()]
+        (tool, _), model = host(), reading()[0]
+        if not cfg["profile"]:
+            lines.append("Profile: not chosen yet, budget until then. Ask the user once, before anything else: budget "
+                         "(Sonnet or Sol lead, the cheapest fitting model implements) or quality (Opus or Astra lead, "
+                         "review and take the hard packages; their list price is two to four times as high). Then run: cfq2 profile <name>")
+        if too_expensive(cfg, tool, model):
+            lines.append(f"Expensive: this session runs on {model}. Tell the user once that "
+                         f"{cfg['models'][tool]['orchestrator'][0]} is enough here, for planning too")
         lines.append(f"Settings: {json.dumps(cfg)}")
         lines.append(f"  changed in {cfq_home() / 'config.json'} or, for this repository, {repo.dir / 'config.json'}")
     print("\n".join(lines + [audit_line(repo, cfg), budget(cfg)]))
@@ -355,6 +385,11 @@ def cmd_start(args):
     models, model = cfg["models"][name], reading()[0]
     if model and not any(m in model for m in models["orchestrator"]):
         raise Fail(f"this session runs on {model}; implementing needs one of: {', '.join(models['orchestrator'])}")
+    ours = plan.locked() and plan.locked()["session"] == sid
+    if too_expensive(cfg, name, model) and not (args.expensive or ours):
+        raise Fail(f"this session runs on {model}, which is expensive for implementing. Ask the user: continue in a "
+                   f"fresh session on {models['orchestrator'][0]} (recommended, the plan stays parked), or go on here. "
+                   "If they want it here, or have already said so, add --expensive")
     for other in repo.plans():
         held = other.locked()
         ours = held and (other.id == plan.id or held["tree"] == str(repo.root))
@@ -538,21 +573,27 @@ def cmd_audited(args):
 
 
 def cmd_guard(args):
-    """Hook of Claude Code: an expensive model asks before it changes code without a plan.
+    """Hook of both tools: an expensive model asks before it changes code without a plan.
 
     Only Edit and Write can be stopped reliably, so the session also starts with the rule itself.
     Any problem in here lets the call through; a broken guard must not stop all work.
     """
     try:
         call = json.load(sys.stdin)
-        where = pathlib.Path((call.get("tool_input") or {}).get("file_path") or call.get("cwd") or ".")
-        while not where.is_dir():
-            where = where.parent
-        os.chdir(where)
-        in_git = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True).returncode == 0
-        models = (Repo().config() if in_git else {**DEFAULTS, **read_json(cfq_home() / "config.json", {})})["planFirst"]
+        edit, cwd = call.get("tool_input") or {}, pathlib.Path(call.get("cwd") or ".")
+        files = [edit["file_path"]] if edit.get("file_path") else PATCHED.findall(edit.get("command") or "")
+        in_git = False
+        for file in files or ["."]:
+            where = cwd / file
+            while not where.is_dir():
+                where = where.parent
+            in_git = in_git or subprocess.run(["git", "rev-parse"], cwd=where, capture_output=True).returncode == 0
+            if in_git:
+                os.chdir(where)
+                break
+        models = (Repo().config() if in_git else {**DEFAULTS, **read_json(cfq_home() / "config.json", {})})["expensive"]
         sid, model = call.get("session_id") or "", call.get("model") or ""
-        ask = (f"Ask the user whether to plan this with /cfq2:cfq (recommended: cheaper models implement it, with "
+        ask = (f"Ask the user whether to plan this with the skill cfq2:cfq (recommended: cheaper models implement it, with "
                f"checks and a review) or to change it directly. If they want it direct, or have already said so, run: "
                f"{pathlib.Path(__file__).resolve()} direct {sid}")
         if not models or call.get("agent_id"):
@@ -569,6 +610,12 @@ def cmd_guard(args):
                 "permissionDecisionReason": f"This session runs on {model} and has no started cfq2 plan. {ask}"}}))
     except Exception as exc:  # noqa: BLE001
         print(f"cfq2 guard: {exc}", file=sys.stderr)
+
+
+def cmd_profile(args):
+    path = (Repo().dir if args.repo else cfq_home()) / "config.json"
+    write_json(path, {**read_json(path, {}), "profile": args.name})
+    print(f"Profile {args.name}, in {path}. Models: {json.dumps(Repo().config()['models'])}")
 
 
 def cmd_direct(args):
@@ -597,6 +644,7 @@ def main():
     p.add_argument("--high", action="store_true")
     p = verb("start", cmd_start, "take the plan for this session and working copy", "plan")
     p.add_argument("--takeover", action="store_true", help="the user confirmed that the other session is over")
+    p.add_argument("--expensive", action="store_true", help="the user wants to implement on this expensive model")
     p = verb("check", cmd_check, "run commands on the staged content", "plan", "package")
     p.add_argument("--run", action="append", required=True, metavar="COMMAND")
     p.add_argument("--red", metavar="COMMAND", help="has to fail with only --tests applied to the old code")
@@ -615,6 +663,9 @@ def main():
     p.add_argument("--timeout", type=int, default=3600)
     verb("stop", cmd_stop, "release the plan, it stays in the queue")
     verb("guard", cmd_guard, "hook: ask before changing code without a plan")
+    p = verb("profile", cmd_profile, "choose the models: budget or quality")
+    p.add_argument("name", choices=PROFILES)
+    p.add_argument("--repo", action="store_true", help="only for this repository")
     verb("direct", cmd_direct, "the user wants this session to change code without a plan", "session")
     p = verb("audited", cmd_audited, "record a finished audit of the repository")
     p.add_argument("--result", required=True, help="what it found, in one or two sentences")
