@@ -135,19 +135,7 @@ class Repo:
         self.inbox = self.dir / "inbox.md"
 
     def config(self):
-        """Defaults, then the global file, then the repository's. A file that names a profile starts from its models."""
-        cfg = json.loads(json.dumps({**DEFAULTS, "models": PROFILES["budget"]}))
-        for path in (cfq_home() / "config.json", self.dir / "config.json"):
-            own = read_json(path, {})
-            for key, value in own.items():
-                if wrong(key, value):
-                    raise Fail(f"{wrong(key, value)}, in {path}")
-            if own.get("profile"):
-                cfg["models"] = json.loads(json.dumps(PROFILES[own["profile"]]))
-            for name, models in own.pop("models", {}).items():
-                cfg["models"].setdefault(name, {}).update(models)
-            cfg.update(own)
-        return cfg
+        return layered(self.dir)[0]
 
     def plans(self, where="plans"):
         """Readable plans in the order to offer them; the others are listed in self.broken."""
@@ -198,6 +186,31 @@ def wrong(key, value):
     if allowed and value not in allowed:
         return f"unknown {key} {value}; there are: {', '.join(filter(None, allowed))}"
     return ""
+
+
+def layered(folder=None):
+    """(settings in force, {level: {flat key: value}}): defaults, then the global file, then the repository's.
+    A file that names a profile starts from its models."""
+    cfg = json.loads(json.dumps({**DEFAULTS, "models": PROFILES["budget"]}))
+    levels = {"default": flat(cfg)}
+    for level, path in (("global", cfq_home() / "config.json"), ("repo", folder and folder / "config.json")):
+        own = read_json(path, {}) if path else {}
+        for key, value in own.items():
+            if wrong(key, value):
+                raise Fail(f"{wrong(key, value)}, in {path}")
+        levels[level] = flat({**own, "models": {**PROFILES.get(own.get("profile"), {})}}) if own.get("profile") else {}
+        levels[level].update(flat(own))
+        if own.get("profile"):
+            cfg["models"] = json.loads(json.dumps(PROFILES[own["profile"]]))
+        for name, models in own.pop("models", {}).items():
+            cfg["models"].setdefault(name, {}).update(models)
+        cfg.update(own)
+    return cfg, levels
+
+
+def flat(cfg):
+    models = {f"models.{tool}.{work}": m for tool, own in cfg.get("models", {}).items() for work, m in own.items()}
+    return {**{k: v for k, v in cfg.items() if k != "models"}, **models}
 
 
 class Plan:
@@ -707,14 +720,15 @@ def cmd_status(args):
         if not cfg["profile"]:
             lines.append("Profile: not chosen yet, budget until then. Ask the user once, before anything else: budget "
                          "(Sonnet or Sol lead, the cheapest fitting model implements) or quality (Opus or Astra lead, "
-                         "review and take the hard packages; their list price is two to four times as high). Then run: cfq2 set profile <name>")
+                         "review and take the hard packages; their list price is two to four times as high). Then run: cfq2 set profile <name>. "
+                         "The skill cfq with the word 'setup' goes through the other settings too; say so")
         if too_expensive(cfg, tool, model):
             lines.append(f"Expensive: this session runs on {model}. Tell the user once that "
                          f"{cfg['models'][tool]['orchestrator'][0]} is enough here, for planning too")
         lines += [rules_line(cfg)] if cfg["projectRules"] else []
         lines += [language_line(cfg), level_line(cfg)]
         lines.append(f"Settings: {json.dumps(cfg)}")
-        lines.append("  changed with: cfq2 set <key> <value> [--repo]")
+        lines.append("  where each value comes from: cfq2 settings; changed with: cfq2 set <key> <value> [--repo]")
     print("\n".join(lines + [audit_line(repo, cfg), budget(cfg)]))
 
 
@@ -1025,7 +1039,28 @@ def cmd_guard(args):
         print(f"cfq2 guard: {exc}", file=sys.stderr)
 
 
+def cmd_settings(args):
+    try:
+        folder = Repo().dir
+    except Fail:  # outside of a repository there are only two levels
+        folder = None
+    cfg, levels = layered(folder)
+    names = ["default", "global"] + ["repo"] * bool(folder)
+    table = [["SETTING", "IN FORCE", "FROM", *[n.upper() for n in names]]]
+    for key, value in flat(cfg).items():
+        if key in DEFAULTS or key in levels["default"]:
+            source = next(n for n in reversed(names) if key in levels[n])
+            table.append([key, json.dumps(value, ensure_ascii=False), source,
+                          *[json.dumps(levels[n][key], ensure_ascii=False) if key in levels[n] else "-" for n in names]])
+    table = [row[:3] + [c if len(c) <= 40 else c[:39] + "…" for c in row[3:]] for row in table]
+    widths = [min(40, max(len(row[i]) for row in table)) for i in range(len(table[0]))]
+    print("\n".join("  ".join(cell.ljust(w) for cell, w in zip(row, widths)).rstrip() for row in table))
+    print(f"global: {cfq_home() / 'config.json'}" + (f"\nrepo: {folder / 'config.json'}" if folder else ""))
+
+
 def cmd_set(args):
+    if args.repo and args.key == "reportDir":
+        raise Fail("reportDir holds for all repositories, there is one report; leave out --repo")
     path = (Repo().dir if args.repo else cfq_home()) / "config.json"
     config, (key, *inner) = read_json(path, {}), args.key.split(".")
     if key not in [*DEFAULTS, "models"] or (key == "models") != (len(inner) == 2):
@@ -1046,7 +1081,8 @@ def cmd_set(args):
         if wrong(key, config[key]):
             raise Fail(wrong(key, config[key]))
     write_json(path, config)
-    print(f"{args.key} = {args.value}, in {path}\nSettings: {json.dumps(Repo().config())}")
+    print(f"{args.key} = {args.value}, in {path}")
+    cmd_settings(args)
 
 
 def cmd_ack(args):
@@ -1107,6 +1143,7 @@ def main():
     p = verb("set", cmd_set, "change a setting, for example: set profile quality", "key")
     p.add_argument("value", help="JSON or text; 'default' removes it")
     p.add_argument("--repo", action="store_true", help="only for this repository")
+    verb("settings", cmd_settings, "every setting with the value in force and the level it comes from")
     p = verb("ack", cmd_ack, "the user has seen a warning of the report", "plan", "code")
     p.add_argument("--package", default="")
     p.add_argument("--note", default="")

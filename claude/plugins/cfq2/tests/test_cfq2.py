@@ -591,6 +591,34 @@ class HostTest(Base):
         self.cli("set", "auditEvery", "default", "--repo")
         self.assertEqual(self.settings()["auditEvery"], 7)
 
+    def test_settings_show_all_three_levels(self):
+        def row(key, **env):
+            return re.split(r"\s{2,}", next(l for l in self.cli("settings", **env).splitlines() if l.startswith(key + " ")))[1:]
+        self.assertEqual(row("auditEvery"), ["50", "default", "50", "-", "-"])
+        self.cli("set", "auditEvery", "20")
+        self.assertEqual(row("auditEvery"), ["20", "global", "50", "20", "-"])
+        self.cli("set", "auditEvery", "7", "--repo")
+        self.assertEqual(row("auditEvery"), ["7", "repo", "50", "20", "7"])
+        self.cli("set", "auditEvery", "default", "--repo")
+        self.assertEqual(row("auditEvery"), ["20", "global", "50", "20", "-"])
+        # a profile brings its models along, a single model on top of it wins
+        self.cli("set", "models.claude.routine", "opus")
+        self.cli("set", "profile", "quality", "--repo")
+        self.assertEqual(row("models.claude.routine"), ['"sonnet"', "repo", '"haiku"', '"opus"', '"sonnet"'])
+        self.assertIn("there is one report", self.cli("set", "reportDir", "/x", "--repo", code=2))
+        self.cwd = self.tmp  # outside of a repository
+        self.assertEqual(row("auditEvery"), ["20", "global", "50", "20"])
+        self.cli("set", "auditEvery", "30")
+        self.assertEqual(row("auditEvery"), ["30", "global", "50", "30"])
+
+    def test_every_setting_is_explained(self):
+        guide, readme = ((ROOT / f).read_text(encoding="utf-8") for f in ("references/settings.md", "README.md"))
+        for line in self.cli("settings").splitlines()[1:]:
+            key = line.split()[0].split(".")[0]
+            if not key.endswith(":"):
+                self.assertIn(f"`{key}`", guide)
+                self.assertRegex(readme, rf"(?m)^\| `{key}` \|")
+
     def test_reader_and_languages_reach_planning_and_implementing(self):
         self.park()
         self.assertIn("for a junior administrator", self.cli("status"))
@@ -817,7 +845,7 @@ class TextTest(unittest.TestCase):
         for path in ROOT.glob("skills/*/SKILL.md"):
             rules = re.search(r"^allowed-tools: (.+)$", path.read_text(encoding="utf-8"), re.M).group(1).split(", ")
             for rule in rules:
-                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|set profile|park|start|stop|mark|audited|ack):\*\)$")
+                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|settings|set profile|park|start|stop|mark|audited|ack):\*\)$")
 
     def test_both_manifests_agree(self):
         claude, codex = (json.loads((ROOT / d / "plugin.json").read_text()) for d in (".claude-plugin", ".codex-plugin"))

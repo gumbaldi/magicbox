@@ -129,8 +129,14 @@ Claude Code asks before it edits files there, unless `~/.cfq` is in `permissions
 
 ## Settings
 
-Tell `cfq` what to change, or do it yourself. `--repo` changes it for this repository only, and the value
-`default` removes a setting:
+There are three levels, and the later one wins: the default, your setting for all repositories (global), and
+the one for a single repository.
+
+- `/cfq setup` goes through the important ones once. It offers the values you had in cfq.
+- `/cfq settings` is the menu: it shows every setting, explains it, and asks whether a change holds for all
+  repositories or only for this one.
+- In the terminal, `cfq2 settings` shows every value, the level it comes from, and what each level holds.
+  `cfq2 set` changes one; `--repo` for this repository only, and the value `default` removes it from that level:
 
 ```bash
 cfq2 set conversationLevel developer
