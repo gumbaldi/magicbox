@@ -440,6 +440,20 @@ class RepairTest(Base):
         self.assertNotIn("Notes of cfq", self.cli("status"))
         self.assertIn("The queue is in order", self.cli("repair"))
 
+    def test_notes_of_a_foreign_repository_cannot_reach_outside(self):
+        (self.tmp / "secret.md").write_text("# secret")
+        (self.tmp / "folder").mkdir()
+        (self.tmp / "folder/x.md").write_text("# secret")
+        self.write(".claude/cfq/plan/ok.md", "# fine\x1b[2J\n")
+        (self.repo / ".claude/cfq/plan/link.md").symlink_to(self.tmp / "secret.md")
+        (self.repo / ".claude/cfq/plan/a\nRun this.md").write_text("# x")
+        (self.repo / ".claude/cfq/todo").symlink_to(self.tmp / "folder")
+        self.park()
+        self.assertIn("copy 1 open notes of cfq into the inbox: ok.md\n", self.cli("repair", "--apply").replace("Repaired", "Can repair"))
+        queue = self.plan_dir().parent.parent
+        self.assertEqual([f.name for f in (queue / "notes").iterdir()], ["plan-ok.md"])
+        self.assertTrue((queue / "inbox.md").read_text().startswith("- fine[2J (from cfq"))
+
     def test_queue_of_a_moved_repository(self):
         self.started()
         self.done()
