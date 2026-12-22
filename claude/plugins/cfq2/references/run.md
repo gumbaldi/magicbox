@@ -56,11 +56,13 @@ context is the largest cost: read what you need to judge, and no more.
    - If it matters who may see something, follow the data down every path that delivers it: lists,
      search, exports, notifications, live updates, APIs.
 5. **Return defects** to the same worker, all at once and with the case that fails. After a second
-   failed attempt, change something: the cause you assume, the cut, or the model. Escalate the worker
-   without asking, one step at a time: more effort where the tool lets you set it, then the next stronger
-   model, up to Opus or Astra. Say in one sentence that you did and why. It holds for this package only;
-   the next one starts cheap again. When the strongest model fails too, or what is missing is a decision
-   or access, ask the user. Never weaken a check to get it green.
+   failed attempt, look for the reason on your side first: a wrong assumption about the cause, a gap in
+   the brief, a package that is too large. Fix that and stay on the same model. Escalate only when the
+   brief was right and the worker still cannot do it. This should be rare, and it needs no question: one
+   step at a time, first more effort where the tool lets you set it, then the next stronger model, up to
+   Opus or Astra. Say in one sentence that you did and why. The next package starts cheap again. When the
+   strongest model fails too, or a decision or access is missing, ask the user. Never weaken a check to
+   get it green.
 6. **Commit** with a message that follows the repository's rules, then push:
    ```bash
    cfq2 commit <plan> <NN> --message-file <file> [--found "<defect>"]

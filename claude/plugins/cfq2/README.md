@@ -80,8 +80,9 @@ same in both.
   model leads. It recommends a fresh session on the cheaper model.
 - It also asks before it changes code without a plan: plan it with `cfq`, or really do it directly? Your
   answer holds for the session. Sonnet, Sol and smaller models do not ask.
-- A worker that fails twice is replaced by the next stronger model without asking, if necessary up to Opus
-  or Astra. This holds for that package only, and you are told. The report shows what each model cost.
+- A worker that keeps failing first gets a better brief or a smaller package. Only if that is not the reason,
+  the next stronger model takes over without asking, if necessary up to Opus or Astra. This should be rare,
+  holds for that package only, and you are told. The report shows what each model cost.
 - Every package is committed on its own. Park plans, implement one or two packages when there is budget,
   and go on in the other tool.
 
