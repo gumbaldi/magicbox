@@ -425,7 +425,7 @@ class RepairTest(Base):
 
 
 class HostTest(Base):
-    def claude(self, used, model="claude-opus-5-6", limit=None):
+    def claude(self, used, model="claude-opus-5-6", limit=None, week=5):
         path = self.home / ".claude/projects/-x/s1.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "message": {
@@ -433,8 +433,9 @@ class HostTest(Base):
         if limit is not None:
             status = self.home / ".claude/.ctx/s1.json"
             status.parent.mkdir(exist_ok=True)
-            status.write_text(json.dumps({"rate_limits": {"five_hour": {"used_percentage": limit},
-                                                          "seven_day": {"used_percentage": 5}}}))
+            status.write_text(json.dumps({"rate_limits": {
+                "five_hour": {"used_percentage": limit, "resets_at": time.time() + 99},
+                "seven_day": {"used_percentage": week, "resets_at": time.time() + 999}}}))
 
     def codex(self, used, limit, model="gpt-6.3-astra"):
         path = self.home / ".codex/sessions/2026/12/21/rollout-2026-12-21T21-00-00-c1.jsonl"
@@ -448,22 +449,40 @@ class HostTest(Base):
         ]))
 
     def test_unknown_budget_neither_stops_nor_allows_parallel_workers(self):
-        self.assertIn("Budget: OK · context unknown · usage limit unknown · workers at once: 1", self.cli("status"))
+        self.assertIn("Budget: OK · context unknown · usage limits unknown · workers at once: 1", self.cli("status"))
 
     def test_claude_budget(self):
         self.claude(20000, limit=20)
-        self.assertIn("Budget: OK · context 20k of 140k · usage limit 20% used · workers at once: 2", self.cli("status"))
+        self.assertRegex(self.cli("status"), r"Budget: OK · context 20k of 140k · 5-hour limit 20% used, stop at 85%, reset [\d: -]+ · "
+                                             r"7-day limit 5% used, stop at 95%, reset [\d: -]+ · workers at once: 2")
         self.claude(20000, limit=70)
         self.assertIn("workers at once: 1", self.cli("status"))
-        self.claude(20000, limit=95)
+        self.claude(20000, limit=85)
+        self.assertIn("Budget: STOP", self.cli("status"))
+        self.claude(20000, limit=20, week=94)
+        self.assertIn("Budget: OK", self.cli("status"))
+        self.cli("set", "stopAt7dPct", "90")
         self.assertIn("Budget: STOP", self.cli("status"))
         self.claude(150000, limit=20)
         self.assertIn("Budget: STOP", self.cli("status"))
 
+    def test_limits_measured_in_another_session_count_until_their_reset(self):
+        self.claude(20000, limit=88)
+        folder = self.home / ".claude/.ctx"
+        (folder / "s1.json").rename(folder / "other.json")
+        (folder / "half.json").write_text('{"rate_')
+        self.assertIn("5-hour limit 88% used", self.cli("status"))
+        self.assertIn("Budget: STOP", self.cli("status"))
+        past = {"used_percentage": 88, "resets_at": time.time() - 9}
+        (folder / "other.json").write_text(json.dumps({"rate_limits": {"five_hour": past, "seven_day": past}}))
+        self.assertIn("Budget: OK · context 20k of 140k · usage limits unknown", self.cli("status"))
+
     def test_codex_budget(self):
         self.codex(30000, 40)
-        self.assertIn("Budget: OK · context 30k of 140k · usage limit 40% used · workers at once: 2",
-                      self.cli("status", CODEX_THREAD_ID="c1"))
+        self.assertRegex(self.cli("status", CODEX_THREAD_ID="c1"),
+                         r"Budget: OK · context 30k of 140k · 7-day limit 40% used, stop at 95%, reset [\d: -]+ · workers at once: 2")
+        self.codex(30000, 95)
+        self.assertIn("Budget: STOP", self.cli("status", CODEX_THREAD_ID="c1"))
 
     def test_parallel_workers_can_be_switched_off(self):
         self.claude(20000, limit=20)

@@ -98,7 +98,7 @@ other. Two workers never share a folder:
 Between packages, stop when the budget says STOP, when the number of packages the user asked for is
 reached, or when only the user can decide what comes next. Finish packages in progress first, unless
 the user stops you. `cfq2 stop`, then say what is done, what is next, and that `ifq` continues, here
-or in the other tool.
+or in the other tool; at a usage limit also which one it is and when it is reset.
 
 ## Finish
 

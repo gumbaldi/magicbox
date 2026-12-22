@@ -43,7 +43,8 @@ PROFILES = {
 DEFAULTS = {
     "profile": "",  # not chosen yet: works like budget, and status asks for the choice
     "maxParallelWorkers": 2,
-    "stopAtUsagePct": 90,
+    "stopAt5hPct": 85,  # use of the five-hour limit at which no new package starts
+    "stopAt7dPct": 95,  # the same for the weekly limit
     "contextLimit": 140000,
     "language": "en",
     "conversationLevel": "admin",  # who questions and messages are written for, see LEVELS
@@ -66,7 +67,7 @@ LEVELS = {
             "start with a picture of the situation, then the consequence",
 }
 TRAILER = "Cfq-Package"  # last line of every commit: <plan>/<package>
-PARALLEL_RESERVE = 30  # workers run in parallel only this far below stopAtUsagePct
+PARALLEL_RESERVE = 30  # workers run in parallel only this far below both limits
 LOCK_STALE_S = 1800
 NO_TESTS = re.compile(r"^(Ran 0 tests|collected 0 items|no tests ran|(# |ℹ )tests 0$)", re.M)
 PATCHED = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)  # Codex's apply_patch
@@ -308,8 +309,26 @@ def rows(path, needle):
                         pass
 
 
+def claude_limits():
+    """{"5h" | "7d": (percent, reset time)} from the newest copy of the status line's input. The limits
+    belong to the account, so another session's copy counts too; a session without a status line has none."""
+    for path in sorted(home().glob(".claude/.ctx/*.json"), key=lambda p: -p.stat().st_mtime):
+        try:
+            quota = read_json(path, {}).get("rate_limits") or {}
+        except Fail:  # being written at this moment
+            continue
+        found = {}
+        for key, name in (("five_hour", "5h"), ("seven_day", "7d")):
+            w = quota.get(key) or {}
+            if w.get("used_percentage") is not None and (w.get("resets_at") or 0) > time.time():
+                found[name] = w["used_percentage"], w["resets_at"]
+        if found:
+            return found
+    return {}
+
+
 def reading():
-    """(model, context tokens, [usage percentages]) of this session; None or [] where unknown."""
+    """(model, context tokens, {"5h" | "7d": (percent, reset time)}) of this session; None or {} where unknown."""
     name, sid = host()
     model, used, limits = None, None, {}
     if name == "codex":
@@ -320,9 +339,9 @@ def reading():
             quota = p.get("rate_limits") or {}
             if quota.get("limit_id") in (None, "codex"):
                 for w in filter(None, (quota.get("primary"), quota.get("secondary"))):
-                    expired = (w.get("resets_at") or time.time() + 1) < time.time()
-                    limits[w.get("window_minutes")] = 0 if expired else w.get("used_percent")
-        return model, used, [v for v in limits.values() if v is not None]
+                    if w.get("used_percent") is not None:
+                        limits["5h" if (w.get("window_minutes") or 0) <= 1440 else "7d"] = w["used_percent"], w.get("resets_at")
+        return model, used, {k: (0, None) if at and at < time.time() else (v, at) for k, (v, at) in limits.items()}
     for row in rows(transcript(name, sid), '"usage"'):
         msg = row.get("message") or {}
         if row.get("type") == "assistant" and isinstance(msg.get("usage"), dict):
@@ -333,20 +352,22 @@ def reading():
     if sid and status.is_file():
         data = read_json(status, {})
         model = (data.get("model") or {}).get("id") or model
-        limits = {k: (v or {}).get("used_percentage") for k, v in (data.get("rate_limits") or {}).items()}
-    return model, used, [v for v in limits.values() if v is not None]
+    return model, used, claude_limits()
 
 
 def budget(cfg):
     _, used, limits = reading()
-    top = max(limits) if limits else None
+    stops = {"5h": cfg["stopAt5hPct"], "7d": cfg["stopAt7dPct"]}
     full = used is not None and used >= cfg["contextLimit"]
-    spent = top is not None and top >= cfg["stopAtUsagePct"]
-    parallel = top is not None and top < cfg["stopAtUsagePct"] - PARALLEL_RESERVE
+    spent = any(pct >= stops[k] for k, (pct, _) in limits.items())
+    parallel = bool(limits) and all(pct < stops[k] - PARALLEL_RESERVE for k, (pct, _) in limits.items())
+    shown = [f"{name} limit {limits[k][0]:.0f}% used, stop at {stops[k]}%"
+             + (time.strftime(", reset %Y-%m-%d %H:%M", time.localtime(limits[k][1])) if limits[k][1] else "")
+             for k, name in (("5h", "5-hour"), ("7d", "7-day")) if k in limits]
     return " · ".join([
         "Budget: " + ("STOP" if full or spent else "OK"),
         "context " + (f"{used // 1000}k of {cfg['contextLimit'] // 1000}k" if used is not None else "unknown"),
-        "usage limit " + (f"{top:.0f}% used" if top is not None else "unknown"),
+        *(shown or ["usage limits unknown"]),
         f"workers at once: {cfg['maxParallelWorkers'] if parallel else 1}",
     ])
 

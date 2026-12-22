@@ -146,7 +146,8 @@ A value that makes no sense is refused.
 | `profile` | asked on first use | `budget` or `quality`: the starting point for `models`. A repository that names one starts from it, without the `models` of the global file |
 | `models` | from the profile | Per tool: who may orchestrate, and the model for searches, for routine, integration and complex work, and for the review |
 | `maxParallelWorkers` | `2` | Upper limit; `1` switches parallel work off |
-| `stopAtUsagePct` | `90` | Usage limit at which no new package starts; workers run in parallel only 30 points below it |
+| `stopAt5hPct` | `85` | Use of the 5-hour limit, in percent, at which no new package starts; `100` uses it up completely |
+| `stopAt7dPct` | `95` | The same for the weekly limit. Workers run in parallel only 30 points below both |
 | `contextLimit` | `140000` | Tokens in the session at which no new package starts |
 | `language` | `en` | Language of plans, code, documentation and commits |
 | `conversationLevel` | `admin` | Who questions, messages and the goal of a plan are written for: `expert`, `developer`, `admin` (a junior administrator) or `eli5` (no technical background) |
@@ -159,9 +160,10 @@ A value that makes no sense is refused.
 | `reportDir` | `~/.cfq/reports` | Folder of the report, only in the global file; for example one that Windows can open |
 | `editor` | `vscode` | Editor for the links of the report: `vscode`, `cursor`, `windsurf` and others of the same family; `off` hides them |
 
-Usage limits come from the session file in Codex. In Claude Code they come from
-`~/.claude/.ctx/<session>.json`, a copy of the status line's input; without it they are unknown, which
-never stops a plan but keeps workers one after the other.
+Usage limits come from the session file in Codex. In Claude Code they come from the copies of the status
+line's input in `~/.claude/.ctx/`. The newest one counts, also from another session, because the limits belong
+to the account; so they are known in a session without a status line too, such as `claude -p`. Without a
+usable copy they are unknown, which never stops a plan but keeps workers one after the other.
 
 ## Numbers, order and changelog
 
