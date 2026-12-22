@@ -39,7 +39,7 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
   `repair` changes nothing without `--apply` and only names what a person has to decide. It relies on the trailer
   `Cfq-Package`, so a commit of a package never goes without it.
 - The changelog keeps the format of cfq (`cfq_changelog.py`), read and written by line, so that both can use one file.
-- `set` is approved in the skills only for `profile`: any other value could switch off `expensive` unasked.
+- `set` is approved in the skills only for `profile` and `contextLimit`; `0` explicitly switches off the context stop.
 - `check` and `finish` run any command they are given, and `commit` runs the repository's Git hooks. The
   skills never list them in `allowed-tools`, so the host's normal permission rules apply. A test guards this.
 - `guard` is the hook of both tools, declared in each `plugin.json` because the formats differ. There is no

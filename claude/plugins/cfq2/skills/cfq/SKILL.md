@@ -2,7 +2,7 @@
 name: cfq
 description: Plan something and implement it in the same session after the user's go; without a wish, show the parked plans, the inbox and the settings; also audits a repository and shows the report. Use for "cfq", "plan and implement this", "show my queue", "audit this repository", "cfq report", "cfq settings", "cfq setup".
 argument-hint: <what you want>
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 settings:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 set profile:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 park:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 start:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 stop:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 mark:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 audited:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 ack:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 settings:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 set profile:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 set contextLimit:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 park:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 start:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 stop:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 mark:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 audited:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 ack:*)
 ---
 
 # Plan, then implement on the user's go
@@ -31,8 +31,9 @@ holds the figures of all plans, for questions about them.
 
 1. Read `<root>/references/plan.md` and follow it until the plan is parked.
 2. Show the goal and the packages, then ask once: implement now, implement only the first packages,
-   or leave it parked. If the budget says STOP, the context is more than half used, or `status`
-   said `Expensive`, recommend leaving it parked and running `ifq` in a fresh session, on the first
+   or leave it parked. If the budget says STOP, `contextLimit` is above zero and the context is more than
+   half used, or `status` said `Expensive`, recommend leaving it parked and running `ifq` in a fresh
+   session, on the first
    `orchestrator` model of the settings. Change no code before the answer.
 3. On a go, read `<root>/references/run.md` and follow it.
 4. At the end, run the audit if it is due and the budget allows it; otherwise say that it is due.

@@ -183,6 +183,8 @@ def wrong(key, value):
     kind = dict if key == "models" else type(DEFAULTS.get(key, value))
     if type(value) is not kind:
         return f"{key} has to be a {kind.__name__}"
+    if key == "contextLimit" and value < 0:
+        return "contextLimit has to be 0 (off) or a positive token count"
     if allowed and value not in allowed:
         return f"unknown {key} {value}; there are: {', '.join(filter(None, allowed))}"
     return ""
@@ -372,7 +374,7 @@ def reading():
 def budget(cfg):
     _, used, limits = reading()
     stops = {"5h": cfg["stopAt5hPct"], "7d": cfg["stopAt7dPct"]}
-    full = used is not None and used >= cfg["contextLimit"]
+    full = cfg["contextLimit"] > 0 and used is not None and used >= cfg["contextLimit"]
     spent = any(pct >= stops[k] for k, (pct, _) in limits.items())
     parallel = bool(limits) and all(pct < stops[k] - PARALLEL_RESERVE for k, (pct, _) in limits.items())
     shown = [f"{name} limit {limits[k][0]:.0f}% used, stop at {stops[k]}%"
@@ -380,7 +382,8 @@ def budget(cfg):
              for k, name in (("5h", "5-hour"), ("7d", "7-day")) if k in limits]
     return " · ".join([
         "Budget: " + ("STOP" if full or spent else "OK"),
-        "context " + (f"{used // 1000}k of {cfg['contextLimit'] // 1000}k" if used is not None else "unknown"),
+        "context " + ("limit off" if cfg["contextLimit"] == 0 else
+                      f"{used // 1000}k of {cfg['contextLimit'] // 1000}k" if used is not None else "unknown"),
         *(shown or ["usage limits unknown"]),
         f"workers at once: {cfg['maxParallelWorkers'] if parallel else 1}",
     ])

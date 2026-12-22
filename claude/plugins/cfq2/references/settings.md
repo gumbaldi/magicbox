@@ -17,6 +17,8 @@ Show the settings in four groups, with value and level, in words the reader of `
 - **Rules and checks:** `projectRules`, `auditEvery`
 - **Files and report:** `changelogFile`, `reportDir`, `editor`
 
+For `contextLimit`, `0` turns off the context-based stop. The 5-hour and 7-day usage limits still apply.
+
 Ask which group, then what to change in it, and for each change whether it holds for all repositories or only
 for this one. Recommend this repository only for what differs from the user's other projects. Write it:
 

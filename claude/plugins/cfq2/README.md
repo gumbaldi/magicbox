@@ -154,7 +154,7 @@ A value that makes no sense is refused.
 | `maxParallelWorkers` | `2` | Upper limit; `1` switches parallel work off |
 | `stopAt5hPct` | `85` | Use of the 5-hour limit, in percent, at which no new package starts; `100` uses it up completely |
 | `stopAt7dPct` | `95` | The same for the weekly limit. Workers run in parallel only 30 points below both |
-| `contextLimit` | `140000` | Tokens in the session at which no new package starts |
+| `contextLimit` | `140000` | Tokens in the session at which no new package starts; `0` switches this stop off |
 | `language` | `en` | Language of plans, code, documentation and commits |
 | `conversationLevel` | `admin` | Who questions, messages and the goal of a plan are written for: `expert`, `developer`, `admin` (a junior administrator) or `eli5` (no technical background) |
 | `docLanguages` | `[]` | Further languages of the documentation, for example `["de"]`; see Translations |
