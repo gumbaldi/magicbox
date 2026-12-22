@@ -2,7 +2,7 @@
 
 A plugin for Claude Code and Codex: three thin skills (`skills/`), the guides they load
 (`references/`: plan, grilling, run, audit), two agents, and two standard-library scripts: `bin/cfq2` for the state
-and `tools/report.py`, which turns that state into the report.
+and `tools/report.py`, which turns that state into data for the pages in `portal/`.
 
 ```bash
 python3 -m unittest discover -s claude/plugins/cfq2/tests
@@ -10,8 +10,8 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
 
 - **The script guarantees, the guides explain, the model decides.** Something goes into the script only
   if a strong model cannot guarantee it by itself: the state across sessions, the lock, the commit of
-  exactly the checked content, the usage limits, the count towards the next audit, and the history for
-  the report. Branches, bases, worktrees and pushes are the model's.
+  exactly the checked content, the order of plans, the usage limits, the count towards the next audit, the
+  changelog, missing translations, and the history for the report. Branches, bases, worktrees and pushes are the model's.
 - **Small budgets come first.** The profile `budget` holds no expensive model, and the script, not the
   text, makes one ask before it implements. Measure a change to the guides with a real run on Sonnet and
   on Sol. On 2026-12-22 Sonnet, Opus and Sol each implemented the same plan of four packages and passed
@@ -32,7 +32,13 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
 - The skill files are the same for both tools: no shell injection, no `$ARGUMENTS`. Differences between
   the tools belong into the table at the top of `run.md` and into the host section of the script.
 - State: `~/.cfq/repos/<name>-<hash>/{plans,done}/<date-slug>/{plan.md,state.json,usage.json,lock.json,logs/}`,
-  `inbox.md`, `audits.json`, `config.json`. `plan.md`, inbox and settings are edited by hand, the rest by the script.
+  `inbox.md`, `audits.json`, `config.json`, `git.json` (what the report learned from Git). `plan.md` and inbox are
+  edited by hand, the rest by the script. `<date-slug>` starts with the number of the plan.
+- One unreadable plan must never block the others: `Repo.plans()` collects it in `broken`, and `repair` explains it.
+  `repair` changes nothing without `--apply` and only names what a person has to decide. It relies on the trailer
+  `Cfq-Package`, so a commit of a package never goes without it.
+- The changelog keeps the format of cfq (`cfq_changelog.py`), read and written by line, so that both can use one file.
+- `set` is approved in the skills only for `profile`: any other value could switch off `expensive` unasked.
 - `check` and `finish` run any command they are given, and `commit` runs the repository's Git hooks. The
   skills never list them in `allowed-tools`, so the host's normal permission rules apply. A test guards this.
 - `guard` is the hook of both tools, declared in each `plugin.json` because the formats differ. There is no
@@ -40,5 +46,11 @@ python3 -m unittest discover -s claude/plugins/cfq2/tests
   the call through on any error. Codex does not tell a worker's call from the main session's; workers pass
   because the session holds a started plan.
 - The report uses recorded facts only (`events`, `sessions` in `state.json`, `usage.json`, `audits.json`).
-  A failure to build it never stops the work.
+  A failure to build it never stops the work. A worker's cost goes to its package by the name `Package <NN>` or
+  `package_<NN>` that `run.md` prescribes, because Codex encrypts the brief; everything else goes to the package
+  committed next.
+- `portal/` has no libraries and no build step and runs from `file://`, so data files are scripts, not JSON. Text
+  from the data becomes text nodes only; there is no `innerHTML`. `tests/render_report.js` draws every page with
+  Node.js. After a change to the looks, open it in a browser, light and dark, wide and narrow. A colour belongs to
+  a thing (model, role), never to its rank.
 - Keep the version in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` the same.

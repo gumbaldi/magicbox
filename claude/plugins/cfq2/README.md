@@ -20,7 +20,7 @@ someone has decided beforehand what is to be built and how to tell that it is do
 | `/pfq <wish>` | `$pfq <wish>` | Plans: interviews you, splits the wish into packages, has the plan checked, saves it. Never changes code. |
 | `/ifq [plan] [number]` | `$ifq [plan] [number]` | Implements a saved plan, or only its next packages. |
 | `/cfq <wish>` | `$cfq <wish>` | Does both: plans, asks for your go, implements. |
-| `/cfq` | `$cfq` | Shows the plans, the inbox (findings to look at later) and the settings. Also runs an audit or shows the report. |
+| `/cfq` | `$cfq` | Shows the plans, the inbox (findings to look at later) and the settings. Also runs an audit, shows the report, changes a setting or repairs the queue. |
 
 Example: `/pfq Users should be able to delete their own notes`, and later `/ifq`.
 
@@ -53,10 +53,14 @@ flowchart LR
 
 You can stop after every package, because each one is committed and pushed.
 
+Searches across many files go to *search agents* on the cheapest model, while planning and while implementing.
+In Claude Code workers can start them too. They only find places; everybody reads what they have to judge.
+
 A model can forget or misjudge things. These points are therefore guaranteed by a script:
 
 - Only content that passed its checks in exactly this form is committed.
 - One session at a time works on a plan or in a folder, across both tools.
+- A plan that builds on another one cannot be started before that one is finished.
 - No new package starts when the context (the working memory of the model) or a usage limit runs out.
 - Audits are not forgotten, and the report shows what happened, not what a model remembers.
 
@@ -67,12 +71,13 @@ Small budgets are what cfq2 is made for. On first use it asks which profile you 
 | | `budget` | `quality` |
 |---|---|---|
 | Leads: plans, briefs, reads every diff | Sonnet / Sol | Opus / Astra |
+| Searches | Haiku / Luna | Haiku / Luna |
 | Routine packages | Haiku / Luna | Sonnet / Terra |
 | Several components | Sonnet / Terra | Sonnet / Sol |
 | Hard packages | Sonnet / Sol | Opus / Astra |
 | Review of the plan and of the result | Sonnet / Sol | Opus / Astra |
 
-`cfq2 profile quality` switches everything, `cfq2 profile quality --repo` only this repository; or just tell
+`cfq2 set profile quality` switches everything, `cfq2 set profile quality --repo` only this repository; or just tell
 `cfq`. Single models can be changed on top, see Settings. The checks, the commits and the review are the
 same in both.
 
@@ -124,25 +129,71 @@ Claude Code asks before it edits files there, unless `~/.cfq` is in `permissions
 
 ## Settings
 
-`~/.cfq/config.json` for everything, `~/.cfq/repos/<repository>/config.json` for one repository. Write
-only what differs from the default, or tell `cfq` what to change.
+Tell `cfq` what to change, or do it yourself. `--repo` changes it for this repository only, and the value
+`default` removes a setting:
+
+```bash
+cfq2 set conversationLevel developer
+cfq2 set docLanguages '["de"]' --repo
+cfq2 set models.claude.routine sonnet
+```
+
+The settings are in `~/.cfq/config.json` and, for one repository, in `~/.cfq/repos/<repository>/config.json`.
+A value that makes no sense is refused.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `profile` | asked on first use | `budget` or `quality`: the starting point for `models`. A repository that names one starts from it, without the `models` of the global file |
-| `models` | from the profile | Per tool: who may orchestrate, and the model for routine, integration and complex work and for the review |
+| `models` | from the profile | Per tool: who may orchestrate, and the model for searches, for routine, integration and complex work, and for the review |
 | `maxParallelWorkers` | `2` | Upper limit; `1` switches parallel work off |
 | `stopAtUsagePct` | `90` | Usage limit at which no new package starts; workers run in parallel only 30 points below it |
 | `contextLimit` | `140000` | Tokens in the session at which no new package starts |
-| `language` | `en` | Language of plans, code and commits |
+| `language` | `en` | Language of plans, code, documentation and commits |
+| `conversationLevel` | `admin` | Who questions, messages and the goal of a plan are written for: `expert`, `developer`, `admin` (a junior administrator) or `eli5` (no technical background) |
+| `docLanguages` | `[]` | Further languages of the documentation, for example `["de"]`; see Translations |
+| `translationFiles` | `*/locales/*`, `*/locale/*`, `*/i18n/*`, `*/lang/*`, `*/translations/*` | Files that hold other languages on purpose, so nobody reports or translates them |
 | `expensive` | `["opus", "fable", "astra"]` | Models that ask before they change code without a plan, or implement one although the profile recommends another; `[]` switches it off |
 | `projectRules` | none | Folder with rules for all projects, see below |
 | `auditEvery` | `50` | Commits after which an audit of the repository is due; `0` switches it off |
+| `changelogFile` | `.claude/cfq/changelog.yml` | The changelog in the repository; an empty text switches it off |
 | `reportDir` | `~/.cfq/reports` | Folder of the report, only in the global file; for example one that Windows can open |
+| `editor` | `vscode` | Editor for the links of the report: `vscode`, `cursor`, `windsurf` and others of the same family; `off` hides them |
 
 Usage limits come from the session file in Codex. In Claude Code they come from
 `~/.claude/.ctx/<session>.json`, a copy of the status line's input; without it they are unknown, which
 never stops a plan but keeps workers one after the other.
+
+## Numbers, order and changelog
+
+Every plan has a number, for example `012-2026-12-22-delete-own-notes`. All commands take the number alone:
+`/ifq 12`. The count goes on where cfq stopped in the same repository.
+
+When a plan builds on another one, it says so below its title, and `ifq` refuses to start it too early:
+
+```markdown
+# Share notes
+After: 012-2026-12-22-delete-own-notes
+```
+
+When a plan is finished, cfq2 puts an entry on top of `.claude/cfq/changelog.yml`: number, branch, dates, and
+one line per package. That is a commit of its own. The format is the one of cfq, so older entries stay valid.
+Every commit of a package also ends with a line such as `Cfq-Package: 012-2026-12-22-delete-own-notes/01`.
+It shows later why a line of code exists, and the queue can be repaired from it.
+
+## When the queue is broken
+
+A crash, a rewritten branch or a moved folder can leave the queue and Git with different stories. Ask `cfq`
+to repair it, or run this in the repository. The first command only looks and tells you what it would do:
+
+```bash
+cfq2 repair
+cfq2 repair --apply
+```
+
+It rebuilds a lost state from the commits, finds packages that were committed but not recorded, follows a
+rewritten branch, and frees plans whose working copy is gone. What only you can decide it names, such as a
+commit that no longer exists. After moving a repository it offers to take over its former queue. Unreadable
+files are kept with the ending `.broken`.
 
 ## Documentation and your own rules
 
@@ -159,6 +210,12 @@ Planning reads the chapters that apply and writes what they demand into the plan
 whole repository against them. If a repository pins a version of the rules, or has rules of its own in
 `CLAUDE.md`, `AGENTS.md` or a conformance file, those win.
 
+### Translations
+
+With `docLanguages` set to `["de"]`, the German version of `README.md` is `docs/de/README.md`, and that of
+`docs/setup.md` is `docs/de/setup.md`. A worker that changes one of them updates the other. When a plan is finished,
+the script checks it: a changed document without its changed translation stops it, unless you accept that.
+
 ## Audit
 
 After every plan a reviewer without any history looks for defects, security gaps, needless complexity and
@@ -169,10 +226,20 @@ time.
 
 ## Report
 
-Every step is recorded by the script, not by the model: checks with their result, commits, blocked and
-reopened packages, defects found by reading the diff, sessions, tokens and list prices per model. From
-this it builds `~/.cfq/reports/index.html` for all repositories, and `data.json` for analysis, whenever a
-plan is parked, started, stopped or finished. To compare with cfq, use the same kind of work in the same
-repository, and count bugs reported later. One plan proves nothing. Planning
-counts from the start of the session or the end of its previous plan, so plan in a fresh session for
-exact numbers.
+`~/.cfq/reports/index.html` shows all repositories in the browser. It is rebuilt whenever a plan is parked,
+started, stopped or finished, and `/cfq` tells you where it is.
+
+- **Overview:** what is in work, what comes next, what needs you, and what the last 30 days cost.
+- **Plans:** search, filter and sort all plans of all repositories, or choose one repository.
+- **A plan:** its packages with what was planned, what was done, every check, the changed files and the commit;
+  its cost for planning, orchestrator, workers, searches and review; the plan itself, the history and the review.
+- **Trends:** cost per plan or month, per model, planned size against real cost, and how well each worker
+  model does: how often its first check is green, and how often a stronger one had to take over.
+
+A warning, such as a blocked package, stays until you mark it as seen: the button copies a command for the
+terminal. It comes back when the same thing happens again.
+
+Every figure is recorded by the script or read from the session files of Claude Code and Codex, never from a
+model's memory. Prices are list prices per token; with a subscription you do not pay them, but they show what
+uses up your limit. Planning counts from the start of the session or the end of its previous plan, so plan in a
+fresh session for exact numbers. `data.json` next to the page holds the same figures for your own analysis.

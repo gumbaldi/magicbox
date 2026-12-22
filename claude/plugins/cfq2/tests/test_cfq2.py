@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -103,6 +104,38 @@ class QueueTest(Base):
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("branch", "--show-current"), "main")
         self.assertEqual(self.state()["plannedAt"], self.git("rev-parse", "HEAD"))
+
+    def test_plans_are_numbered_and_the_count_of_cfq_goes_on(self):
+        self.assertIn("001-", self.park())
+        self.assertIn("exists; pass another --name", self.park(code=2))
+        self.write(".claude/cfq/changelog.yml", "- batchNumber: 80\n  batch: 080-2026-12-14-x\n")
+        self.assertIn("081-", self.park(PLAN.replace("Greet people", "Other")))
+        self.assertIn("Greet people", self.cli("status", "1"))
+        self.assertIn("Other", self.cli("status", "81"))
+        self.assertIn("matches 0 plans", self.cli("status", "12", code=2))  # not a part of the date
+
+    def test_a_plan_waits_for_the_one_before_it(self):
+        self.assertIn("does not exist", self.park(PLAN.replace("\n\n## Goal", "\nAfter: 7\n\n## Goal", 1), code=2))
+        self.park()
+        out = self.park(PLAN.replace("# Greet people\n", "# Later\nAfter: 001\n"))
+        self.assertRegex(out, r"Later \(0/2, comes after 001-[\d-]+-greet-people\)")
+        self.assertIn("is not finished. Implement that first", self.cli("start", "later", code=2))
+        self.cli("start", "greet")
+        self.git("switch", "-q", "-c", "cfq/greet")
+        for number in ("01", "02"):
+            self.cli("mark", "greet", number, "skipped", "--note", "x")
+        self.assertIn("No longer waits for it: 002-", self.cli("finish", "greet", "--run", "true", "--review", "ok"))
+        self.assertRegex(self.cli("start", "later"), r"Builds on: 001-[\d-]+-greet-people, finished on branch cfq/greet")
+
+    def test_one_broken_plan_does_not_hide_the_others(self):
+        self.park()
+        self.park(PLAN.replace("Greet people", "Other"))
+        (self.plan_dir() / "plan.md").write_text("gone")
+        out = self.cli("status")
+        self.assertIn("Other (0/2)", out)
+        self.assertIn("UNREADABLE 001-", out)
+        self.assertIn("unreadable: 001-", self.cli("start", "greet", code=2))
+        self.cli("start", "other")
 
     def test_unusable_plans_are_refused(self):
         self.park("# T\n", code=2)
@@ -254,6 +287,143 @@ class FinishTest(Base):
         self.assertIn("not done: 03", self.finish(code=2))
 
 
+    def ready(self):
+        self.started()
+        for number in ("01", "02"):
+            self.cli("mark", "greet", number, "skipped", "--note", "x")
+
+    def test_changelog_keeps_old_entries_and_is_committed_alone(self):
+        old = "# kept\n- batchNumber: 80\n  batch: 080-2026-12-14-x\n  phases:\n    - phase: \"01-a\"\n"
+        self.write(".claude/cfq/changelog.yml", old)
+        self.write(".gitignore", ".claude/\n")
+        self.git("add", "-f", ".")
+        self.git("commit", "-q", "-m", "old")
+        self.started()
+        self.stage()
+        self.check("--run", "true")
+        self.commit()
+        self.cli("mark", "greet", "02", "skipped", "--note", "not \"wanted\"")
+        self.assertIn("the final check is red", self.finish("false", code=2))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.finish("grep -q 'batchNumber: 81' .claude/cfq/changelog.yml")  # the check sees the entry
+        text = (self.repo / ".claude/cfq/changelog.yml").read_text()
+        self.assertTrue(text.startswith("# kept\n- batchNumber: 81\n  batch: 081-"), text)
+        self.assertTrue(text.endswith(old[len("# kept\n"):]), text)
+        self.assertIn('    - phase: "01-say-hello-s"\n      status: "green"\n      summary: "Say hello"\n', text)
+        self.assertIn('      status: "skipped"\n      summary: "not \\"wanted\\""\n', text)
+        self.assertEqual(self.git("show", "--name-only", "--format=%s"), "chore: add plan 081 to the changelog\n\n.claude/cfq/changelog.yml")
+
+    def test_a_changelog_that_cannot_be_written_never_stops_the_plan(self):
+        self.ready()
+        hook = self.repo / ".git/hooks/commit-msg"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("Changelog not written", self.finish("true"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_changelog_can_be_switched_off_and_stays_in_the_repository(self):
+        self.ready()
+        self.cli("set", "changelogFile", "../x.yml")
+        self.assertIn("leads out of the repository", self.finish("true", code=2))
+        self.cli("set", "changelogFile", "")
+        self.finish("true")
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "init")
+
+    def test_translations_are_not_forgotten(self):
+        self.cli("set", "docLanguages", '["de"]')
+        self.started()
+        for name in ("README.md", "docs/setup.md", "docs/de/setup.md", "CLAUDE.md"):
+            self.write(name, "x")
+        self.git("add", ".")
+        self.check("--run", "true")
+        self.commit()
+        self.cli("mark", "greet", "02", "skipped", "--note", "x")
+        self.assertIn("without its translation: docs/de/README.md. Update", self.finish("true", code=2))
+        self.cli("finish", "greet", "--run", "true", "--review", "ok", "--untranslated", "later")
+
+
+class RepairTest(Base):
+    def done(self, number="01", text="print('hello')\n"):
+        self.stage(text)
+        self.check("--run", "true", number=number)
+        self.commit(number=number)
+        return self.git("rev-parse", "HEAD")
+
+    def repair(self, *expected):
+        before = sorted((str(p), p.read_bytes()) for p in self.home.glob(".cfq/repos/*/*/*/*") if p.is_file())
+        out = self.cli("repair")
+        self.assertEqual(before, sorted((str(p), p.read_bytes()) for p in self.home.glob(".cfq/repos/*/*/*/*") if p.is_file()))
+        for text in expected:
+            self.assertIn(text, out)
+        self.cli("repair", "--apply")
+        self.assertNotIn("Can repair", self.cli("repair"))
+
+    def test_a_healthy_queue_is_left_alone(self):
+        self.started()
+        self.done()
+        self.assertIn("The queue is in order", self.cli("repair"))
+
+    def test_lost_state_comes_back_from_git(self):
+        self.started()
+        base = self.git("rev-parse", "HEAD")
+        commit = self.done()
+        self.cli("stop")
+        (self.plan_dir() / "state.json").write_text("")
+        self.assertIn("Run: cfq2 repair", self.cli("status"))
+        self.repair("rebuild the lost state from Git, done: 01")
+        state = self.state()
+        self.assertEqual((state["packages"]["01"]["commit"], state["branch"], state["base"]), (commit, "cfq/greet", base))
+        self.assertTrue((self.plan_dir() / "state.json.broken").is_file())
+        self.cli("start", "greet")
+        self.done("02", "print('bye')\n")
+
+    def test_rewritten_branch_and_unrecorded_commit(self):
+        self.started()
+        self.done()
+        self.git("commit", "-q", "--amend", "-m", "Better words\n\n" + self.git("log", "-1", "--format=%(trailers)"))
+        path = self.plan_dir() / "state.json"
+        self.stage("print('bye')\n")
+        self.check("--run", "true", number="02")
+        before = path.read_text()
+        self.commit(number="02")
+        path.write_text(before)  # as if the machine had stopped between the commit and the note of it
+        self.repair("01 is commit", "02 was committed as")
+        self.assertEqual(self.state()["packages"]["01"]["commit"], self.git("rev-parse", "HEAD~1"))
+        self.assertEqual(self.state()["packages"]["02"]["status"], "done")
+
+    def test_reopened_package_stays_open(self):
+        self.started()
+        self.done()
+        self.cli("mark", "greet", "01", "open", "--note", "wrong")
+        self.assertIn("The queue is in order", self.cli("repair"))
+
+    def test_what_needs_a_decision_is_only_named(self):
+        self.started()
+        self.done()
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.park(PLAN.replace("Greet people", "Other"))
+        plan = next(self.home.glob(".cfq/repos/*/plans/002-*/plan.md"))
+        plan.write_text(plan.read_text().replace("# Other\n", "# Other\nAfter: 2, 9\n"))
+        out = self.cli("repair", "--apply")
+        self.assertRegex(out, "commit .* of 01 is not on cfq/greet")
+        self.assertIn("comes after 9, which does not exist", out)
+        self.assertIn("waits for itself", out)
+
+    def test_queue_of_a_moved_repository(self):
+        self.started()
+        self.done()
+        self.cli("stop")
+        (self.plan_dir().parent.parent / "inbox.md").write_text("- a finding\n")
+        self.repo = self.cwd = self.repo.rename(self.tmp / "moved")
+        self.assertIn("No open plans", self.cli("status"))
+        former = re.search(r"cfq2 repair --adopt (\S+)", self.cli("repair")).group(1)
+        self.cli("repair", "--adopt", former)
+        out = self.cli("status")
+        self.assertIn("Greet people (1/2", out)
+        self.assertIn("a finding", out)
+        self.assertIn("The queue is in order", self.cli("repair"))
+
+
 class HostTest(Base):
     def claude(self, used, model="claude-opus-5-6", limit=None):
         path = self.home / ".claude/projects/-x/s1.jsonl"
@@ -325,7 +495,7 @@ class HostTest(Base):
     def test_profiles_for_both_tools(self):
         self.park()
         self.assertIn("Ask the user once", self.cli("status"))
-        self.cli("profile", "quality")
+        self.cli("set", "profile", "quality")
         self.assertNotIn("Ask the user once", self.cli("status"))
         self.claude(1)
         self.cli("start", "greet")  # opus and astra lead in this profile, so nobody asks
@@ -338,11 +508,33 @@ class HostTest(Base):
         config = self.home / ".cfq/config.json"
         config.write_text('{"profile": "quality", "models": {"claude": {"routine": "opus"}}}')
         self.assertEqual(self.settings()["models"]["claude"]["routine"], "opus")
-        self.cli("profile", "budget", "--repo")  # the repository's profile replaces the global models
+        self.cli("set", "profile", "budget", "--repo")  # the repository's profile replaces the global models
         self.assertEqual(self.settings()["models"]["claude"]["routine"], "haiku")
         self.assertIn("Expensive: this session runs on claude-fable-5-2", self.cli("status"))
         config.write_text('{"profile": "cheap"}')
         self.assertIn("unknown profile cheap", self.cli("status", code=2))
+
+    def test_settings_are_checked_before_they_are_written(self):
+        for key, value, problem in (("nothing", "1", "no setting nothing"), ("auditEvery", "often", "has to be a int"),
+                                    ("conversationLevel", "kid", "there are: expert, developer, admin, eli5"),
+                                    ("models", "{}", "no setting models"), ("docLanguages", "de", "has to be a list")):
+            self.assertIn(problem, self.cli("set", key, value, code=2))
+        self.assertFalse((self.home / ".cfq/config.json").exists())
+        self.cli("set", "models.codex.search", "gpt-6.1-terra low")
+        self.cli("set", "auditEvery", "7")
+        self.cli("set", "auditEvery", "9", "--repo")
+        self.assertEqual((self.settings()["auditEvery"], self.settings()["models"]["codex"]["search"]), (9, "gpt-6.1-terra low"))
+        self.cli("set", "auditEvery", "default", "--repo")
+        self.assertEqual(self.settings()["auditEvery"], 7)
+
+    def test_reader_and_languages_reach_planning_and_implementing(self):
+        self.park()
+        self.assertIn("for a junior administrator", self.cli("status"))
+        self.cli("set", "conversationLevel", "eli5")
+        self.cli("set", "docLanguages", '["de", "fr"]', "--repo")
+        for out in (self.cli("status"), self.cli("start", "greet")):
+            self.assertIn("for someone without a technical background", out)
+            self.assertIn("Language: en; documentation also in de, fr, as docs/<language>/<same path>; other languages on purpose in */locales/*", out)
 
     def test_project_rules_are_named_and_missed(self):
         self.assertNotIn("Project rules", self.cli("status"))
@@ -377,15 +569,94 @@ class ReportTest(Base):
         self.commit("--found", "missed <a> caller")
         self.cli("mark", "greet", "02", "blocked", "--note", "waits for a key")
         self.assertIn("Report: ", self.cli("stop"))
-        plan = self.data()["plans"][0]
+        plan = self.plan()
         first, second = plan["packages"]
         self.assertEqual([first[k] for k in ("checks", "red", "files", "added", "removed")], [2, 1, 1, 2, 1])
         self.assertEqual(first["history"][0]["failed"], ["false"])
         self.assertEqual(second["note"], "waits for a key")
         self.assertEqual([u["usd"] for u in plan["usage"] if u["kind"] == "plan"], [2.0])
-        page = (self.home / ".cfq/reports/index.html").read_text(encoding="utf-8")
-        self.assertIn("missed &lt;a&gt; caller", page)
-        self.assertNotIn("missed <a>", page)
+        self.assertEqual([(f["level"], f["code"], f["package"]) for f in plan["flags"]], [("info", "found", "01"), ("warn", "blocked", "02")])
+
+    def plan(self):
+        """The data file of the only plan, read as the page reads it."""
+        text = next(self.home.glob(".cfq/reports/data/repo-*/*.js")).read_text(encoding="utf-8")
+        return json.loads(text.split(" = ", 2)[2].rstrip(";\n"))
+
+    def test_cost_goes_to_the_package_it_was_spent_on(self):
+        self.started()
+        for number, text in (("01", "print('hello')\n"), ("02", "print('bye')\n")):
+            self.stage(text)
+            self.check("--run", "true", number=number)
+            self.commit(number=number)
+        path = self.plan_dir() / "state.json"
+        state = json.loads(path.read_text())
+        at = lambda minute: f"2026-12-22T10:{minute:02d}:00Z"
+        state["sessions"] = [{"kind": "run", "host": "claude", "session": "s1", "from": at(0), "to": at(50), "open": True}]
+        for event, minute in zip([e for e in state["events"] if e["event"] == "commit"], (10, 20)):
+            event["at"] = at(minute)
+        path.write_text(json.dumps(state))
+        folder = self.home / ".claude/projects/-x"
+
+        def used(name, *rows, **meta):
+            file = folder / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("".join(json.dumps({"type": "assistant", "timestamp": at(m), "message": {
+                "id": f"{name}{m}", "model": model, "usage": {"output_tokens": 1000 * n}}}) + "\n" for m, model, n in rows))
+            if meta:
+                file.with_suffix(".meta.json").write_text(json.dumps(meta))
+
+        used("s1.jsonl", (5, "claude-sonnet-5-6", 1), (15, "claude-sonnet-5-6", 2), (30, "claude-sonnet-5-6", 4))
+        # both workers ran at the same time, so only the name tells them apart
+        used("s1/subagents/agent-a.jsonl", (6, "claude-haiku-5-5", 8), agentType="cfq2:worker", description="Package 02 bye")
+        used("s1/subagents/agent-b.jsonl", (7, "claude-haiku-5-5", 16), agentType="cfq2:worker", description="Package 01 hello")
+        used("s1/subagents/agent-c.jsonl", (8, "claude-haiku-5-5", 32), agentType="Explore", description="find callers")
+        used("s1/subagents/agent-d.jsonl", (31, "claude-sonnet-5-6", 64), agentType="cfq2:reviewer", description="Final review")
+        subprocess.run([sys.executable, str(ROOT / "tools/report.py"), str(self.plan_dir())], env=self.env, check=True, capture_output=True)
+        got = {(u["package"], u["role"]): u["output"] // 1000 for u in self.plan()["usage"]}
+        self.assertEqual(got, {("01", "orchestrator"): 1, ("02", "orchestrator"): 2, ("", "orchestrator"): 4, ("02", "worker"): 8,
+                               ("01", "worker"): 16, ("01", "search"): 32, ("", "reviewer"): 64})
+
+    def test_a_seen_warning_stays_quiet_until_it_happens_again(self):
+        self.started()
+        self.cli("mark", "greet", "01", "blocked", "--note", "waits for a key")
+        self.cli("ack", "greet", "blocked", "--package", "01", "--note", "ordered")
+        self.assertEqual(self.plan()["flags"][0]["acked"]["note"], "ordered")
+        time.sleep(1.1)
+        self.cli("mark", "greet", "01", "blocked", "--note", "wrong key")
+        self.cli("stop")
+        self.assertIsNone(self.plan()["flags"][0]["acked"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_every_page_can_be_drawn_and_no_text_becomes_markup(self):
+        self.claude(0)
+        evil = "</script><script>alert(1)</script><img src=x onerror=alert(1)>"
+        self.park(PLAN.replace("The tool greets.", f"The tool {evil} greets.\n\n- a\n  - b\n\n| x | y |\n|---|---|\n| {evil} | [a](javascript:alert(1)) |"))
+        self.cli("start", "greet", "--expensive")
+        self.git("switch", "-q", "-c", "cfq/greet")
+        self.message.write_text(f"Say {evil}")
+        self.stage()
+        self.check("--run", "false", code=1)
+        self.check("--run", "true")
+        self.commit("--found", evil)
+        self.cli("mark", "greet", "02", "skipped", "--note", evil)
+        (self.plan_dir().parent.parent / "inbox.md").write_text(f"- 2026-12-01 {evil}\n")
+        self.cli("finish", "greet", "--run", "true", "--review", evil)
+        self.park(PLAN.replace("# Greet people\n", "# Later\nAfter: 1\n"))
+        self.cli("audited", "--result", evil)
+        reports = self.home / ".cfq/reports"
+        for file in reports.glob("data/**/*.js"):
+            self.assertNotIn("</script", file.read_text(encoding="utf-8"))
+        out = json.loads(subprocess.run(["node", str(ROOT / "tests/render_report.js"), str(reports)], check=True, capture_output=True, text=True).stdout)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["pages"], 24)
+        self.assertGreater(sum(evil in t for t in out["text"].values()), 8)
+
+    def test_deleted_plans_leave_the_report(self):
+        self.park()
+        self.park(PLAN.replace("Greet people", "Other"))
+        shutil.rmtree(self.plan_dir())
+        subprocess.run([sys.executable, str(ROOT / "tools/report.py")], env=self.env, check=True, capture_output=True)
+        self.assertEqual([f.stem[:4] for f in self.home.glob(".cfq/reports/data/repo-*/*.js")], ["002-"])
 
     def test_report_folder_can_be_moved_and_never_stops_the_work(self):
         (self.home / ".cfq").mkdir()
@@ -407,8 +678,8 @@ class AuditTest(Base):
         HostTest.claude(self, 0)
         self.assertIn("Audit: not due, 0 commits since", self.cli("audited", "--result", "one weak test"))
         report = json.loads((self.home / ".cfq/reports/data.json").read_text(encoding="utf-8"))
-        self.assertEqual(report["audits"][0]["result"], "one weak test")
-        self.assertEqual(report["audits"][0]["usage"][0]["model"], "claude-opus-5-6")
+        audit = report["repos"][0]["audits"][0]
+        self.assertEqual((audit["result"], audit["cost"]["usd"]), ("one weak test", 2.0))
         (self.home / ".cfq/config.json").write_text('{"auditEvery": 0}')
         self.git("commit", "-q", "--allow-empty", "-m", "x")
         self.assertIn("Audit: not due", self.cli("status"))
@@ -468,7 +739,7 @@ class TextTest(unittest.TestCase):
 
     def test_an_implementing_session_loads_little_text(self):
         size = sum(len((ROOT / f).read_text(encoding="utf-8")) for f in ("skills/ifq/SKILL.md", "references/run.md"))
-        self.assertLess(size, 9000)
+        self.assertLess(size, 9500)
 
     def test_verbs_and_files_named_in_the_texts_exist(self):
         verbs = set(re.findall(r'verb\("(\w+)"', CLI.read_text(encoding="utf-8")))
@@ -482,7 +753,7 @@ class TextTest(unittest.TestCase):
         for path in ROOT.glob("skills/*/SKILL.md"):
             rules = re.search(r"^allowed-tools: (.+)$", path.read_text(encoding="utf-8"), re.M).group(1).split(", ")
             for rule in rules:
-                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|profile|park|start|stop|mark|audited):\*\)$")
+                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|set profile|park|start|stop|mark|audited|ack):\*\)$")
 
     def test_both_manifests_agree(self):
         claude, codex = (json.loads((ROOT / d / "plugin.json").read_text()) for d in (".claude-plugin", ".codex-plugin"))

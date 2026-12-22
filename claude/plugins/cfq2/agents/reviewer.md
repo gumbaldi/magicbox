@@ -16,7 +16,7 @@ Look for what checks per package miss:
 - data that reaches someone who may not see it, through a path no package looked at
 - tests outside the usual run that still describe the old behaviour
 - existing behaviour, data or callers that break; missing handling of failure, permissions, empty input
-- documentation that is now wrong or cannot be followed, and entries under Rules that are not met
+- documentation that is now wrong or cannot be followed, a translation that says something else, and entries under Rules that are not met
   (they are complete; do not look the rules up)
 - tests that would pass without the change, or acceptance that no test proves
 - new ways in for untrusted input, exposed secrets, missing permission checks

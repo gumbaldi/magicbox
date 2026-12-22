@@ -2,12 +2,12 @@
 name: ifq
 description: Implement a parked plan from the queue, package by package, with workers. Use for "ifq", "work off the plan", "continue with the plan", "next package".
 argument-hint: <plan> <number of packages>
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 profile:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 start:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 stop:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 mark:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 status:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 set profile:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 start:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 stop:*), Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfq2 mark:*)
 ---
 
 # Implement a parked plan
 
-Answer in the user's language.
+Answer in the user's language, for the reader `cfq2 status` names.
 
 `<root>` is this plugin's folder, two levels above this file (in Claude Code:
 `${CLAUDE_PLUGIN_ROOT}`). `cfq2` stands for `<root>/bin/cfq2`.

@@ -5,8 +5,9 @@ is expensive to find again; leave out what the implementing session reads from t
 
 ## Understand
 
-- Read the code before proposing anything, and find the root cause before a fix. Leave broad
-  searches to cheap search agents; read what needs judgement yourself.
+- Read the code before proposing anything, and find the root cause before a fix. Give a search across
+  many files to an agent on the `search` model of the settings (Claude Code: `Agent`, type `Explore`,
+  with `model`; Codex: `spawn_agent`): it returns places, not opinions. Read what needs judgement yourself.
 - Verify what the user states about the code, the tools or the outside world. Open the interview with
   what did not hold, and the evidence.
 - If the wish looks like a bad idea or a better way exists, object once with the reason and an
@@ -16,7 +17,8 @@ is expensive to find again; leave out what the implementing session reads from t
   in `CLAUDE.md`, `AGENTS.md` or a conformance file, wins. Put what the rules demand of this change into
   the plan under Rules, so that nobody has to read them again to implement it. Deviating from a rule
   that is a must is the user's decision.
-- If a parked plan touches the same area, say so and record which one comes first.
+- If a parked plan touches the same area, say so and settle with the user which one comes first. The later
+  one gets the line `After:`, and nobody can start it before the other is finished.
 
 ## Interview
 
@@ -43,8 +45,8 @@ replace the list. Ask again until nothing comes.
 - Start from the final check that proves the whole goal, and cut backwards from it. Each package is
   one coherent step that can be checked and committed on its own, tests and documentation included.
 - Find the documentation that the change makes wrong or that a user of it will miss: README, setup,
-  configuration, examples, diagrams, translations. It belongs into the acceptance of the package that
-  changes the behaviour, not into a package at the end.
+  configuration, examples, diagrams, and the translations named in the line `Language`. It belongs into the
+  acceptance of the package that changes the behaviour, not into a package at the end.
 - Put the riskiest assumption first, with the smallest check that settles it.
 - Split a package with several independent goals or very different risks. Merge packages that only
   make sense together.
@@ -56,10 +58,11 @@ replace the list. Ask again until nothing comes.
 ## Write
 
 Write the draft to a temporary file, in this form. Headings and field names stay English; the text
-follows the setting `language`.
+follows the setting `language`, and the goal is written for the reader `status` names.
 
 ````markdown
 # <Title>
+After: <id of the plan that has to be finished first>
 
 ## Goal
 <What is observably true at the end, and for whom. What is explicitly not part of it.>
@@ -96,7 +99,7 @@ Needs: 01
 
 The title ends with the size, S, M or L, so that the user can fit packages to a budget. `Needs` names
 only what a package really builds on: packages without it may run in parallel. Leave out `Needs`,
-`Keep`, `Risk`, `Findings`, `Rules` and `Manual` when empty. Name symbols, not line numbers. No step lists and
+`After`, `Keep`, `Risk`, `Findings`, `Rules` and `Manual` when empty. Name symbols, not line numbers. No step lists and
 no list of files to change: they are worked out against the current code when the package starts.
 
 State as a finding only what you checked while planning. What you could not check is a `Risk`.
@@ -115,6 +118,7 @@ questions under "A draft plan" in that file. Fix what holds up, and tell the use
 cfq2 park <draft-file> [--name <short-name>] [--high]
 ```
 
-`--high` only when the user wants it first. Later corrections go straight into the parked `plan.md`.
+The plan gets the next number, and `cfq2` accepts it as a name everywhere. `--high` only when the user
+wants it first. Later corrections go straight into the parked `plan.md`.
 Delete inbox entries the plan covers. Findings outside its scope go into the inbox file as one line
 each: `- <date> <finding, with path>`.

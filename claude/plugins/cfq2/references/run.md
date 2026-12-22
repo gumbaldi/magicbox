@@ -6,7 +6,8 @@ context is the largest cost: read what you need to judge, and no more.
 
 | | Claude Code | Codex |
 |---|---|---|
-| Start a worker | `Agent`, type `cfq2:worker`, with `model` | `spawn_agent` with model, effort and fresh context; the message starts with "Read `<root>/agents/worker.md` and follow it" |
+| Start a worker | `Agent`, type `cfq2:worker`, with `model`; `description` starts with "Package <NN>" | `spawn_agent` with model, effort and fresh context, task name `package_<NN>`; the message starts with "Read `<root>/agents/worker.md` and follow it" |
+| Search many files | `Agent`, type `Explore`, with the `search` model | `spawn_agent`, task name `search_<NN>`, with the `search` model |
 | Send defects back | `SendMessage` | `followup_task` |
 | Final reviewer | type `cfq2:reviewer` | `<root>/agents/reviewer.md`, task name `reviewer` |
 
@@ -18,7 +19,7 @@ context is the largest cost: read what you need to judge, and no more.
    user whether it is over; only then add `--takeover`.
 2. No branch yet: create `cfq/<plan>`, unless the repository's rules say otherwise. Fetch first; the
    remote is the truth. Base it on the default branch, or on the unmerged `cfq/` branch that contains
-   the work this plan builds on. Ask when the history does not answer it, or when a local branch is
+   the work this plan builds on; `start` names it for plans that come after another. Ask when the history does not answer it, or when a local branch is
    ahead of its remote. Never carry someone's uncommitted changes along.
 3. Read the plan. Its Rules are all you need of the project rules. Compare its findings with what changed since the commit it was planned at, and
    correct small differences in the plan yourself. Ask when a decision of the user no longer holds.
@@ -27,6 +28,7 @@ context is the largest cost: read what you need to judge, and no more.
 ## Per package
 
 1. **Read** the code the package touches until you could review a change to it. Settle its risk first.
+   A search across many files goes to a search agent; what you have to read anyway does not.
 2. **Brief** one worker, on the cheapest model from the `Models` line you trust with it: `routine` for
    a known path with a direct test, `integration` for several components, state or interfaces,
    `complex` for coupled invariants or an unclear cause. The brief holds:
@@ -34,6 +36,7 @@ context is the largest cost: read what you need to judge, and no more.
    - the folder to work in, files and symbols, the pattern to follow, contracts to keep
    - decisions already made, the entries under Rules that bind this package, and what is out of scope
    - the commands and scenarios that prove it, and how to start what they need
+   - the line `Language`, and the `search` model for its own broad searches
 
    Say what must be true, not every edit. Do it yourself when briefing would cost more than the change,
    such as a few lines you have already read, and edit `CLAUDE.md` or `AGENTS.md` yourself: workers may
@@ -104,6 +107,6 @@ or in the other tool.
    package to the plan file and do it, put the rest into the inbox.
 2. `cfq2 finish <plan> --run "<each command of the plan's Final Check>" --review "<result>"` archives
    the plan if the checks are green. If not, add a package that fixes it. Remove the worktrees the
-   plan's workers left behind, once nothing in them is needed.
+   plan's workers left behind, once nothing in them is needed. Push the changelog it committed.
 3. Report briefly: what now works, how it was proven, what the user still has to check by hand, open
    decisions, the branch, and whether an audit is due, which `pfq` or `cfq` starts. Do not merge.

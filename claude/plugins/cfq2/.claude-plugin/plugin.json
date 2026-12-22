@@ -1,6 +1,6 @@
 {
   "name": "cfq2",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Plan with goals and acceptance criteria, park the plan, and let an orchestrator hand the packages to cheaper workers: /pfq plans, /ifq implements, /cfq does both.",
   "author": {
     "name": "gumbaldi",

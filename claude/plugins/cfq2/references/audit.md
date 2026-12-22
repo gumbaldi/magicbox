@@ -31,6 +31,8 @@ only read and run checks. Look hardest at what changed since then.
 
 - Follow the README and the setup guide as someone who does not know the project: does it say what this
   is, why it is useful and how to start? Do the commands run, do paths, settings and versions exist?
+- If `Language` in `cfq2 status` names further languages: which translations are missing, or older than
+  the text they translate? Files listed there as other languages on purpose are no finding.
 - If `cfq2 status` names project rules, check the repository against the chapters that apply, at the
   version it pins. Name the rule ID for each finding. A deviation the repository has recorded is none.
 
