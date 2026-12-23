@@ -80,7 +80,9 @@ Small budgets are what cfq2 is made for. On first use it asks which profile you 
 
 `cfq2 set profile quality` switches everything, `cfq2 set profile quality --repo` only this repository; or just tell
 `cfq`. Single models can be changed on top, see Settings. The checks, the commits and the review are the
-same in both.
+same in both. The table is a starting point: the leading session picks model and effort (how long a model
+thinks) for each package by its difficulty, and the profile tells it what to weigh: the best
+value for the money, or the best result.
 
 - A session on Opus, Fable or Astra asks before it implements a plan, unless the profile says that this
   model leads. It recommends a fresh session on the cheaper model.

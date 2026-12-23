@@ -562,7 +562,8 @@ class HostTest(Base):
         self.cli("set", "profile", "quality")
         self.assertNotIn("Ask the user once", self.cli("status"))
         self.claude(1)
-        self.cli("start", "greet")  # opus and astra lead in this profile, so nobody asks
+        out = self.cli("start", "greet")  # opus and astra lead in this profile, so nobody asks
+        self.assertIn("Models, a starting point (best result, cost comes second): ", out)
         self.cli("stop")
         self.codex(1, 1)
         self.cli("start", "greet", CODEX_THREAD_ID="c1")

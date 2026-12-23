@@ -6,7 +6,7 @@ context is the largest cost: read what you need to judge, and no more.
 
 | | Claude Code | Codex |
 |---|---|---|
-| Start a worker | `Agent`, type `cfq2:worker`, with `model`; `description` starts with "Package <NN>" | `spawn_agent` with model, effort and fresh context, task name `package_<NN>`; the message starts with "Read `<root>/agents/worker.md` and follow it" |
+| Start a worker | `Agent`, type `cfq2:worker`, with `model` and `effort`; `description` starts with "Package <NN>" | `spawn_agent` with model, effort and fresh context, task name `package_<NN>`; the message starts with "Read `<root>/agents/worker.md` and follow it" |
 | Search many files | `Agent`, type `Explore`, with the `search` model | `spawn_agent`, task name `search_<NN>`, with the `search` model |
 | Send defects back | `SendMessage` | `followup_task` |
 | Final reviewer | type `cfq2:reviewer` | `<root>/agents/reviewer.md`, task name `reviewer` |
@@ -31,7 +31,8 @@ context is the largest cost: read what you need to judge, and no more.
    A search across many files goes to a search agent; what you have to read anyway does not.
 2. **Brief** one worker, on the cheapest model from the `Models` line you trust with it: `routine` for
    a known path with a direct test, `integration` for several components, state or interfaces,
-   `complex` for coupled invariants or an unclear cause. The brief holds:
+   `complex` for coupled invariants or an unclear cause. Set the effort
+   too: low to search, medium if clear, high if hard. The brief holds:
    - goal and acceptance, copied from the plan
    - the folder to work in, files and symbols, the pattern to follow, contracts to keep
    - decisions already made, the entries under Rules that bind this package, and what is out of scope

@@ -40,6 +40,8 @@ PROFILES = {
                   "reviewer": "gpt-6.3-astra medium"},
     },
 }
+# What the leading session weighs when it picks model and effort for a package.
+PRIORITY = {"budget": "best value for the money", "quality": "best result, cost comes second"}
 DEFAULTS = {
     "profile": "",  # not chosen yet: works like budget, and status asks for the choice
     "maxParallelWorkers": 2,
@@ -793,7 +795,7 @@ def cmd_start(args):
         *(f"Builds on: {p.id}, finished on branch {p.state.get('branch')}" for p in before),
         f"Planned at commit: {plan.state['plannedAt']}",
         f"Working copy: {repo.root}",
-        f"Models: {workers}",
+        f"Models, a starting point ({PRIORITY[cfg['profile'] or 'budget']}): {workers}",
         language_line(cfg),
         level_line(cfg),
         f"Plan file: {plan.path / 'plan.md'}",
