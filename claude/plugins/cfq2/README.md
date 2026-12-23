@@ -48,7 +48,8 @@ flowchart LR
    go stale. A second agent that does not know the conversation looks for gaps.
 3. **Implementation.** The *orchestrator* is the session you started. For each package it instructs a *worker*,
    a second agent on the cheapest model that can do it. It has the tests run, reads the whole change and
-   commits. Changes of a few lines it makes itself.
+   commits. It makes only small changes itself: up to about 30
+   lines, in files it has already read, without new tests.
 4. **Final review.** An agent that knows nothing of the work looks at the complete result.
 
 You can stop after every package, because each one is committed and pushed.

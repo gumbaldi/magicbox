@@ -38,9 +38,9 @@ context is the largest cost: read what you need to judge, and no more.
    - the commands and scenarios that prove it, and how to start what they need
    - the line `Language`, and the `search` model for its own broad searches
 
-   Say what must be true, not every edit. Do it yourself when briefing would cost more than the change,
-   such as a few lines you have already read, and edit `CLAUDE.md` or `AGENTS.md` yourself: workers may
-   refuse those.
+   Say what must be true, not every edit. Do a package yourself only when all of this holds: at most about
+   30 changed lines, in files you have already read, no new tests, nothing to try out. Knowing the
+   solution is no reason to write it. Edit `CLAUDE.md` or `AGENTS.md` yourself: workers may refuse those.
 3. **Check.** Stage exactly what belongs to the package, new files included, then:
    ```bash
    cfq2 check <plan> <NN> --run "<command>" [--run …] [--red "<test command>" --tests <test files>]
