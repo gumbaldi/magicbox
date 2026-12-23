@@ -845,7 +845,7 @@ class TextTest(unittest.TestCase):
         for path in ROOT.glob("skills/*/SKILL.md"):
             rules = re.search(r"^allowed-tools: (.+)$", path.read_text(encoding="utf-8"), re.M).group(1).split(", ")
             for rule in rules:
-                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|settings|set profile|park|start|stop|mark|audited|ack):\*\)$")
+                self.assertRegex(rule, r"^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}/bin/cfq2 (status|settings|set profile|set contextLimit|park|start|stop|mark|audited|ack):\*\)$")
 
     def test_both_manifests_agree(self):
         claude, codex = (json.loads((ROOT / d / "plugin.json").read_text()) for d in (".claude-plugin", ".codex-plugin"))
