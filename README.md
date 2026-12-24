@@ -15,6 +15,7 @@ Then install individual plugins from the table below.
 | Plugin | Directory | Purpose |
 |---|---|---|
 | `cfq` | [`claude/plugins/cfq/`](claude/plugins/cfq/README.md) | Plan expensive, implement cheap — phased plans in a repo-local queue |
+| `cfq2` | [`claude/plugins/cfq2/`](claude/plugins/cfq2/README.md) | Plan with goals, park the plan, let an orchestrator hand the packages to cheaper workers — one queue for Claude Code and Codex |
 
 ## Structure
 

@@ -20,9 +20,10 @@ only runs when that plugin's own files change.
 Claude Code plugins live at `claude/plugins/<name>/`, one directory per plugin, each fully
 self-contained with its own `.claude-plugin/plugin.json`, its own `README.md`, and its own
 `CLAUDE.md`. The root `marketplace.json` lists each of them with
-`"source": "./claude/plugins/<name>"`. Adding a new plugin: create the directory, add the
-marketplace entry — nothing else changes at the root. Loose skills for other providers would live at
-`<provider>/skills/`.
+`"source": "./claude/plugins/<name>"`. A plugin that also runs in Codex adds a
+`.codex-plugin/plugin.json` and an entry in the root `.agents/plugins/marketplace.json`. Adding a new
+plugin: create the directory, add the marketplace entry — nothing else changes at the root. Loose
+skills for other providers would live at `<provider>/skills/`.
 
 Plugin-specific conventions, commands, and architecture notes live in `claude/plugins/<name>/CLAUDE.md`,
 not here.
