@@ -10,7 +10,7 @@
     {
       "name": "cfq",
       "description": "Plan work with goals and acceptance criteria, then delegate packages to workers. Claude Code and Codex share one queue.",
-      "source": "./claude/plugins/cfq",
+      "source": "./plugins/cfq",
       "category": "productivity"
     }
   ]
