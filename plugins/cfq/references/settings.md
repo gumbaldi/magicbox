@@ -5,7 +5,7 @@ about another workflow's settings or mode entirely to that workflow.
 
 Three levels, the later one wins: the default, the user's own setting for all repositories (global), and
 the one for this repository. `cfq settings` shows for each setting the value in force, the level it comes
-from, and what each level holds. The table under Settings in `<root>/README.md` says what each one means.
+from, and what each level holds. The table in `<root>/docs/settings.md` says what each one means.
 
 ## Run settings
 
@@ -40,13 +40,13 @@ Show the settings in four groups, with value and level, in words the reader of `
 only an explicit request for CFQ, IFQ or PFQ calls for action. A generic request to continue
 work belongs to the existing workflow. Explicit runs keep their normal checks and cost limits.
 
-`mode` controls execution independently of the model `profile`. Recommend `budget` for one worker
-and a default context stop at 140000 tokens. For long autonomous queue runs use `performance`,
-default context stop off. Recommend `parallelScope` = `packages` within one plan, `plans` across
+`profile` says which models work, `mode` how far a run goes. They are independent. Recommend `session`
+for one worker and a default context stop at 140000 tokens. For long autonomous queue runs use
+`continuous`, default context stop off. The former names `budget` and `performance` still work. Recommend `parallelScope` = `packages` within one plan, `plans` across
 plans (one package each), or `both`. Use a shared `maxParallelWorkers` of 1 for serial operation.
-Budget always forces `planLeads` off. On switching to budget retire leads and take over their
-work directly. Preserve the saved preference for performance mode.
-In performance mode `planLeads` = `auto` suggests dedicated leads for two or more concurrent
+Session mode always forces `planLeads` off. On switching to it retire leads and take over their
+work directly. Preserve the saved preference for continuous mode.
+In continuous mode `planLeads` = `auto` suggests dedicated leads for two or more concurrent
 plans with multiple open packages each. Active leads share the worker cap. Choose `off` to
 keep coordination in the main session.
 The first allowed orchestrator is preferred. For an agreed project model put it first in

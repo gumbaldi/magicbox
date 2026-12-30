@@ -1,7 +1,7 @@
 # Concurrent plan leads
 
-Before launching or reusing a lead, verify performance mode and `planLeads auto` with
-`cfq settings --run`. On switching to budget retire all leads immediately. The main session
+Before launching or reusing a lead, verify continuous mode and `planLeads auto` with
+`cfq settings --run`. On switching to session mode retire all leads immediately. The main session
 takes over outstanding briefs and reviews. Never reuse an earlier round's lead assignments.
 
 Use the leads suggested by `next` only when at least two of those plans can actually run together.
