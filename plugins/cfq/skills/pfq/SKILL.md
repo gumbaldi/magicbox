@@ -13,7 +13,7 @@ approved plan mode says. Its only result is a parked plan.
 `<root>` is this plugin's folder, two levels above this file (in Claude Code:
 `${CLAUDE_PLUGIN_ROOT}`). `cfq` stands for `<root>/bin/cfq`.
 
-1. Run `cfq status`. If passive without an explicit CFQ request, leave the current workflow alone.
+1. Run `cfq status`. Begin what you show the user with the profile and mode, which it prints first. If passive without an explicit CFQ request, leave the current workflow alone.
    Without a wish from the user: if it says `Audit: DUE`, read
    `<root>/references/audit.md` and follow it, then offer the inbox entries.
 2. Read `<root>/references/plan.md` and follow it.

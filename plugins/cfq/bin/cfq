@@ -43,14 +43,15 @@ PROFILES = {
 # What the leading session weighs when it picks model and effort for a package.
 PRIORITY = {"budget": "best value for the money", "quality": "best result, cost comes second"}
 WORK = ("routine", "integration", "complex")
-MODES = ("budget", "performance")
+MODES = ("session", "continuous")  # until the context of this session is full, or on past it and through the queue
+FORMER_MODES = {"budget": "session", "performance": "continuous"}  # names before 1.1.0, still accepted
 ACTIVATIONS = ("standard", "passive")
 SCOPES = ("packages", "plans", "both")
 LEADS = ("auto", "off")
 DEFAULTS = {
     "activation": "standard",
     "profile": "",  # not chosen yet: works like budget, and status asks for the choice
-    "mode": "budget",
+    "mode": "session",
     "parallelScope": "packages",
     "planLeads": "auto",
     "maxParallelWorkers": 2,
@@ -227,6 +228,8 @@ def layered(folder=None):
     levels = {"default": flat(cfg)}
     for level, path in (("global", cfq_home() / "config.json"), ("repo", folder and folder / "config.json")):
         own = read_json(path, {}) if path else {}
+        if own.get("mode") in list(FORMER_MODES):
+            own["mode"] = FORMER_MODES[own["mode"]]
         for key, value in own.items():
             if wrong(key, value):
                 raise Fail(f"{wrong(key, value)}, in {path}")
@@ -240,12 +243,12 @@ def layered(folder=None):
             cfg.overrides.update((name, role) for role in models)
         cfg.update(own)
     # An explicit token limit (including zero) always wins over a mode's default.
-    if cfg["mode"] == "performance":
+    if cfg["mode"] == "continuous":
         levels["default"]["contextLimit"] = 0
         if not any("contextLimit" in levels[k] for k in ("global", "repo")):
             cfg["contextLimit"] = 0
     else:
-        # Keep the saved performance preference in levels, never activate it in budget.
+        # Keep the saved preference in levels, only continuous mode uses it.
         cfg["planLeads"] = "off"
     return cfg, levels
 
@@ -432,6 +435,12 @@ def reading():
     return model, used, claude_limits()
 
 
+def way(cfg):
+    """Which models work and how far a run goes. Every command prints it first, so that the user always sees it."""
+    scope = f" ({cfg['parallelScope']})" if cfg["mode"] == "continuous" else ""
+    return f"Profile: {cfg['profile'] or 'budget'} · Mode: {cfg['mode']}{scope}"
+
+
 def capacity(cfg):
     model, used, limits = reading()
     stops = {"5h": cfg["stopAt5hPct"], "7d": cfg["stopAt7dPct"]}
@@ -441,22 +450,21 @@ def capacity(cfg):
     shown = [f"{name} limit {limits[k][0]:.0f}% used, stop at {stops[k]}%"
              + (time.strftime(", reset %Y-%m-%d %H:%M", time.localtime(limits[k][1])) if limits[k][1] else "")
              for k, name in (("5h", "5-hour"), ("7d", "7-day")) if k in limits]
-    slots = cfg["maxParallelWorkers"] if parallel and cfg["mode"] == "performance" else 1
+    slots = cfg["maxParallelWorkers"] if parallel and cfg["mode"] == "continuous" else 1
     if full or spent:
         slots = 0
     reason = ""
     if slots and slots < cfg["maxParallelWorkers"]:
-        reason = "serial mode" if cfg["mode"] == "budget" else "usage reserve" if limits else "usage unknown"
+        reason = "session mode" if cfg["mode"] == "session" else "usage reserve" if limits else "usage unknown"
     return slots, " · ".join([
+        way(cfg),
         "Budget: " + ("STOP" if full or spent else "OK"),
         "context " + ("limit off" if cfg["contextLimit"] == 0 else
                       f"{used // 1000}k of {cfg['contextLimit'] // 1000}k" if used is not None else "unknown"),
         *(shown or ["usage limits unknown"]),
         f"workers at once: {slots}",
-        "mode: " + cfg["mode"] + (f" ({cfg['parallelScope']})" if cfg["mode"] == "performance" else ""),
         f"plan leads: {cfg['planLeads']}",
         f"configured max: {cfg['maxParallelWorkers']}" + (f" ({reason})" if reason else ""),
-        "profile: " + (cfg["profile"] or "budget"),
         "orchestrator: " + (model or "unknown"),
     ])
 
@@ -824,6 +832,7 @@ def cmd_status(args):
             lines += [f"Found in the diff of {p['id']}: {t}" for p in plan.all() for t in p.get("found", [])]
             lines.append(f"Plan file: {plan.path / 'plan.md'}")
     lines = lines or [f"No open plans for {repo.path.name}"]
+    lines.insert(0, budget(cfg))
     if cfg["activation"] == "passive":
         lines.insert(0, "Activation: passive. Only act on an explicit CFQ request. Otherwise leave the current workflow alone.")
     lines += [f"UNREADABLE {b}" for b in repo.broken]
@@ -851,7 +860,7 @@ def cmd_status(args):
         lines += [language_line(cfg), level_line(cfg)]
         lines.append(f"Settings: {json.dumps(cfg)}")
         lines.append("  where each value comes from: cfq settings; changed with: cfq set <key> <value> [--repo]")
-    print("\n".join(lines + [audit_line(repo, cfg), budget(cfg)]))
+    print("\n".join(lines + [audit_line(repo, cfg)]))
 
 
 def cmd_park(args):
@@ -877,7 +886,7 @@ def cmd_park(args):
     plan.state.update(plannedAt=git("rev-parse", "HEAD"), high=args.high)
     plan.session("plan")
     cfg = repo.config()
-    print("\n".join(["Parked"] + show(plan, cfg) + [f"Plan file: {path / 'plan.md'}", budget(cfg)]))
+    print("\n".join([budget(cfg), "Parked"] + show(plan, cfg) + [f"Plan file: {path / 'plan.md'}"]))
     update_report(plan.path)
 
 
@@ -920,7 +929,7 @@ def cmd_next(args):
     wave = [(plan, ready[i]) for i in range(depth) for plan, ready in groups if i < len(ready)][:slots]
     for plan, p in wave:
         print(f"Candidate: {plan.id}/{p['id']} · {p['title']} · {worker_label(p, cfg)}")
-    if cfg["mode"] == "performance" and cfg["planLeads"] == "auto" and len(groups) > 1:
+    if cfg["mode"] == "continuous" and cfg["planLeads"] == "auto" and len(groups) > 1:
         # A lead can retain context across packages. Single remaining jobs go straight to workers.
         longer = [plan for plan, _ in groups if sum(p["status"] == "open" for p in plan.all()) > 1]
         if len(longer) > 1:
@@ -984,7 +993,7 @@ def take_plan(repo, args):
     if args.expensive:
         cost_consent(repo, cfg, model, remember=True)
     workers = ", ".join(f"{k} = {v}" for k, v in models.items() if k != "orchestrator")
-    print("\n".join(show(plan, cfg) + [
+    print("\n".join([line] + show(plan, cfg) + [
         f"Branch: {plan.state.get('branch') or 'none yet'}",
         *(f"Builds on: {p.id}, finished on branch {p.state.get('branch')}" for p in before),
         f"Planned at commit: {plan.state['plannedAt']}",
@@ -995,7 +1004,6 @@ def take_plan(repo, args):
         f"Plan file: {plan.path / 'plan.md'}",
         f"Inbox: {repo.inbox}, one line each: {NOTE.format(plan.id)}",
         audit_line(repo, cfg),
-        line,
     ]))
     return plan
 
@@ -1112,7 +1120,7 @@ def cmd_commit(args):
     plan.update(p["id"], status="done", commit=commit, found=args.found or [],
                 note=f"unchecked: {args.unchecked}" if args.unchecked else "")
     cfg = repo.config()
-    print("\n".join(show(plan, cfg) + [budget(cfg)]))
+    print("\n".join([budget(cfg)] + show(plan, cfg)))
 
 
 def cmd_mark(args):
@@ -1124,7 +1132,8 @@ def cmd_mark(args):
     number = plan.package(args.package)["id"]
     plan.event(number, args.status, note=args.note)
     plan.update(number, status=args.status, note=args.note)
-    print("\n".join(show(plan, repo.config())))
+    cfg = repo.config()
+    print("\n".join([way(cfg)] + show(plan, cfg)))
 
 
 def cmd_finish(args):
@@ -1133,6 +1142,7 @@ def cmd_finish(args):
     if left:
         raise Fail(f"packages not done: {', '.join(left)}")
     cfg = repo.config()
+    print(way(cfg))
     log = changelog_path(repo.root, cfg)
     changed = git("-c", "core.quotepath=off", "diff", "--name-only", "HEAD", cwd=repo.root).splitlines()
     if [f for f in changed if repo.root / f != log]:
@@ -1190,7 +1200,8 @@ def cmd_stop(args):
             plan.save()
             (plan.path / "lock.json").unlink()
             plan.lock = {}
-            print("\n".join(show(plan, repo.config())))
+            cfg = repo.config()
+            print("\n".join([way(cfg)] + show(plan, cfg)))
             update_report(plan.path)
 
 
@@ -1225,7 +1236,8 @@ def target_repos(cwd, files):
 
 
 def cmd_guard(args):
-    """Hook of both tools: an expensive model asks before it changes code without a plan.
+    """Hook of both tools: an expensive model asks before it changes code without a plan, and the user sees
+    profile and mode with every message that is about cfq.
 
     Only Edit and Write can be stopped reliably, so the session also starts with the rule itself.
     Any problem in here lets the call through; a broken guard must not stop all work.
@@ -1239,6 +1251,12 @@ def cmd_guard(args):
         ask = (f"Ask the user whether to plan this with the skill cfq:cfq (recommended: cheaper models implement it, with "
                f"checks and a review) or to change it directly. If they want it direct, or have already said so, run: "
                f"{pathlib.Path(__file__).resolve()} direct {sid}")
+        if call.get("hook_event_name") == "UserPromptSubmit":  # systemMessage goes to the user, not to the model
+            repo = next(target_repos(cwd, []), None)
+            held = [read_json(f, {}).get("session") for f in repo.dir.glob("plans/*/lock.json")] if repo else []
+            if re.match(r"\s*[/$](cfq:)?[cip]fq\b", call.get("prompt") or "") or sid in held:
+                print(json.dumps({"systemMessage": "cfq · " + way(repo.config() if repo else layered()[0])}, ensure_ascii=False))
+            return
         if call.get("hook_event_name") == "SessionStart":
             repo = next(target_repos(cwd, []), None)
             cfg = repo.config() if repo else layered()[0]
@@ -1278,9 +1296,9 @@ def cmd_settings(args):
         options = {
             "activation": " | ".join(ACTIVATIONS) + " (passive = explicit CFQ requests only)",
             "mode": " | ".join(MODES),
-            "parallelScope": " | ".join(SCOPES) + " (performance only)",
-            "planLeads": " | ".join(LEADS) + " (performance only, always off in budget)",
-            "maxParallelWorkers": "1 = serial, 2 or more = upper bound in performance",
+            "parallelScope": " | ".join(SCOPES) + " (continuous only)",
+            "planLeads": " | ".join(LEADS) + " (continuous only, always off in session)",
+            "maxParallelWorkers": "1 = one at a time, 2 or more = upper bound in continuous",
             "contextLimit": "0 = off, positive = stop at this many tokens",
             "profile": " | ".join(PROFILES),
             f"models.{tool}.orchestrator": "allowed models, preferred first",
@@ -1294,7 +1312,7 @@ def cmd_settings(args):
     for key in options or values:
         if key in DEFAULTS or key in levels["default"]:
             source = next(n for n in reversed(names) if key in levels[n])
-            if key == "planLeads" and cfg["mode"] == "budget":
+            if key == "planLeads" and cfg["mode"] == "session":
                 source = "mode"
             columns = [options[key]] if options else [
                 json.dumps(levels[n][key], ensure_ascii=False) if key in levels[n] else "-" for n in names]
@@ -1326,6 +1344,8 @@ def cmd_set(args):
         value = args.value
     if type(DEFAULTS.get(key)) is str and not isinstance(value, str):
         value = args.value
+    if key == "mode":
+        value = args.value = FORMER_MODES.get(value, value)
     place = config
     for name in [key, *inner][:-1]:
         place = place.setdefault(name, {})

@@ -1,6 +1,6 @@
 {
   "name": "cfq",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Plan with goals and acceptance criteria, park the plan, and let an orchestrator hand the packages to cheaper workers: /pfq plans, /ifq implements, /cfq does both.",
   "author": {
     "name": "gumbaldi",
@@ -8,6 +8,19 @@
   },
   "hooks": {
     "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/cfq",
+            "args": [
+              "guard"
+            ]
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
       {
         "hooks": [
           {

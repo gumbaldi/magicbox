@@ -16,7 +16,7 @@ For settings or `mode` use `<root>/references/settings.md` only.
 
 1. Run `cfq status`. If passive without an explicit CFQ request, leave the current workflow alone.
    A number names a plan and limits work to it. A second
-   number or "two packages" limits the total packages. In performance mode, `resume` or an explicit
+   number or "two packages" limits the total packages. In continuous mode, `resume` or an explicit
    queue request takes ready plans in order. Otherwise take the started plan free here, or the only
    plan. If ambiguous, ask and recommend one. No plans: say so and end.
 2. Follow `<root>/references/run.md`. This is the go. Ask about cost only if `start` needs

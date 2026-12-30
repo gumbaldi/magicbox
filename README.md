@@ -1,20 +1,31 @@
 # magicbox
 
-gumbaldi's plugins for Claude Code and Codex.
-
-## Installation
-
-```
-/plugin marketplace add gumbaldi/magicbox
-```
-
-For Claude Code, install `cfq@magicbox` from the marketplace. For Codex, follow the [installation and upgrade instructions](plugins/cfq/README.md#install).
+Plugins for the AI coding tools Claude Code and Codex, by gumbaldi.
 
 ## Plugins
 
-| Plugin | Directory | Purpose |
-|---|---|---|
-| `cfq` | [`plugins/cfq/`](plugins/cfq/README.md) | Plan with goals, park the plan, let an orchestrator hand the packages to cheaper workers — one queue for Claude Code and Codex |
+| Plugin | What it does |
+|---|---|
+| [`cfq`](plugins/cfq/README.md) | Plans a change together with you, saves the plan, and lets cheaper AI models implement it step by step, with tests and reviews. Claude Code and Codex share the plans. |
+
+## Installation
+
+Claude Code, in a terminal:
+
+```bash
+claude plugin marketplace add gumbaldi/magicbox
+claude plugin install cfq@magicbox
+```
+
+Codex, in a terminal:
+
+```bash
+codex plugin marketplace add gumbaldi/magicbox
+codex plugin add cfq@magicbox
+```
+
+Then start a new session and follow [your first plan](plugins/cfq/README.md#your-first-plan). What you need
+beforehand is listed under [Install](plugins/cfq/README.md#install).
 
 ## Structure
 

@@ -1,6 +1,6 @@
 {
   "name": "cfq",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Plan with goals and acceptance criteria, park the plan, and let an orchestrator hand the packages to cheaper workers. Shares its queue with Claude Code.",
   "author": {
     "name": "gumbaldi",
@@ -9,6 +9,16 @@
   "skills": "./skills/",
   "hooks": {
     "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}/bin/cfq\" guard"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
       {
         "hooks": [
           {

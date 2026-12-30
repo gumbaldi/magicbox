@@ -534,14 +534,14 @@ class HostTest(Base):
         self.assertIn('["sol", "astra"]', out)
         self.assertNotIn("models.claude", out)
         self.assertIn("budget (unset)", out)
-        self.assertIn("budget | performance", out)
+        self.assertIn("session | continuous", out)
         self.assertIn("packages | plans | both", out)
         self.assertIn("0 = off", out)
         self.assertIn("budget | quality", out)
-        self.assertIn("configured max: 2 (serial mode)", out)
+        self.assertIn("configured max: 2 (session mode)", out)
         self.assertNotIn("Expensive:", out)
         self.assertFalse((self.home / ".cfq").exists())
-        self.cli("set", "mode", "performance")
+        self.cli("set", "mode", "continuous")
         self.assertIn("configured max: 2 (usage unknown)", self.cli("settings", "--run"))
         self.claude(50000, limit=70)
         out = self.cli("settings", "--run")
@@ -553,29 +553,54 @@ class HostTest(Base):
     def test_mode_switch_affects_next_round_without_restarting(self):
         self.claude(50000, model="claude-sonnet-5-6", limit=1)
         self.park(PLAN.replace("Needs: 01", ""))
-        self.assertIn("mode: budget", self.cli("start", "1"))
+        self.assertIn("Profile: budget · Mode: session · Budget: OK", self.cli("start", "1"))
         lock = self.plan_dir() / "lock.json"
         before = lock.read_bytes(), self.state()
         self.assertEqual(self.cli("next", "1").count("Candidate:"), 1)
         self.cli("set", "contextLimit", "0")
-        self.cli("set", "mode", "performance", "--repo")
+        self.cli("set", "mode", "continuous", "--repo")
         self.cli("set", "parallelScope", "both", "--repo")
         options = self.cli("settings", "--run")
-        self.assertRegex(options, r'mode\s+"performance"\s+repo\s+budget')
+        self.assertRegex(options, r'mode\s+"continuous"\s+repo\s+session')
         self.assertRegex(options, r'contextLimit\s+0\s+global\s+0 = off')
-        self.assertIn("workers at once: 2 · mode: performance (both)", options)
+        self.assertIn("Profile: budget · Mode: continuous (both) · Budget: OK", options)
         self.assertEqual(self.cli("next", "1").count("Candidate:"), 2)
         self.cli("set", "mode", "default", "--repo")
         self.assertEqual(self.cli("next", "1").count("Candidate:"), 1)
         self.assertEqual((lock.read_bytes(), self.state()), before)
         self.stage()
         self.check("--run", "true")
-        self.assertIn("workers at once: 1 · mode: budget", self.commit())
+        self.assertIn("Mode: session · Budget: OK", self.commit())
+
+    def test_former_mode_names_keep_working(self):
+        (self.home / ".cfq").mkdir()
+        for former, name in (("budget", "session"), ("performance", "continuous")):
+            (self.home / ".cfq/config.json").write_text(json.dumps({"mode": former}))
+            self.assertEqual(self.settings()["mode"], name)
+            self.assertIn(f"mode = {name}", self.cli("set", "mode", former, "--repo"))
+            self.assertRegex(self.cli("settings"), rf'mode\s+"{name}"\s+repo\s+"session"\s+"{name}"\s+"{name}"')
+            self.cli("set", "mode", "default", "--repo")
+        (self.home / ".cfq/config.json").write_text('{"mode": ["budget"]}')
+        self.assertIn("mode has to be a str", self.cli("status", code=2))
+
+    def test_every_step_shows_profile_and_mode_first(self):
+        self.cli("set", "profile", "quality")
+        first = lambda out: self.assertTrue(out.startswith("Profile: quality · Mode: session"), out)
+        first(self.park())
+        self.git("switch", "-q", "-c", "cfq/greet")
+        for command in (("status",), ("next",), ("start", "1"), ("mark", "1", "02", "skipped", "--note", "x")):
+            first(self.cli(*command))
+        self.stage()
+        self.check("--run", "true")
+        first(self.commit())
+        first(self.cli("stop"))
+        self.cli("start", "1")
+        first(self.cli("finish", "1", "--run", "true", "--review", "no defects"))
 
     def test_claude_budget(self):
         self.claude(20000, limit=20)
-        self.assertIn("workers at once: 1 · mode: budget", self.cli("status"))
-        self.cli("set", "mode", "performance")
+        self.assertIn("workers at once: 1", self.cli("status"))
+        self.cli("set", "mode", "continuous")
         self.cli("set", "contextLimit", "140000")
         self.assertRegex(self.cli("status"), r"Budget: OK · context 20k of 140k · 5-hour limit 20% used, stop at 85%, reset [\d: -]+ · "
                                              r"7-day limit 5% used, stop at 95%, reset [\d: -]+ · workers at once: 2")
@@ -603,7 +628,7 @@ class HostTest(Base):
 
     def test_codex_budget(self):
         self.codex(30000, 40)
-        self.cli("set", "mode", "performance")
+        self.cli("set", "mode", "continuous")
         self.cli("set", "contextLimit", "140000")
         self.assertRegex(self.cli("status", CODEX_THREAD_ID="c1"),
                          r"Budget: OK · context 30k of 140k · 7-day limit 40% used, stop at 95%, reset [\d: -]+ · workers at once: 2")
@@ -613,7 +638,7 @@ class HostTest(Base):
     def test_parallel_workers_can_be_switched_off(self):
         self.claude(20000, limit=20)
         (self.home / ".cfq").mkdir()
-        (self.home / ".cfq/config.json").write_text('{"mode":"performance","maxParallelWorkers": 1}')
+        (self.home / ".cfq/config.json").write_text('{"mode":"continuous","maxParallelWorkers": 1}')
         self.assertIn("workers at once: 1", self.cli("status"))
 
     def test_context_switch_and_mode_defaults_leave_usage_stops_intact(self):
@@ -621,12 +646,12 @@ class HostTest(Base):
         self.claude(240000, limit=5)
         self.assertIn("Budget: STOP", self.cli("start", "1", "--expensive", code=2))
         self.assertNotIn("Candidate:", self.cli("next"))
-        self.cli("set", "mode", "performance", "--repo")
+        self.cli("set", "mode", "continuous", "--repo")
         self.assertIn("Budget: OK · context limit off", self.cli("next"))
         self.cli("set", "contextLimit", "180000")
         self.assertIn("Budget: STOP", self.cli("next"))
         self.cli("set", "contextLimit", "0", "--repo")
-        self.cli("set", "mode", "budget", "--repo")
+        self.cli("set", "mode", "session", "--repo")
         self.assertIn("Candidate:", self.cli("next"))
         self.claude(240000, limit=85)
         self.assertIn("Budget: STOP · context limit off", self.cli("next"))
@@ -643,7 +668,7 @@ class HostTest(Base):
         def candidates(*args):
             return re.findall(r"Candidate: (\d+)-[^/]+/(\d+)", self.cli("next", *args))
         self.assertEqual(candidates(), [("001", "01")])
-        self.cli("set", "mode", "performance")
+        self.cli("set", "mode", "continuous")
         self.assertEqual(candidates(), [("001", "01"), ("001", "03")])
         self.cli("set", "parallelScope", "plans")
         self.assertEqual(candidates(), [("001", "01"), ("003", "01")])
@@ -660,15 +685,15 @@ class HostTest(Base):
         self.claude(12000, limit=65)
         self.assertEqual(candidates(), [("001", "01")])
 
-    def test_budget_disables_even_explicit_plan_leads_across_mode_switches(self):
+    def test_session_mode_disables_even_explicit_plan_leads_across_mode_switches(self):
         self.claude(1000, limit=1)
         self.park()
         self.park(PLAN.replace("Greet people", "Other"))
-        self.cli("set", "mode", "performance")
+        self.cli("set", "mode", "continuous")
         self.cli("set", "parallelScope", "both")
         self.cli("set", "planLeads", "auto", "--repo")
         self.assertEqual(self.cli("next").count("Plan lead:"), 2)
-        self.cli("set", "mode", "budget", "--repo")
+        self.cli("set", "mode", "session", "--repo")
         self.assertEqual(self.settings()["planLeads"], "off")
         self.assertRegex(self.cli("settings", "--run"), r'planLeads\s+"off"\s+mode\s+')
         self.assertRegex(self.cli("settings"), r'planLeads\s+"off"\s+mode\s+"auto"\s+-\s+"auto"')
@@ -684,7 +709,7 @@ class HostTest(Base):
         self.cli("set", "parallelScope", "both")
         self.cli("set", "maxParallelWorkers", "3")
         self.assertNotIn("Plan lead:", self.cli("next"))
-        self.cli("set", "mode", "performance")
+        self.cli("set", "mode", "continuous")
         out = self.cli("next")
         self.assertEqual(out.count("Candidate:"), 3)
         self.assertRegex(out, r"lead_plan_001 .* packages 01, 03")
@@ -708,7 +733,7 @@ class HostTest(Base):
         self.claude(10000, model="claude-sonnet-5-6", limit=1)
         self.started()
         self.park(PLAN.replace("Greet people", "Other"))
-        self.cli("set", "mode", "performance")
+        self.cli("set", "mode", "continuous")
         self.assertIn("still active here", self.cli("start", "other", code=2))
         self.git("worktree", "add", "-q", str(self.tmp / "second"))
         self.cwd = self.tmp / "second"
@@ -861,7 +886,7 @@ class HostTest(Base):
         self.assertEqual(row("auditEvery"), ["30", "global", "50", "30"])
 
     def test_every_setting_is_explained(self):
-        guide, readme = ((ROOT / f).read_text(encoding="utf-8") for f in ("references/settings.md", "README.md"))
+        guide, readme = ((ROOT / f).read_text(encoding="utf-8") for f in ("references/settings.md", "docs/settings.md"))
         for line in self.cli("settings").splitlines()[1:]:
             key = line.split()[0].split(".")[0]
             if not key.endswith(":"):
@@ -1133,6 +1158,19 @@ class GuardTest(Base):
         (self.home / ".cfq/config.json").write_text('{"expensive": []}')
         self.assertEqual(self.guard() + self.guard(event="SessionStart"), "")
 
+    def test_the_user_sees_profile_and_mode_with_every_cfq_message(self):
+        def prompt(text, **more):
+            return self.guard(event="UserPromptSubmit", prompt=text, **more)
+        self.cli("set", "profile", "quality", "--repo")
+        line = {"systemMessage": "cfq · Profile: quality · Mode: session"}
+        for text in ("/ifq 1", "/cfq:pfq a wish", "$cfq:cfq", " /cfq"):
+            self.assertEqual(json.loads(prompt(text, model="claude-sonnet-5-6")), line)
+        self.assertEqual(prompt("go on") + prompt("/cfqx") + prompt("explain cfq"), "")
+        self.started()
+        self.assertEqual(json.loads(prompt("go on")), line)
+        self.assertEqual(prompt("go on", session_id="s2"), "")
+        self.assertIn("Profile: budget · Mode: session", prompt("/cfq", cwd=str(self.tmp)))
+
     def test_broken_input_lets_the_call_through(self):
         p = subprocess.run([sys.executable, str(CLI), "guard"], input="no json", env=self.env,
                            capture_output=True, text=True)
@@ -1148,7 +1186,7 @@ class TextTest(unittest.TestCase):
 
     def test_verbs_and_files_named_in_the_texts_exist(self):
         verbs = set(re.findall(r'verb\("(\w+)"', CLI.read_text(encoding="utf-8")))
-        for path in [*ROOT.glob("skills/*/SKILL.md"), *ROOT.glob("references/*.md"), ROOT / "README.md"]:
+        for path in [*ROOT.glob("skills/*/SKILL.md"), *ROOT.glob("references/*.md"), *ROOT.glob("docs/*.md"), ROOT / "README.md"]:
             text = path.read_text(encoding="utf-8")
             self.assertLessEqual(set(re.findall(r"(?:`|^\s*)cfq (\w+)", text, re.M)), verbs, path)
             for name in re.findall(r"<root>/([\w./-]+\w)", text):
@@ -1166,7 +1204,7 @@ class TextTest(unittest.TestCase):
         self.assertEqual(claude["name"], "cfq")
         self.assertTrue(os.access(CLI, os.X_OK))
         for manifest in (claude, codex):
-            for event in ("SessionStart", "PreToolUse"):
+            for event in ("SessionStart", "UserPromptSubmit", "PreToolUse"):
                 hook = manifest["hooks"][event][0]["hooks"][0]
                 command = hook["command"].replace('"', "").split() + hook.get("args", [])
                 self.assertTrue(command[0].endswith("/bin/cfq"))

@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 A plugin for Claude Code and Codex: three thin skills (`skills/`), the guides they load
-(`references/`: plan, grilling, run, audit), three agents, and two standard-library scripts: `bin/cfq` for the state
+(`references/`: plan, grilling, run, leads, settings, audit), three agents, and two standard-library scripts: `bin/cfq` for the state
 and `tools/report.py`, which turns that state into data for the pages in `portal/`.
 
 ```bash
@@ -38,6 +38,11 @@ python3 -m unittest discover -s plugins/cfq/tests
 - One unreadable plan must never block the others: `Repo.plans()` collects it in `broken`, and `repair` explains it.
   `repair` changes nothing without `--apply` and only names what a person has to decide. It relies on the trailer
   `Cfq-Package`, so a commit of a package never goes without it.
+- `README.md` is for someone who has never seen cfq: what it is, install, first plan, the few settings that matter.
+  Everything else belongs into `docs/`. The texts say where a `cfq` command runs, because a terminal does not know it.
+- `profile` says which models work, `mode` how far a run goes. The user always sees both: every command that reports
+  on a run prints `way()` first, and the hook on `UserPromptSubmit` shows it to the user directly. The guides alone were
+  not enough: in two real runs on Sonnet (2026-12-30) the session named both only in its last message. `FORMER_MODES` keeps settings from before 1.1.0 valid.
 - Preserve the changelog format and read and write it line by line so legacy entries remain valid.
 - `set` is approved in the skills only for `profile` and `contextLimit`; `0` explicitly switches off the context stop.
 - `next` selects one round from dependencies, session locks and live capacity. The orchestrator

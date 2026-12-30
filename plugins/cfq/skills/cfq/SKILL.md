@@ -17,7 +17,9 @@ Otherwise run `cfq status` (`--all` for every repository).
 If passive without an explicit CFQ request, leave the current workflow alone. Skip setup,
 planning, audit offers and reminders.
 
-**Without a wish:** show activation, mode, effective worker limit, context stop and model profile.
+**Always:** begin what you show the user with the profile and mode, which `cfq` prints first.
+
+**Without a wish:** add activation, effective worker limit and context stop.
 Mention `/cfq mode` or `$cfq:cfq mode` for options. Show plans (with planned model and effort), inbox and what `pfq`, `ifq` and `cfq` do in one line.
 If an audit is due, offer it. Then end.
 

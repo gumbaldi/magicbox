@@ -11,8 +11,8 @@
 
 1. Each round run `cfq next <plan> [--limit N]` with any remaining count. Omit the plan only
    for an authorized queue run. STOP means no new work. Context off allows compaction.
-   At start, resume and changes show mode, parallel scope, live worker cap vs maximum, context
-   stop, model profile and `ifq mode` for options. Handle switches via `<root>/references/settings.md`.
+   Begin every report to the user with the profile and mode each command prints first. At start,
+   resume and changes add scope, live worker cap vs maximum, context stop and `ifq mode`. Handle switches via `<root>/references/settings.md`.
    Run `cfq start <plan>` per new plan. Use `--expensive` for prior user or project approval.
    Only take over a lock with confirmation (`--takeover`).
 2. Fetch first. Use the plan branch or create `cfq/<plan>` per project rules, based on the remote
@@ -25,7 +25,7 @@
 
 ## Parallel work
 
-Budget always disables and retires plan leads. In performance follow `<root>/references/leads.md` if `next` lists leads.
+Session mode has no plan leads, retire them. In continuous mode follow `<root>/references/leads.md` if `next` lists leads.
 Launch independent candidates together within live worker and host limits including searches.
 Serialize on shared files, ports, data, generated output, dependency changes or doubt.
 Never bypass Needs or After. Split out independently testable work where useful.
@@ -84,7 +84,7 @@ Drain the round before selecting again. Release stalled plans with `cfq stop <pl
    command accepts only content that was checked; `--unchecked "<reason>"` is for changes no command
    can check. Never go around it with `git commit`, and never force-push. If the repository has CI,
    look at the result for this commit before you commit the next package; red CI comes first.
-7. **Adjust.** Report progress with mode and worker cap. Update remaining packages.
+7. **Adjust.** Report progress with the worker cap. Update remaining packages.
    Put all out-of-scope findings, including workers', in the inbox.
 
 Then go on without asking. When something blocks a package, `cfq mark` it and take one that does not
