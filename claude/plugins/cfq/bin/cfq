@@ -509,7 +509,7 @@ def audit_line(repo, cfg):
 
 
 def language_line(cfg):
-    more = [f"Language: {cfg['language']}"]
+    more = [f"Language: {cfg['language']}, for code, comments, documentation and commits"]
     more += [f"documentation also in {', '.join(cfg['docLanguages'])}, as docs/<language>/<same path>"] * bool(cfg["docLanguages"])
     more += [f"other languages on purpose in {' '.join(cfg['translationFiles'])}"] * bool(cfg["translationFiles"])
     return "; ".join(more)
