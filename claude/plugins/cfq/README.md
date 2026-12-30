@@ -1,303 +1,365 @@
-# code-for-queue (cfq)
+# cfq
 
-Plan with an expensive model, implement with a cheaper one. A planning session turns a feature, a
-series of bugs or a rework into numbered phase plans and parks them in a repo-local queue. An
-implementation session then works off one batch of that queue, phase by phase, committing every
-green phase. A report portal and a cross-repo dashboard show every queue at a glance.
+cfq ("code for queue") lets an AI coding tool plan a change with you first, and then implement it with models
+that are as cheap as possible. It is a plugin for Claude Code and for Codex. Both share one queue of plans:
+plan in one tool, implement in the other.
+
+## Why this exists
+
+Strong AI models are expensive, and a small monthly budget is used up quickly. Cheap models write good code when
+someone has decided beforehand what is to be built and how to tell that it is done. So cfq separates the two:
+
+- **Plan while you are there.** It asks you what the code cannot answer, and saves the result as a plan.
+- **Implement when there is budget.** Today, next week, or only the next step of the plan.
+- **Do not forget the rest.** Tests, security, documentation and needless complexity are checked every time.
+
+## Commands
+
+| Claude Code | Codex | What it does |
+|---|---|---|
+| `/pfq <wish>` | `$cfq:pfq <wish>` | Plans: interviews you, splits the wish into packages, has the plan checked, saves it. Never changes code. |
+| `/ifq [plan] [packages]` | `$cfq:ifq [plan] [packages]` | `/ifq 12 2` does two packages of plan 12. In performance mode `/ifq resume` continues through the ready queue. |
+| `/cfq <wish>` | `$cfq:cfq <wish>` | Does both: plans, asks for your go, implements. |
+| `/cfq` | `$cfq:cfq` | Shows the plans, the inbox (findings to look at later) and the settings. Also runs an audit, shows the report, changes a setting or repairs the queue. |
+
+Example: `/pfq Users should be able to delete their own notes`, and later `/ifq`.
+
+## How it works
 
 ```mermaid
 flowchart LR
-  A["/pfq — expensive model<br/>interview, phase plans"] --> B["/clear<br/>/model sonnet"]
-  B --> C["/ifq — cheaper model<br/>one batch, phase by phase"]
-  C -->|"context or rate-limit gate"| B
+    W[Your wish] --> I[Interview]
+    I --> P[Plan with packages]
+    P --> C[Check by a second agent]
+    C --> Q[(Queue in ~/.cfq)]
+    Q --> O[Orchestrator briefs a worker]
+    O --> T[Tests and reading the diff]
+    T -->|defects| O
+    T -->|good| G[Commit and push]
+    G -->|next package| O
+    G -->|all done| R[Final review]
 ```
 
-## The three commands
+1. **Interview.** cfq asks how deep it should go: a few questions, or a *grilling* that goes through every open
+   decision, round by round, with a recommendation for each. Before it writes the plan, it shows you every
+   decision it made on its own.
+2. **Plan.** It holds the goal, your decisions, the rules that apply, and *packages*: steps that can be tested
+   and committed on their own. It says what must be true at the end, not which lines to edit, so it does not
+   go stale. A second agent that does not know the conversation looks for gaps.
+3. **Implementation.** The *orchestrator* is the session you started. For each package it instructs a *worker*,
+   a second agent on the cheapest model that can do it. It has the tests run, reads the whole change and
+   commits. It makes only small changes itself: up to about 30
+   lines, in files it has already read, without new tests.
+4. **Final review.** An agent that knows nothing of the work looks at the complete result.
 
-| Command | Long form | Purpose |
+You can stop after every package, because each one is committed and pushed.
+
+Searches across many files go to *search agents* on the cheapest model, while planning and while implementing.
+Workers can delegate a search when the orchestrator reserves a slot and the tool supports it.
+
+A model can forget or misjudge things. These points are therefore guaranteed by a script:
+
+- Only content that passed its checks in exactly this form is committed.
+- One session at a time works on a plan or in a folder, across both tools.
+- A plan that builds on another one cannot be started before that one is finished.
+- The queue offers no new packages at a usage limit or an enabled context limit.
+- Audits are not forgotten, and the report shows what happened, not what a model remembers.
+
+## Budget or quality
+
+Small budgets are what cfq is made for. On first use it asks which profile you want:
+
+| | `budget` | `quality` |
 |---|---|---|
-| `/pfq` | `/plan-for-queue` | Interviews you, reads the code, resolves open questions and parks phase plans in `.claude/cfq/impl/`. It never edits code. |
-| `/ifq` | `/implement-for-queue` | Works off one batch of the current repo's queue, phase by phase, committing and pushing each green phase. |
-| `/cfq` | `/code-for-queue` | Cross-repo dashboard, first-time setup (`/cfq setup`), settings (`/cfq settings`) and the `todo/` sweep. |
+| Leads: plans, briefs, reads every diff | Sonnet / Sol | Opus / Astra |
+| Searches | Haiku / Luna | Haiku / Luna |
+| Routine packages | Haiku / Luna | Sonnet / Terra |
+| Several components | Sonnet / Terra | Sonnet / Sol |
+| Hard packages | Sonnet / Sol | Opus / Astra |
+| Review of the plan and of the result | Sonnet / Sol | Opus / Astra |
 
-A short command and its long form start the same skill.
+`cfq set profile quality` changes the model choices globally, `cfq set profile quality --repo` only in this repository. Or tell
+`cfq`. Single models can be changed on top, see Settings. The checks, the commits and the review are the
+same in both. The table is a starting point: the leading session picks model and effort (how long a model
+thinks) for each package by its difficulty, and the profile tells it what to weigh: the best
+value for the money, or the best result.
 
-## How a batch runs
+- The first entry in `models.<tool>.orchestrator` is the preferred model. An expensive alternative
+  requires approval at start. Explicit approval from the user or binding project instructions counts.
+  A successful `cfq start 12 --expensive` remembers it across plans and resumes in this repository
+  for the same tool, session, exact model, profile, allowed models and cost list. A failed start
+  grants nothing. Approval never expands the list of allowed models or the scope of work.
+- It also asks before it changes code without a plan: plan it with `cfq`, or really do it directly? Your
+  answer holds for the session. Sonnet, Sol and smaller models do not ask.
+- A worker that keeps failing first gets a better brief or a smaller package. Only if that is not the reason,
+  the next stronger model takes over without asking, if necessary up to Opus or Astra. This should be rare,
+  holds for that package only, and you are told. The report shows what each model cost.
+- Every package is committed on its own. Park plans, implement one or two packages when there is budget,
+  and go on in the other tool.
 
-1. `/pfq` interviews you (quick, thorough grilling, or grilling with docs), shows the finished plan
-   in detail and parks the batch only after your go-ahead. The plan files are plain Markdown and
-   may be edited by hand before implementation starts.
-2. Start a fresh session with `/clear` and switch to a cheaper model with `/model sonnet`.
-3. `/ifq` checks the model, shows the batch and asks for the start go-ahead. Then it takes the repo
-   lock, creates the batch branch `cfq/<batch>` (`branchPerBatch`, on by default) and works through
-   the phases.
-4. Every green phase is committed and pushed at once. A red phase stops the batch and leaves the
-   phase open.
-5. The session hands off when the capacity gate (`stopUsed`) or a rate-limit threshold fires. A
-   finished batch moves to `impl/done/`. Merging the branch is your own step.
+For a project with an agreed orchestrator, set the order once in that repository. For example,
+`cfq set models.codex.orchestrator '["astra","sol"]' --repo` prefers Astra and allows Sol,
+while keeping the current worker choices. Use model names without effort here. The host sets
+the session's reasoning effort. Follow any binding project requirements for it.
 
-One batch per session: different plans belong in separate context windows.
+### Worker choices in plans
 
-By default (`orchestratorMode`, on) each phase runs in its own worker sub-agent with a fresh context
-window, and a tester checks the staged result before every commit (`testerModel`, default `haiku`).
-The session itself only reads the worker reports, so no `/clear` is needed between phases. Phase
-workers run on `workerModels` (default `sonnet,haiku`); a phase's optional `## Model` section can
-name another entry, and a worker that finds its phase harder than planned escalates to the next
-stronger model. With `orchestratorMode` set to `false` the session implements every phase itself
-(classic mode), and `onePhasePerSession` (default `true`) then ends the session after one phase.
+The plan can move between Claude Code and Codex. Put a role and an optional reasoning effort
+(`low`, `medium` or `high`) under the package title. For example:
 
-## Installation
-
+```markdown
+### 03 Connect the storage adapter (M)
+Worker: integration medium
+Needs: 01, 02
 ```
-/plugin marketplace add gumbaldi/magicbox
-/plugin install cfq@magicbox
-```
 
-The first `/cfq` or `/pfq` walks the global setup wizard. In each repo a second, repo-scoped wizard
-runs once before the first planning interview. Run `/cfq setup` again at any time. Details are in
-[docs/setup.md](docs/setup.md).
+Choose `routine` for a known change with a direct test, `integration` for interfaces or state and
+`complex` for interacting constraints. The package list resolves the role using the current tool's
+settings. An explicit effort in a model override takes priority over the plan, then the plan over
+the profile. Effort applies where the tool supports it. Older packages show a common default if
+all roles agree, otherwise the choice stays open. The orchestrator can adjust the choice within
+project rules without asking. A planned model is an estimate, and the report records actual usage.
 
-**Requirements:** `bash`, `git` and Python 3.8 or newer (as `python3`, `python` or `py`). Installing
-the plugin does not install them. `bin/cfq doctor check` reports what is missing and how to install
-it. Optional: `gh`, `glab` or `tea` for the security check (whichever matches the repo's forge) and
-`npm` for `npm audit` on repos with a `package.json`.
+## Let another workflow lead
 
-**Upgrading:** the marketplace and plugin renames, and the upgrade from `code-for-queue` 0.1.x, are
-described in [docs/setup.md](docs/setup.md#upgrading). A batch without a `status.json` is not offered
-by `/ifq` until the one-time migration has run. Run it once in every repo with a queue, on every
-machine:
+Set `cfq set activation passive --repo` in a project that already has its own planning and
+review process. The session-start and edit hooks stay silent there, including in linked Git
+worktrees. Other repositories keep their own activation settings, even in a mixed patch.
+Ordinary requests such as “continue the plan” stay with the existing workflow.
+
+An explicit CFQ, PFQ or IFQ request still works with the usual model, quota, lock and commit
+checks. Passive activation leaves existing plans and the host's permissions alone.
+Use `cfq settings --run` to see the effective choice. To restore the inherited setting, run
+`cfq set activation default --repo`. Start a fresh session if the host still has an earlier
+session-start instruction in its context.
+
+## Running one or several workers
+
+Use `$cfq:ifq mode` in Codex or `/ifq mode` in Claude Code to see the current settings and
+available choices without starting a plan. The same view is available through `$cfq:cfq mode`
+or the terminal command `cfq settings --run`. It distinguishes the configured maximum from
+the current worker limit. The number of active workers can be lower if packages depend on
+each other, resources overlap or the host has fewer slots.
+
+At start, on resume and when settings change, the orchestrator shows the mode and worker limit
+alongside the plan. To change it during work, say “Use performance mode for this repository,
+with up to three workers across packages and plans.” Current workers finish. The next round
+uses the new settings within the authorized plans and package count. Repository settings
+persist until changed or reset. The host controls the session model and its reasoning effort.
+
+The execution `mode` works with either model profile. The default `budget` runs one worker at a time
+with a context stop at 140000 tokens. Use `performance` to continue across ready plans with
+`ifq resume`. A named plan always limits the run to that plan. Start with two workers in one plan.
+To allow three across independent plans as well, run these commands in the repository:
 
 ```bash
-python3 <plugin-root>/tools/once_migrate_status.py <repo-root>
+cfq set mode performance --repo
+cfq set maxParallelWorkers 3 --repo
+cfq set parallelScope both --repo
+cfq next
 ```
 
-## The queue
+`cfq next` previews one round without starting work. `cfq next 12 --limit 2` restricts it to plan 12
+and at most two packages. The orchestrator still checks for conflicts and available agent slots.
+Concurrent workers run in isolated working copies. Integration, checks and commits happen one at a time.
+The report uses plan tags on agents and charges shared orchestrator turns to the earliest active plan.
+Use `cfq stop 12` to release one plan or `cfq stop` for all plans held by the session.
 
-Everything lives under `<repo>/.claude/cfq/`:
+### Plan leads
 
-```
-<repo>/.claude/cfq/
-  settings.json          repo-scoped setting overrides (trackable)
-  impl/                  phase-plan batches: /pfq writes, /ifq reads
-    <NNN>-<YYYY-MM-DD>-<topic>/
-      01-first-phase.md  one file per phase
-      status.json        state of every phase: open, done, error or skipped
-      report.json        ledger: phase results, telemetry, notes
-      done/, skipped/    mirror of status.json
-    done/                finished batches
-  plan/                  planning-request inbox: /ifq writes, /pfq reads
-  todo/                  one-off follow-ups: /ifq writes, /cfq works them off
-  reports/               report portal (index.html and data/)
-  telemetry.jsonl        one record per planning session and per phase
-  .lock                  held by the running /ifq session
-```
+Budget mode always disables plan leads. When switching to budget, the main session takes over
+their work. The saved preference applies again when you return to performance mode.
 
-- `status.json` is the one authority for phase state. `done/` and `skipped/` only mirror it.
-- `gitStatePolicy` (default `local`) keeps all of this out of Git through the clone's
-  `.git/info/exclude`, except `settings.json`. `trackable` leaves it to your own `.gitignore`. cfq
-  never edits `.gitignore`.
-- `.dependsOn` (one batch directory name per line) blocks a batch until those batches are in
-  `impl/done/`. A name that matches nothing is flagged, never blocking. `.priority` containing `high`
-  flags a batch.
-- `plan/` collects work that `/ifq` found out of scope. `/pfq` offers these entries when it starts.
-- `todo/` collects leftovers that still need a manual look. An entry may carry a
-  `check: <shell-command>` line; exit code 0 means it is done. `/cfq` runs these checks in its sweep.
-- A finding about cfq itself goes to the global framework inbox (`note plan --framework`), and
-  `/pfq` imports it inside the repo named by `frameworkRepo`.
+In performance mode with `planLeads` set to `auto`, `cfq next` suggests a dedicated lead per longer plan when at
+least two concurrent plans each have two or more open packages. The main session can reuse
+these agents across rounds. Each prepares worker briefs, reviews staged changes, diagnoses
+defects and reports to the main orchestrator. Their usage counts as orchestration for their plan.
 
-## The skills
+Only the main session dispatches workers, owns locks, runs queue checks and commits. Active
+leads share the same concurrency limit as workers and searches. With two slots the leads can
+brief in parallel, then yield both slots to workers. The main session takes over if host limits,
+resource conflicts or missing follow-up support make leads impractical. To avoid the additional
+coordination cost while retaining parallel workers, use `cfq set planLeads off --repo`.
 
-### `/pfq` — planning
+Use `Needs` only for required results in the same plan. A skipped prerequisite still blocks its
+consumer. Revisit the dependency if the result already exists. Use `After` for a required earlier plan.
+Shared files, ports or databases can make serial execution safer even without a dependency.
 
-`/pfq` asks for the interview depth first (quick, thorough grilling, or grilling with docs). Grilling
-with docs also writes `CONTEXT.md` and `docs/adr/`. It then reads the code, clarifies open points,
-proposes a phase split and parks the numbered plan files under `impl/<batch>/`. Each batch context
-holds a Goal, a Background (what exists today and what prompted the batch) and an Approach (the chosen
-way, the rejected alternative and the phase roadmap). Each phase file follows
-[`references/phase-template.md`](references/phase-template.md). The post-write audit runs in the
-background, and while it runs `/ifq` does not offer the batch. `auditBarrier` (default on) switches
-that hold off when set to `false`.
+Performance mode leaves context management to the host by default. An explicit `contextLimit`
+applies in either mode. Use `cfq set contextLimit 0` to continue through automatic compaction,
+or `cfq set contextLimit default` to restore the inherited setting. Usage limits always apply.
 
-### `/ifq` — implementation
+## Install
 
-`/ifq` gates on the model, picks the next batch in order (or the one you name) and shows the batch
-overview. It asks before touching anything. Its subcommands:
+Install `cfq@magicbox` from a configured Magicbox marketplace. When upgrading from
+`cfq2@magicbox`, finish active sessions first and remove that plugin at each installed scope.
+Both versions use the same `~/.cfq` plans, history and settings. Avoid enabling both sets of hooks.
+For the older repository-local queue, finish open batches with the original version before upgrading.
+
+Claude Code:
 
 ```bash
-/ifq                      # choose a batch, then the start gate
-/ifq resume               # continue the batch in progress; skips the start gate
-/ifq start [<batch>]      # take the batch in progress or the next one; skips the start gate
-/ifq skip <NN> [reason]   # skip phase NN and carry on
-/ifq unskip <NN>          # bring a skipped phase back
+claude plugin install cfq@magicbox
 ```
 
-Only one `/ifq` session works a repo at a time. A second session aborts with the name of the holder,
-unless the holder has been silent for `sessionStaleSeconds` (default 1800), in which case it is taken
-over. Context and rate-limit gates are described in [docs/usage.md](docs/usage.md#implement-a-batch--ifq).
-Capacity (`stopUsed`) always stops the session. A rate-limit threshold only warns, and you decide
-whether to continue.
-
-Each session ends on a short banner that names the result and links the report, for example
-`✅ PHASE 08/11 DONE · 3 open`. `batchReview` (default `off`) can run `/code-review` over the batch
-once its last phase is green.
-
-### `/cfq` — dashboard and settings
-
-`/cfq` shows the cross-repo dashboard: every registered repo and every repo found under `scanRoots`,
-with its open and finished batches, the phase table of the repo you stand in, and the configuration
-block. It also runs the setup wizard (`/cfq setup`), the settings menu (`/cfq settings`) and the
-`todo/` sweep for the current repo.
-
-## Report portal
-
-`<repo>/.claude/cfq/reports/index.html` is the one place to inspect a repo's queue. It is a
-single-page viewer over plain data files that every mutating command keeps current. No page is
-rendered by a model, so it costs no model tokens.
-
-- **Overview:** **Now** (running batches and their current phase), **Needs attention** (warnings and
-  batches waiting on the audit), **Last 10 batches** and the tabs Batches, Trends, Todos, Plan inbox
-  and Archive.
-- **Batch page:** header with status, branch and merge state, then the tabs Overview, Phases, Cost,
-  Plan context, Notes and Closing.
-- **Entry page:** the full text of one `todo/` or `plan/` entry.
-- **Cross-repo index:** with `reportDir` set, one row per mirrored repo.
-
-Planning and implementation each have one colour, and each model family keeps one colour on every
-page. Open batches, unfinished phases and open inbox entries offer "Open folder" and "Copy path", so
-you can edit a plan before `/ifq` picks it up.
-
-### Acknowledging a warning
-
-The portal is static and cannot write. Accept a warning with a command. **Acknowledge** in "Needs
-attention" copies it ready to paste:
+Codex:
 
 ```bash
-bin/cfq flag ack <repo-root> <batch> --code <code> [--phase <slug>] [--note <text>]
-bin/cfq flag unack <repo-root> <batch> --code <code> [--phase <slug>]
-bin/cfq flag list <repo-root> [--json]
+codex plugin add cfq@magicbox
 ```
 
-The acknowledgement is stored under `acks` in the batch's `report.json`. It applies to one warning
-only and lapses when the warning changes. Acknowledgeable codes are `red-attempt`, `question`,
-`reopened`, `no-commit`, `no-telemetry`, `undeclared-files`, `checks-skipped`, `finish-errors` and
-`lang-issues`. A new security finding (`security-new`) cannot be acknowledged.
+Then approve its hook once with `/hooks` in Codex. Without it, Astra does not ask before it changes code
+without a plan; everything else works.
 
-## Reports and telemetry
+The queue is in `~/.cfq` (or `$CFQ_HOME`), outside the repositories. In the Codex sandbox
+`workspace-write`, add the folder to `~/.codex/config.toml`. `.git` stays read-only there, so Codex
+asks before every check and commit; `auto_review` answers these questions without you. `codex exec`
+cannot ask at all and needs it.
 
-- **`report.json`** (per batch): each phase's summary, verification, deviations, observations, commit
-  SHA, diffstat and telemetry by model and layer. The batch also records the planning cost, its
-  `plan/` and `todo/` notes and the closing snapshot. Scripts write everything except the summary,
-  the deviations and the observations.
-- **`telemetry.jsonl`** (per repo): one record per planning session and per phase. It holds turns,
-  wallclock, active working time and tokens by model, effort, agent and layer. Prompts, responses,
-  tool arguments and file contents are never recorded.
-- `bin/cfq report gates <repo-root>` shows what the plan checks cost per batch.
-  `bin/cfq report check-times <repo-root>` shows the time of each check command.
-- `telemetrySyncRepo` can point at a dedicated git repo that receives the telemetry lines.
+```toml
+approvals_reviewer = "auto_review"
 
-## Hooks
+[sandbox_workspace_write]
+writable_roots = ["/home/<you>/.cfq"]
+```
 
-- **`SessionStart`** runs `bin/cfq doctor hook`. It stays silent on a healthy host and warns only when
-  a required command is missing. It never installs anything.
-- **`PreToolUse`** runs `bin/cfq guard pretooluse`. It denies a raw shell mutation of `.claude/cfq`
-  (`rm`, `mv`, `cp`, `sed -i`, a `>` redirect, `find … -delete` and similar), and a `Write` or `Edit`
-  into a batch's `done/`, `skipped/` or `status.json`. Reads and `bin/cfq` calls are always allowed.
-  It fails open on an internal error, and there is no setting to switch it off.
+Claude Code asks before it edits files there, unless `~/.cfq` is in `permissions.additionalDirectories`.
 
-If you run your own guard hooks, let these paths through, or `/pfq` stops halfway through a park:
-`<repo>/.claude/cfq/**`, `<repo>/CONTEXT.md` and `<repo>/docs/adr/**`. `bin/cfq layout` is the source of
-truth for the list. Renaming the queue layout means updating those hooks as well.
+## Settings
 
-## Configuration
+There are three levels, and the later one wins: the default, your setting for all repositories (global), and
+the one for a single repository.
 
-Precedence: **env var > repo `.claude/cfq/settings.json` > global `~/.claude/cfq/settings.json` >
-default**.
+- `/cfq setup` goes through the important ones once. It can reuse values from the legacy settings.
+- `/cfq settings` shows every setting, explains it, and asks whether a change holds for all
+  repositories or only for this one.
+- In the terminal, `cfq settings` shows every value, the level it comes from, and what each level holds.
+  `cfq set` changes one; `--repo` for this repository only, and the value `default` removes it from that level:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings list
-"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings set maintenanceEvery 25
-"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings set --repo "$(git rev-parse --show-toplevel)" docLevel standard
-"${CLAUDE_PLUGIN_ROOT}/bin/cfq" settings unset --repo "$(git rev-parse --show-toplevel)" docLevel
+cfq set conversationLevel developer
+cfq set docLanguages '["de"]' --repo
+cfq set models.claude.routine sonnet
 ```
 
-Or use `/cfq settings`, which walks the same schema interactively. The most used settings:
+The settings are in `~/.cfq/config.json` and, for one repository, in `~/.cfq/repos/<repository>/config.json`.
+A value that makes no sense is refused.
 
-| Setting | Default | Effect |
+| Key | Default | Meaning |
 |---|---|---|
-| `orchestratorMode` | `true` | Each phase runs in its own worker sub-agent. |
-| `workerModels` | `sonnet,haiku` | Models phase workers may run on. The first entry is the default. |
-| `testerModel` | `haiku` | Checks each staged phase before commit. `off` disables the check. |
-| `planModels` / `implModels` | `opus,fable` / `sonnet,haiku` | Models `/pfq` and `/ifq` may run under. |
-| `stopUsed` | `125000` | Context tokens at which `/ifq` hands off. `-1` never stops for this reason. |
-| `stopFiveHourPct` / `stopSevenDayPct` | `70` / `95` | Rate-limit thresholds that warn. `-1` disables one. |
-| `onePhasePerSession` | `true` | Classic mode: one phase per session. |
-| `batchReview` | `off` | Runs `/code-review` over a finished batch. |
-| `conversationLevel` | `admin` | How simply questions and summaries are phrased: `expert`, `developer`, `admin` or `eli5`. |
-| `gitStatePolicy` | `local` | Keeps queue state out of Git (`local`) or leaves it to your `.gitignore` (`trackable`). |
-| `htmlReport` / `reportDir` | `true` / empty | Keeps the report portal current. `reportDir` adds an extra mirror with a cross-repo index. |
-| `editor` | `vscode` | Editor for the portal's "Open folder" links. `off` hides them. |
-| `phaseCommitCommand` | empty | Shell hook run before every phase commit. It runs only after `bin/cfq settings trust-hook` approved that exact command. |
+| `activation` | `standard` | `standard` enables the normal hooks. `passive` leaves other workflows alone until CFQ is explicitly requested |
+| `profile` | asked on first use | `budget` or `quality`: the starting point for `models`. A repository that names one starts from it, without the `models` of the global file |
+| `models` | from the profile | Per tool: who may orchestrate, and the model for searches, for routine, integration and complex work, and for the review |
+| `mode` | `budget` | `budget` runs serially. `performance` enables parallel selection and queue continuation on resume |
+| `parallelScope` | `packages` | `packages` within one plan, `plans` one package per plan, or `both` giving each plan a turn before filling spare slots |
+| `planLeads` | `off` in budget, `auto` in performance | Always off in budget. In performance use `auto` for longer independent plans or `off` for direct supervision |
+| `maxParallelWorkers` | `2` | Shared limit per orchestrator across plans in performance mode. Use `1` for serial queue runs |
+| `stopAt5hPct` | `85` | Use of the 5-hour limit, in percent, at which no new package starts; `100` uses it up completely |
+| `stopAt7dPct` | `95` | The same for the weekly limit. Workers run in parallel only 30 points below both |
+| `contextLimit` | `140000` in budget, `0` in performance | Session token limit for starting work. `0` disables the context stop |
+| `language` | `en` | Language of plans, code, documentation and commits |
+| `conversationLevel` | `admin` | Who questions, messages and the goal of a plan are written for: `expert`, `developer`, `admin` (a junior administrator) or `eli5` (no technical background) |
+| `docLanguages` | `[]` | Further languages of the documentation, for example `["de"]`; see Translations |
+| `translationFiles` | `*/locales/*`, `*/locale/*`, `*/i18n/*`, `*/lang/*`, `*/translations/*` | Files that hold other languages on purpose, so nobody reports or translates them |
+| `expensive` | `["opus", "fable", "astra"]` | Models that ask before they change code without a plan, or implement one although the profile recommends another; `[]` switches it off |
+| `projectRules` | none | Folder with rules for all projects, see below |
+| `auditEvery` | `50` | Commits after which an audit of the repository is due; `0` switches it off |
+| `changelogFile` | `.claude/cfq/changelog.yml` | The changelog in the repository; an empty text switches it off |
+| `reportDir` | `~/.cfq/reports` | Folder of the report, only in the global file; for example one that Windows can open |
+| `editor` | `vscode` | Editor for the links of the report: `vscode`, `cursor`, `windsurf` and others of the same family; `off` hides them |
 
-Full reference: [docs/configuration.md](docs/configuration.md).
+Usage limits come from the session file in Codex. In Claude Code they come from the copies of the status
+line's input in `~/.claude/.ctx/`. The newest one counts, also from another session, because the limits belong
+to the account; so they are known in a session without a status line too, such as `claude -p`. Without a
+usable copy they are unknown, which never stops a plan but keeps workers one after the other.
 
-## Security
+## Numbers, order and changelog
 
-`/pfq` runs the security check when it plans, and `/ifq` runs it again when the batch ends. The forge
-comes from the `origin` remote.
+Every plan has a number, for example `012-2026-12-22-delete-own-notes`. All commands take the number alone:
+`/ifq 12`. Numbering continues from the repository’s existing history.
 
-| Forge | CLI | Source |
-|---|---|---|
-| GitHub and GitHub Enterprise | `gh` | Dependabot advisories and code-scanning alerts |
-| GitLab | `glab` | Project vulnerability report (needs GitLab Ultimate). Findings are never marked fixable, so they create no phase. |
-| Gitea and Forgejo | `tea` | No security-alert API. `tea` only confirms login and reachability. |
-| any | `npm` | `npm audit` whenever a `package.json` exists |
+When a plan builds on another one, it says so below its title, and `ifq` refuses to start it too early:
 
-Only `critical` or `high` findings that have a fix become a phase. Everything else stays a warning. A
-missing CLI or login produces the exact fix command for that host.
-
-## Platforms
-
-Linux and macOS are fully supported. `bin/cfq` needs only the Bash that macOS ships as `/bin/bash`
-(3.2). Windows is best effort through Git Bash, which runs the hooks and `Bash` tool calls of Claude
-Code there. Python 3.8 or newer must be on `PATH` as `python3`, `python` or `py`. Git Bash's `bash`
-has to come before any WSL `bash` on `PATH`.
-
-## Optional plugins
-
-- **`mattpocock-skills`** powers classic grill mode and the "grilling with docs" path. Without it, the
-  same techniques run in prose. Install: `/plugin marketplace add anthropics/claude-plugins-official`,
-  then `/plugin install mattpocock-skills@claude-plugins-official`.
-- **`ponytail`** powers the optional cleanup audit inside the periodic maintenance run. cfq expects
-  ponytail dormant outside that use (`defaultMode: off` in `~/.config/ponytail/config.json`). `/cfq setup`
-  offers to set this. Install: `/plugin marketplace add DietrichGebert/ponytail`, then
-  `/plugin install ponytail@ponytail`.
-
-cfq works fully without either plugin.
-
-## Documentation
-
-- [docs/setup.md](docs/setup.md): installation, first-time setup, upgrading
-- [docs/usage.md](docs/usage.md): what each skill does and produces
-- [docs/configuration.md](docs/configuration.md): every setting, global and per repo
-- [docs/design-notes.md](docs/design-notes.md): why the rules are the way they are
-- [references/](references/): the prose the skills load on demand
-- [evals/README.md](evals/README.md): behavioural eval cases for the skill prose
-- [CLAUDE.md](CLAUDE.md): guidance for contributors
-
-Run the test suite from the repository root with:
-
-```bash
-python3 -m unittest discover -s claude/plugins/cfq/tests
+```markdown
+# Share notes
+After: 012-2026-12-22-delete-own-notes
 ```
 
-## Credits
+When a plan is finished, cfq puts an entry on top of `.claude/cfq/changelog.yml`: number, branch, dates, and
+one line per package. That is a commit of its own. Older entries keep their original format.
+Every commit of a package also ends with a line such as `Cfq-Package: 012-2026-12-22-delete-own-notes/01`.
+It shows later why a line of code exists, and the queue can be repaired from it.
 
-Adapted from Matt Pocock's skills (MIT), <https://github.com/mattpocock/skills>. The design-tree and
-frontier model come from `grilling`, the glossary and ADR discipline from `domain-modeling`, and the
-combination of the two from `grill-with-docs`:
+## Notes for later
 
-- Grilling: <https://aihero.dev/skills-grilling>
-- Grill with docs: <https://aihero.dev/skills-grill-with-docs>
-- Domain modeling: <https://aihero.dev/skills-domain-modeling>
+What comes up while planning, implementing or in an audit, but does not belong to the plan, is written into
+the inbox of the repository and not changed on the way. Every note says what was found where, what happens if
+nobody acts, and which plan it comes from. The report at the end of a plan lists them. `pfq` without a wish
+offers them for planning, checks first whether they still hold, and deletes what is done.
 
-MIT licensed.
+`cfq repair` finds open notes in the legacy repository-local queue. Adding `--apply` copies
+them into the inbox. The originals stay unchanged.
+
+## When the queue is broken
+
+A crash, a rewritten branch or a moved folder can leave the queue and Git with different stories. Ask `cfq`
+to repair it, or run this in the repository. The first command only looks and tells you what it would do:
+
+```bash
+cfq repair
+cfq repair --apply
+```
+
+It rebuilds a lost state from the commits, finds packages that were committed but not recorded, follows a
+rewritten branch, and frees plans whose working copy is gone. What only you can decide it names, such as a
+commit that no longer exists. After moving a repository it offers to take over its former queue. Unreadable
+files are kept with the ending `.broken`.
+
+## Documentation and your own rules
+
+A change is done only when the documentation it touches is right again. New text is written so that a
+junior administrator who does not know the project can follow it.
+
+If you have rules for all your projects, name their folder. It needs a `README.md` as entry page:
+
+```json
+{"projectRules": "~/rules"}
+```
+
+Planning reads the chapters that apply and writes what they demand into the plan. The audit checks the
+whole repository against them. If a repository pins a version of the rules, or has rules of its own in
+`CLAUDE.md`, `AGENTS.md` or a conformance file, those win.
+
+### Translations
+
+With `docLanguages` set to `["de"]`, the German version of `README.md` is `docs/de/README.md`, and that of
+`docs/setup.md` is `docs/de/setup.md`. A worker that changes one of them updates the other. When a plan is finished,
+the script checks it: a changed document without its changed translation stops it, unless you accept that.
+
+## Audit
+
+After every plan a reviewer without any history looks for defects, security gaps, needless complexity and
+tests that prove nothing. The same questions for the whole repository come up every `auditEvery` commits:
+`pfq` and `cfq` start the audit when it is due and the budget allows, `ifq` only implements plans and says
+that one is due. Findings go into the inbox; you decide what becomes a plan. `$cfq:cfq audit` or `/cfq audit` starts one at any
+time.
+
+## Report
+
+`~/.cfq/reports/index.html` shows all repositories in the browser. It is rebuilt whenever a plan is parked,
+started, stopped or finished, and `/cfq` tells you where it is.
+
+- **Overview:** what is in work, what comes next, what needs you, and what the last 30 days cost.
+- **Plans:** search, filter and sort all plans of all repositories, or choose one repository.
+- **A plan:** its packages with what was planned, what was done, every check, the changed files and the commit;
+  its cost for planning, orchestrator, workers, searches and review; the plan itself, the history and the review.
+- **Trends:** cost per plan or month, per model, planned size against real cost, and how well each worker
+  model does: how often its first check is green, and how often a stronger one had to take over.
+
+A warning, such as a blocked package, stays until you mark it as seen: the button copies a command for the
+terminal. It comes back when the same thing happens again.
+
+Every figure is recorded by the script or read from the session files of Claude Code and Codex, never from a
+model's memory. Prices are list prices per token; with a subscription you do not pay them, but they show what
+uses up your limit. Planning counts from the start of the session or the end of its previous plan, so plan in a
+fresh session for exact numbers. `data.json` next to the page holds the same figures for your own analysis.

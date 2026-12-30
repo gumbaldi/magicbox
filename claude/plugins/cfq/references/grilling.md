@@ -1,99 +1,53 @@
-# Grilling: the Thorough Interview Path
+# Grilling
 
-Only read when the user picked "Thorough grilling" or "Grilling with docs" in **Start Block**. Use
-**Start Block**'s preflight result directly — `planningPolicy.grillMode`/`.useMattpocockGrilling` —
-no new `bin/cfq settings get` call:
+Interview the user relentlessly until you both mean the same thing and nothing is silently assumed.
+Do not shorten this because the wish sounds clear: the user chose it to find what they have not
+thought of.
 
-- `grillMode = classic` **and** `useMattpocockGrilling = true` **and** the skill
-  `mattpocock-skills:grilling` is available → call that skill and follow it, using its own round
-  format.
-- Otherwise (default) → the step-by-step procedure below. If `classic` is configured but the
-  plugin isn't available, fall back to the step-by-step procedure without fuss, and mention it
-  once.
+## The tree
 
-## Step-by-Step Procedure
+Map the work as a **design tree**: every decision branches into the decisions that hang off it. The
+**frontier** is every decision whose prerequisites are settled, so that you can ask it now without
+guessing an answer you have not heard.
 
-Interview the user until you reach a shared understanding. Map the work as a **design tree**:
-every decision branches into the decisions that hang off it. The **frontier** is every decision
-whose prerequisites are already settled.
+- **Facts are your job.** Look up whatever the code, the configuration or a tool can tell you, and
+  never ask the user for it. A lookup still running is an open prerequisite: ask the rest meanwhile.
+- **Decisions are the user's.** Put each one to them and wait.
+- Go down every branch: who uses it and who must not, what happens to existing data, empty and wrong
+  input, failure halfway, two at the same time, undoing it, how anyone notices that it works.
+- Invent concrete cases that force an answer: "A customer cancels one of three items after the
+  invoice went out. What do they see?"
+- When a word can mean two things, or the code uses it differently, stop and settle the word first.
+- When an answer contradicts the code or an earlier answer, say so at once.
 
-Work the frontier **in rounds of up to 4 questions**, passed in a single `AskUserQuestion` call.
-Claude Code presents them to the user one after another, so the user still decides one question at
-a time; batching saves the agent a full think-and-turn cycle per question, not the user's
-attention. **Hard constraint:** only batch questions whose prerequisites are already settled and
-which are mutually independent. A question whose meaning depends on another question's answer in
-the same round is not on the frontier yet — it goes into the next round. This is the frontier
-definition applied literally, and it is the one thing batching must not break. Fewer than 4 ready
-questions is normal and fine; never pad a round to fill it.
+## A round
 
-Each round:
-1. Frame each question per `<plugin-root>/references/interaction-policy.md`'s **Decision Question Context**:
-   each question's `question` text carries its own situation and problem, each option's
-   `description` its effect and downside. A round of several questions repeats no shared prose block.
-2. Give your recommendation explicitly, marked with `➡️`, per question, written inside the question text.
-3. Pass the round as one `AskUserQuestion` call, each question with 3–4 options: the recommended
-   one **first**, labelled `(Recommended)`, then the genuine alternatives with their real
-   downsides, and always a final option "I have a follow-up question about this" so the user can
-   dig in instead of deciding. The built-in "Other" entry covers free-text answers.
-4. Any question answered with the follow-up option: answer it, then re-ask that single decision in
-   the next round. The other answers from the round stand.
-5. Each question, text plus longest option description, fits `interaction-policy.md`'s
-   **Dialog Size** budget. A decision with a longer situation is split into prerequisite questions of
-   earlier rounds; a preview has the same budget.
+1. Ask the whole frontier, at most four questions at a time. A question whose meaning depends on
+   another one in the same round belongs to the next round. Never pad a round.
+2. Each question holds one decision and stands on its own: what it is about, what happens today, why it
+   needs deciding, then `➡️` and the answer you recommend with the reason. Use plain words for what the
+   user sees or does; names from the code go in brackets after them. At most about 15 lines.
+3. Offer the recommended answer first, then the real alternatives, each with its effect and its
+   downside, and last "I have a question about this". Show a short sample when it makes the choice
+   clearer, such as a layout or a file format.
+4. Answer what the user asks back, then put that decision again in the next round. The other answers
+   stand.
+5. Recompute the tree: answers open new decisions and close others. Say in one line what is settled
+   and what is still open, then ask the next round.
 
-Where a concrete artifact makes a decision clearer — a layout, a config shape, two competing code
-snippets — attach a `preview` to that option. Previews are single-select only and render as
-monospace. Do not generate them for architecture decisions where they show nothing; they cost
-output tokens without adding information.
+In Claude Code, ask with `AskUserQuestion`, one call per round. The user cannot read text you wrote
+before the dialog, so everything a decision needs is inside it. In Codex, or without a dialog, write
+the round as text, numbered `❓ **Q1** - **<title>**`, and end the turn.
 
-Finding **facts** is your job, never the user's. When a question depends on something you could
-look up — a file, a config, an installed tool, a remote — look it up before asking. Never ask
-the user for anything the environment can tell you. A running lookup is an unsettled
-prerequisite: skip that branch for now and ask a question that is ready instead.
+The interview ends when the frontier is empty, not after a number of rounds, or when the user ends it;
+then list what stays assumed. Go on with the closing question in `plan.md`.
 
-The **decisions** are the user's. Put each to them and wait.
+## Glossary and decision records
 
-Each answer reshapes the tree: settled decisions push the frontier outward. Recompute, ask the
-next round. The session ends when the frontier is empty — then run the closing question from
-**Closing Question** before writing any plans.
-
-## With-Docs Path
-
-Only on the third option from **Start Block**. The interview above runs unchanged; this adds the
-written paper trail. Reuses **Start Block**'s `planningPolicy.useMattpocockGrilling` — no new call.
-
-`useMattpocockGrilling = true` **and** both `mattpocock-skills:grilling` and
-`mattpocock-skills:domain-modeling` available → call both and follow them. (`grill-with-docs` itself
-carries `disable-model-invocation: true` and cannot be called; it is nothing but a one-line delegation
-to those two.)
-
-Otherwise → the step-by-step procedure above, extended by these techniques, which cost nothing but
-attention:
-
-- **Challenge against the glossary.** A term the user uses that conflicts with an existing `CONTEXT.md`
-  gets called out on the spot, not silently reinterpreted.
-- **Sharpen fuzzy language.** Overloaded words get a proposed canonical term — "you say account: the
-  Customer or the User? Those are different things."
-- **Stress-test with scenarios.** Invent concrete edge cases that force precision about where one
-  concept ends and the next begins.
-- **Cross-reference with code.** When the user states how something works, check whether the code
-  agrees, and surface contradictions immediately.
-
-And these writing rules:
-
-- `CONTEXT.md` at the repo root is a **glossary and nothing else** — no implementation details, no
-  spec, no scratch notes. A term goes in the moment it resolves, not batched at the end.
-- ADRs land under `docs/adr/` as `NNNN-slug.md`, and only when **all three** hold: hard to reverse ·
-  surprising without context · the result of a real trade-off. Most sessions produce none, and that is
-  the skill working correctly, not a failure.
-- Create both lazily — no scaffolding before there is something to write.
-
-**Check before leaving this path.** The upstream docs report that the writing half silently does not
-happen when `domain-modeling` runs inside another orchestration layer — which is exactly what cfq is.
-So verify afterwards whether `CONTEXT.md` and `docs/adr/` were actually touched, and say what came out,
-including "nothing qualified" as a legitimate result. Never claim a paper trail you did not confirm on
-disk.
+Only when the user asks for them: also follow the skill `mattpocock-skills:domain-modeling` if it is
+installed. The files it would write become part of the plan's first package, since planning changes
+nothing in the repository.
 
 ---
 
-Adapted from Matt Pocock's skills (MIT) — <https://github.com/mattpocock/skills>.
+Adapted from Matt Pocock's skills (MIT), <https://github.com/mattpocock/skills>.
