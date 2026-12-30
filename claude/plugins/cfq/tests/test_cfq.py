@@ -875,7 +875,7 @@ class HostTest(Base):
         self.cli("set", "docLanguages", '["de", "fr"]', "--repo")
         for out in (self.cli("status"), self.cli("start", "greet")):
             self.assertIn("for someone without a technical background", out)
-            self.assertIn("Language: en; documentation also in de, fr, as docs/<language>/<same path>; other languages on purpose in */locales/*", out)
+            self.assertIn("Language: en, for code, comments, documentation and commits; documentation also in de, fr, as docs/<language>/<same path>; other languages on purpose in */locales/*", out)
 
     def test_project_rules_are_named_and_missed(self):
         self.assertNotIn("Project rules", self.cli("status"))
