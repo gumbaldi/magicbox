@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Claude Code plugin **marketplace**, `magicbox` — not application code, not a single plugin. The
+A Claude Code and Codex plugin **marketplace**, `magicbox` — not application code, not a single plugin. The
 root holds only `.claude-plugin/marketplace.json` and monorepo-wide docs; below it, one directory per
 AI provider.
 
@@ -30,8 +30,6 @@ not here.
 
 ## Self-hosting queue
 
-`.claude/cfq/` at the repo root is this repo's own planning queue (used to drive development
-of the `cfq` plugin itself via `/pfq` / `/ifq`) and is ignored via the versioned `.gitignore`. It is not
-part of any plugin. Batches park under `.claude/cfq/impl/`, alongside the sibling `plan/`
-and `todo/` queues — see "The queue is the filesystem" in `claude/plugins/cfq/CLAUDE.md` for what each
-holds.
+Use the `cfq` plugin for this repository. Plans, notes and settings live under `~/.cfq/repos/magicbox-*/`.
+Keep the existing history in `.claude/cfq/changelog.yml`. Legacy repository-local settings and queue
+data are outside the tracked plugin.
