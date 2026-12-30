@@ -1173,9 +1173,9 @@ class TextTest(unittest.TestCase):
                 self.assertEqual(command[1:], ["guard"])
 
     def test_marketplaces_point_to_this_plugin(self):
-        if ROOT.parent.name != "plugins" or ROOT.parent.parent.name != "claude":
+        if ROOT.parent.name != "plugins":
             self.skipTest("standalone plugin installation")
-        repo = ROOT.parents[2]
+        repo = ROOT.parents[1]
         for path in (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"):
             plugins = json.loads((repo / path).read_text())["plugins"]
             entries = [p for p in plugins if p["name"] == "cfq"]

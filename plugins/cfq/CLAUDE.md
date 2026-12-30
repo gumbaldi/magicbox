@@ -5,7 +5,7 @@ A plugin for Claude Code and Codex: three thin skills (`skills/`), the guides th
 and `tools/report.py`, which turns that state into data for the pages in `portal/`.
 
 ```bash
-python3 -m unittest discover -s claude/plugins/cfq/tests
+python3 -m unittest discover -s plugins/cfq/tests
 ```
 
 - **The script guarantees, the guides explain, the model decides.** Something goes into the script only
